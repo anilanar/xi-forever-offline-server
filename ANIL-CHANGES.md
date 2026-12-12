@@ -41,10 +41,10 @@ Not included on purpose: launcher-written config files (`*_config.lua`, `kit_pat
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
    git fetch upstream
    git checkout anil-custom
-   git merge upstream/main          # fix any conflicts in the files listed above
+   git merge upstream/dev           # fix any conflicts in the files listed above
    git push
    ```
-   Or on GitHub: open the fork, "Sync fork" updates `main`; then open a pull request from `main` into `anil-custom`.
+   Or on GitHub: open the fork, "Sync fork" updates `dev`; then open a pull request from `dev` into `anil-custom`.
 3. Copy the files listed above from the branch back into `C:\XIForeverOffline\server\modules\custom\...`
    (the new files survive updates; the three modified ones need copying), then restart the server.
 
