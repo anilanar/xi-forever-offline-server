@@ -4739,7 +4739,37 @@ function H.deathSnapshot(bot)
         end
     end
 
-    print(string.format('[bots] party at the death of %s: %s', bot:getName(), table.concat(parts, ' | ')))
+    -- (2026-12-12, Anil chose "log camp spots first" after the Shakhrami wipe) where the party's camp is, how far the
+    -- fallen bot was from it, and every monster on the party: how far it stands from the camp and its spawn point does
+    local where = 'camp ?'
+    local okW, w = pcall(function()
+        local lead = bot:getPartyLeader()
+        local ls = lead and state[lead:getID()]
+        local camp = ls and ls.hunt and ls.hunt.camp
+        if not camp then
+            return 'camp ?'
+        end
+
+        local foes, seen = {}, {}
+        for _, m in ipairs(partyBots(bot)) do
+            local mob = m:isAlive() and m:getTarget() or nil
+            if mob and not seen[mob:getID()] and mob:getZoneID() == bot:getZoneID() then
+                seen[mob:getID()] = true
+                local sp = mob:getSpawnPos()
+                local spd = (type(sp) == 'table' and sp.x) and math.floor(math.sqrt(d2(sp, camp))) or -1
+                foes[#foes + 1] = string.format('%s Lv%d at %d from camp (spawn %d) on %s', mob:getName(), mob:getMainLvl(),
+                    math.floor(math.sqrt(d2(mob:getPos(), camp))), spd, m:getName())
+            end
+        end
+
+        return string.format('camp %d,%d,%d (it fell %d from it) foes: %s', math.floor(camp.x), math.floor(camp.y or 0), math.floor(camp.z),
+            math.floor(math.sqrt(d2(bot:getPos(), camp))), #foes > 0 and table.concat(foes, '; ') or 'none')
+    end)
+    if okW and w then
+        where = w
+    end
+
+    print(string.format('[bots] party at the death of %s: %s || %s', bot:getName(), table.concat(parts, ' | '), where))
 end
 
 -- (2026-12-12, solo diagnosis) what a bot hunting alone was doing, noted each think while it is alive: its own target
