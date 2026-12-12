@@ -682,9 +682,9 @@ function L.dress(bot)
                 local e = id and INDEX[id]
                 local s = e and e[6][JOB_ID[job]]
                 -- (2026-12-12, Anil: "dagger sucks for thf for a veeery long time" - "either sword or h2h") a Thief below
-                -- Lv50 rates its one-handed swords as the generator rates them for a sword job (its score for a Thief is
+                -- Lv30 rates its one-handed swords as the generator rates them for a sword job (its score for a Thief is
                 -- about 0.6 of that: the skill rank), so a sword it has beats a dagger of the same tier (bots_gear.lua buys them)
-                if s and job == 'THF' and lvl < 50 and e[5] ~= 1 then
+                if s and job == 'THF' and lvl < 30 and e[5] ~= 1 then
                     local okK, sk = pcall(function()
                         local ri = GetReadOnlyItem(id)
                         return ri and ri:getSkillType() or 0
