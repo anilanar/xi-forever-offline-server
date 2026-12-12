@@ -14,6 +14,9 @@ Bots (`modules/custom/lua/`)
   their distance from the camp and spawn point). Aggro watch (2026-12-13): solo bots and party leaders
   step away from aggressive monsters coming their way (sight cone, sound, low HP; resting counts too-weak ones) and
   drag a fight away from one; `AGGRO_WATCH` in the config switches it off.
+- `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
+  band, counted from online bots, kept in server vars `[BotsPace]T<band>` / `U<band>`), x the growth pace; the old
+  per-personality numbers until a band has 20 bot-hours.
 - `bots_senses.lua`: `S.reachOn` (how far a monster notices a player right now, and by what). Reads the live config below every 10 s.
 - `bots_hunt_config.lua` (new): live tuning knobs (e.g. `BEAST_SPACE = 120`, `NIGHT_SPACE = 60`), re-read every 10 s.
 - `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with

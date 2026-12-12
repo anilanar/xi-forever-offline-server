@@ -144,9 +144,119 @@ local function giveExp(bot, amount)
     return bot:getMainLvl() - lvl0
 end
 
+-----------------------------------
+-- (2026-12-13, Anil: "I just want online and offline pace to be similar") the online pace. While bots play, the server
+-- counts, per band of 5 levels, the time online bots spend at those levels and the levels they gain there (a look every
+-- 5 minutes per bot, from G.seen; a job change or a gap of more than 10 minutes starts it over). A catch-up then gives
+-- the experience that pace gives in the real time it was away (x the pace setting: realistic 1 = as online, fast 3),
+-- whatever its personality; where a band has less than PACE_MIN_HOURS bot-hours yet, the old per-personality numbers.
+-- Kept in server vars [BotsPace]T<band> (seconds) and [BotsPace]U<band> (levels x 100), written every 5 minutes;
+-- halved past PACE_KEEP_HOURS so the pace follows changes to the bots.
+-----------------------------------
+local TNL = { 500, 750, 1000, 1250, 1500, 1750, 2000, 2200, 2400, 2600, 2800, 3000, 3200, 3400, 3600, 3800, 4000, 4200,
+    4400, 4600, 4800, 5000, 5100, 5200, 5300, 5400, 5500, 5600, 5700, 5800, 5900, 6000, 6100, 6200, 6300, 6400, 6500, 6600,
+    6700, 6800, 6900, 7000, 7100, 7200, 7300, 7400, 7500, 7600, 7700, 7800, 8000, 9200, 10400, 11600, 12800, 14000, 15200,
+    16400, 17600, 18800, 20000, 21500, 23000, 24500, 26000, 27500, 29000, 30500, 32000, 34000, 36000, 38000, 40000, 42000 } -- (data/experience.yaml, levels 1-74)
+local PACE_MIN_HOURS = 20
+local PACE_KEEP_HOURS = 200
+local paceT, paceU, paceLast = nil, nil, {}
+local paceSaveAt, paceLogAt = 0, 0
+
+local function paceLoad()
+    if paceT then
+        return
+    end
+
+    paceT, paceU = {}, {}
+    for b = 0, 14 do
+        paceT[b] = GetServerVariable(string.format('[BotsPace]T%d', b)) or 0
+        paceU[b] = (GetServerVariable(string.format('[BotsPace]U%d', b)) or 0) / 100
+    end
+end
+
+-- levels an hour online at this level (nil: not enough seen yet)
+function G.paceAt(lvl)
+    paceLoad()
+    local b = math.floor(math.min(74, math.max(1, lvl)) / 5)
+    if paceT[b] < PACE_MIN_HOURS * 3600 then
+        return nil
+    end
+
+    return paceU[b] / (paceT[b] / 3600)
+end
+
+-- the experience `hours` of online play give from level lvl (nil: a band on the way has no pace yet)
+function G.paceExp(lvl, hours)
+    local exp, left, l = 0, hours, lvl
+    while left > 0 and l < 75 do
+        local r = G.paceAt(l)
+        if not r or r <= 0 then
+            return nil
+        end
+
+        local need = 1 / r -- (hours for this level)
+        if left < need then
+            exp = exp + TNL[l] * left / need
+            break
+        end
+
+        exp, left, l = exp + TNL[l], left - need, l + 1
+    end
+
+    return exp
+end
+
+local function paceNote(bot)
+    paceLoad()
+    local id, t = bot:getID(), now()
+    local lvl, job = bot:getMainLvl(), bot:getMainJob()
+    local last = paceLast[id]
+    paceLast[id] = { t = t, lvl = lvl, job = job }
+    if not last or last.job ~= job or t - last.t > 600 or t <= last.t or lvl < 1 or lvl >= 75 then
+        return
+    end
+
+    local b = math.floor(math.min(74, last.lvl) / 5)
+    paceT[b] = paceT[b] + (t - last.t)
+    if lvl > last.lvl then
+        for l = last.lvl, lvl - 1 do
+            local lb = math.floor(math.min(74, l) / 5)
+            paceU[lb] = paceU[lb] + 1
+        end
+    end
+
+    if t >= paceSaveAt then
+        paceSaveAt = t + 300
+        for k = 0, 14 do
+            if paceT[k] > PACE_KEEP_HOURS * 3600 then
+                paceT[k], paceU[k] = paceT[k] / 2, paceU[k] / 2
+            end
+
+            SetServerVariable(string.format('[BotsPace]T%d', k), math.floor(paceT[k]))
+            SetServerVariable(string.format('[BotsPace]U%d', k), math.floor(paceU[k] * 100 + 0.5))
+        end
+
+    end
+
+    if t >= paceLogAt then
+        paceLogAt = t + 1800
+        local parts = {}
+        for k = 0, 14 do
+            if paceT[k] >= 3600 then
+                parts[#parts + 1] = string.format('Lv%d-%d %.2f/h (%.0f h)', math.max(1, k * 5), k * 5 + 4, paceU[k] / (paceT[k] / 3600), paceT[k] / 3600)
+            end
+        end
+
+        if #parts > 0 then
+            print(string.format('[bots] online pace, levels an hour (bot-hours seen): %s', table.concat(parts, ', ')))
+        end
+    end
+end
+
 -- while you play: it is "on", so its clock moves on (called from its brain now and then)
 function G.seen(bot)
     bot:setCharVar('[Bot]LastSeen', now())
+    pcall(paceNote, bot)
 end
 
 local spend -- (below)
@@ -171,7 +281,9 @@ function G.catchUp(bot)
         return
     end
 
-    spend(bot, hours, days, nil)
+    -- (2026-12-13) its experience at the online pace for the real time away (x the pace)
+    spend(bot, hours, days, { paceHours = days * 24 * mult })
+    paceLast[bot:getID()] = nil -- (those levels are not online ones)
 end
 
 -- hours of play spent the way its personality likes. opts.headStart: no experience (the level is set), no job
@@ -196,6 +308,11 @@ spend = function(bot, hours, days, opts)
     if huntH > 0 then
         local lvl0 = bot:getMainLvl()
         local exp = huntH * expPerHour(lvl0) * (0.8 + math.random() * 0.4)
+        local paced = opts.paceHours and G.paceExp(lvl0, opts.paceHours)
+        if paced then
+            exp = paced * (0.8 + math.random() * 0.4)
+        end
+
         local ups = opts.headStart and 0 or giveExp(bot, exp)
         if ups > 0 then
             parts[#parts + 1] = string.format('%d level%s (now %d)', ups, ups > 1 and 's' or '', bot:getMainLvl())
