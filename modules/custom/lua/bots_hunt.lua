@@ -4786,9 +4786,12 @@ function H.soloDeath(bot, h, t)
             h.snAggro and ', aggressive' or '', mob and mob:getHPP() or -1, t - (h.snAt or t), h.snHp or -1, h.snMp or -1)
     end
 
-    print(string.format('[bots] solo death of %s %s%d: own target %s | before: hp %d mp %d %s phase %s | on it: %s',
+    local okW, weap = pcall(function()
+        return string.format('%d/%d', bot:getEquipID(xi.slot.MAIN) or 0, bot:getEquipID(xi.slot.RANGED) or 0)
+    end)
+    print(string.format('[bots] solo death of %s %s%d: own target %s | before: hp %d mp %d %s phase %s | on it: %s | main/ranged %s',
         bot:getName(), jobOf(bot), bot:getMainLvl(), own, h.snLastHp or -1, h.snLastMp or -1, h.snState or '?',
-        h.snPhase or '?', #foes > 0 and table.concat(foes, ', ') or 'none'))
+        h.snPhase or '?', #foes > 0 and table.concat(foes, ', ') or 'none', okW and weap or '?'))
     h.snT = nil
 end
 

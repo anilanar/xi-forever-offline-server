@@ -10,7 +10,7 @@ Bots (`modules/custom/lua/`)
 - `bots_hunt.lua`: party span 2 levels; camp targets +1..+3 vs the highest member, scaled by party size; solo rules
   (home fields, no beastmen camps for low levels); starter zones up to Lv9; Pashhow Marshlands out of the Lv12-19
   party zone lists (roaming Malboros); night-spawn awareness (camps avoid night/evening spawners, camp watch steps
-  away); diagnosis logging of deaths. Reads the live config below every 10 s.
+  away); diagnosis logging of solo deaths (with main/ranged weapon). Reads the live config below every 10 s.
 - `bots_hunt_config.lua` (new): live tuning knobs (e.g. `BEAST_SPACE = 120`, `NIGHT_SPACE = 60`), re-read every 10 s.
 - `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with
   `python modules/custom/tools/gen_bots_night_data.py` after the zone data changes.
