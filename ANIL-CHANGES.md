@@ -15,6 +15,8 @@ Bots (`modules/custom/lua/`)
 - `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with
   `python modules/custom/tools/gen_bots_night_data.py` after the zone data changes.
 - `bots_craft.lua`: HELM gathering level gates per zone (bots only gather where they out-level the aggressive mobs).
+- `bots_gear.lua`, `bots_live_keep.lua`: a Thief below Lv50 buys and wears one-handed swords (Xiphos, Sapara,
+  Scimitar, Tuck, Gladius ...) instead of only daggers.
 - `bots_world_sets.lua` (new): gambit Rule Sets for world-bot WHM / RDM / WAR.
 
 Squad gambits

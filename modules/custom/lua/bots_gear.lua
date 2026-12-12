@@ -43,10 +43,43 @@ local function note(text)
     print('[bots] ' .. text)
 end
 
+-- (2026-12-12, Anil: "dagger sucks for thf for a veeery long time" - "either sword or h2h") a Thief's main hand also
+-- takes the one-handed swords a Thief can wear, up to Lv49: the era's levelling swords (Xiphos, Sapara, Scimitar, Tuck,
+-- Gladius ...). Rows as in bots_gear_data.lua ({ id, level, score, price, two-handed }), score 1440 x damage / delay
+-- like the generator's for daggers; levels, prices and stats from the server's item tables and the other jobs' lists.
+local THF_SWORDS = {
+    { 16535, 1, 37.4, 200, 0 }, { 16600, 1, 38.4, 500, 0 }, { 16623, 1, 44.8, 4000, 0 }, { 16610, 1, 49.2, 10000, 0 },
+    { 16530, 7, 50.5, 2900, 0 }, { 16624, 7, 58.4, 5000, 0 }, { 16551, 7, 54.9, 600, 0 }, { 16801, 7, 62.6, 3000, 0 },
+    { 16544, 10, 63.2, 2500, 0 }, { 16531, 13, 75.8, 2000, 0 }, { 16552, 13, 79.3, 5000, 0 }, { 16625, 13, 87.7, 10000, 0 },
+    { 16632, 13, 78.5, 6200, 0 }, { 16802, 13, 84.3, 10500, 0 }, { 17678, 15, 71.8, 1800, 0 }, { 16626, 18, 96.0, 4000, 0 },
+    { 16621, 18, 105.7, 11000, 0 }, { 16629, 19, 88.8, 10000, 0 }, { 16631, 22, 94.7, 2300, 0 }, { 16513, 23, 95.6, 7000, 0 },
+    { 16617, 23, 104.7, 17000, 0 }, { 16532, 27, 107.4, 5000, 0 }, { 16608, 27, 116.8, 9000, 0 }, { 16806, 30, 130.1, 5000, 0 },
+    { 16820, 32, 118.4, 4000, 0 }, { 17672, 34, 140.0, 4000, 0 }, { 17673, 34, 150.5, 7000, 0 }, { 16816, 36, 151.2, 26000, 0 },
+    { 16807, 40, 173.0, 6000, 0 }, { 17667, 43, 154.8, 30000, 0 }, { 17674, 43, 183.8, 7000, 0 }, { 17675, 43, 195.3, 23500, 0 },
+    { 16533, 45, 157.9, 14000, 0 }, { 16822, 49, 175.5, 10000, 0 },
+}
+local thfMain -- (the Thief's daggers and those swords, built once)
+
 local function listFor(bot, slot)
     local d = gearData()
     local job = JOBS[bot:getMainJob()]
-    return d and job and d[job] and d[job][slot] or nil
+    local list = d and job and d[job] and d[job][slot] or nil
+    if list and job == 'THF' and slot == 0 then
+        if not thfMain then
+            thfMain = {}
+            for _, e in ipairs(list) do
+                thfMain[#thfMain + 1] = e
+            end
+
+            for _, e in ipairs(THF_SWORDS) do
+                thfMain[#thfMain + 1] = e
+            end
+        end
+
+        return thfMain
+    end
+
+    return list
 end
 
 local function entryOf(list, id)
