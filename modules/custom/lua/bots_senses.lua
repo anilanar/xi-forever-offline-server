@@ -10,6 +10,7 @@
 --   S.pullRisk(target, mobs, camp, probe)  both, along the way from the camp to the monster and back (a pull)
 --   S.campRisk(camp, mobs, probe)      the aggressive monsters whose range covers a camp spot (where they stand and
 --                                      where they spawn: they roam back)
+--   S.reachOn(mob, who)                how far that monster notices `who` right now, and by what (sight / sound ...)
 -- What the monsters cannot tell Lua (aggressive, true detection) comes from bots_senses_data.lua, generated from the
 -- zone data (modules/custom/tools/gen_bots_senses_data.py).
 -- Only reads: nothing here moves a bot or changes a monster. A monster that cannot be read (a test world, a monster
@@ -141,6 +142,46 @@ function S.noticeRange(i)
     end
 
     return r
+end
+
+-- (2026-12-13, the bots' aggro watch, bots_hunt.lua H.aggroWatch) how far this monster would notice `who` right now, and
+-- by what, as the server's CanDetectTarget checks it (mob_controller.cpp): sight only while it faces `who` (a 90 degree
+-- cone; facing away, only its hearing counts), sound all around, an ambusher within 3 yalms, low HP (`who` under 75 pct)
+-- within 20 yalms. 0 when it does not aggro at all. Sneak and invisible are not counted (bots use neither yet).
+function S.reachOn(mob, who)
+    local i = S.info(mob)
+    if not i or not i.aggressive or i.noAggro then
+        return 0, nil
+    end
+
+    local r, how = 0, nil
+    if band(i.detects, DETECT.HEARING) ~= 0 and i.sound > r then
+        r, how = i.sound, 'sound'
+    end
+
+    if band(i.detects, DETECT.SIGHT) ~= 0 and i.sight > r then
+        local ok, facing = pcall(function()
+            return mob:isFacing(who, 64)
+        end)
+        if not ok or facing then
+            r, how = i.sight, 'sight'
+        end
+    end
+
+    if band(i.detects, DETECT.LOWHP) ~= 0 and r < 20 then
+        local ok, hpp = pcall(function()
+            return who:getHPP()
+        end)
+        if ok and hpp and hpp < 75 then
+            r, how = 20, 'low HP'
+        end
+    end
+
+    if i.ambush and r < 3 then
+        r, how = 3, 'ambush'
+    end
+
+    return r, how
 end
 
 local function roaming(mob)

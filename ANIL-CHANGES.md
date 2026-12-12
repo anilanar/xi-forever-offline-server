@@ -11,7 +11,10 @@ Bots (`modules/custom/lua/`)
   (home fields, no beastmen camps for low levels); starter zones up to Lv9; Pashhow Marshlands out of the Lv12-19
   party zone lists (roaming Malboros); night-spawn awareness (camps avoid night/evening spawners, camp watch steps
   away); diagnosis logging of solo deaths (with main/ranged weapon) and of party deaths (camp spot, foes and
-  their distance from the camp and spawn point). Reads the live config below every 10 s.
+  their distance from the camp and spawn point). Aggro watch (2026-12-13): solo bots and party leaders
+  step away from aggressive monsters coming their way (sight cone, sound, low HP; resting counts too-weak ones) and
+  drag a fight away from one; `AGGRO_WATCH` in the config switches it off.
+- `bots_senses.lua`: `S.reachOn` (how far a monster notices a player right now, and by what). Reads the live config below every 10 s.
 - `bots_hunt_config.lua` (new): live tuning knobs (e.g. `BEAST_SPACE = 120`, `NIGHT_SPACE = 60`), re-read every 10 s.
 - `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with
   `python modules/custom/tools/gen_bots_night_data.py` after the zone data changes.

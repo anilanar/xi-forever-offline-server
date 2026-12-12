@@ -25,4 +25,8 @@ return {
     -- evening (Ghosts, Skeletons, bats ...) at its weakest member's level or over. Needs the 2026-12-12 21:30
     -- bots_hunt.lua (a restart).
     NIGHT_SPACE = 60,
+    -- the aggro watch (2026-12-13): a bot hunting alone, and a party's leader for its camp, steps away from an
+    -- aggressive monster coming its way (sight in front of it, sound all around, low HP), and drags its fight away from
+    -- one. false = off. Needs the 2026-12-13 bots_hunt.lua (a restart); ignored before that.
+    AGGRO_WATCH = true,
 }
