@@ -1,0 +1,71 @@
+-- (2026-12-12, written by Claude for Anil) Rule Sets for WORLD bots: bots whose party has no real player (a bot leads it,
+-- or it hunts alone). squad_rulesets.lua R.stockFor reads this file first for them; a job not listed here uses its Stock
+-- set from squad_default_sets.lua. Bots in your party and your squad mates are not affected. Same format as
+-- squad_default_sets.lua; read again at every rule build, so an edit applies without a restart (new parties / zone changes).
+-- Rows a bot cannot use yet (its level, its sub job) are left out for it, so higher-level rows are safe to keep.
+-- Healers: cure the tank (who has the monster's attention) first and early with Cure; Cure II only when someone is low,
+-- so a lone healer still keeps up without pulling hate on every cast. No weapon skills for White Mages.
+return {
+    format = 'xifo-default-sets', version = 1,
+    sets = {
+        WHM = { name = 'World Bot White Mage',
+            rules = {
+                { id = 'r1', on = true, target = 'TOP_ENMITY', cond = { 'HPP_LT', 50 }, action = { 'spell', 'CURE_II' }, wake = true },
+                { id = 'r2', on = true, target = 'PARTY_LOWEST_HPP', cond = { 'HPP_LT', 35 }, action = { 'spell', 'CURE_II' }, wake = true },
+                { id = 'r3', on = true, target = 'PARTY_LOWEST_HPP', cond = { 'HPP_LT', 50 }, cond2 = { 'PARTY_COUNT', { cmp = 'AT_LEAST', count = 3, hp_below = 50 } }, action = { 'spell', 'CURAGA' }, wake = true },
+                { id = 'r4', on = true, target = 'PARTY', conds = { { 'STATUS', 'SLEEP_I' }, { 'STATUS', 'SLEEP_II', orPrev = true }, { 'STATUS', 'LULLABY', orPrev = true } }, action = { 'spell', 'CURE' }, wake = true },
+                { id = 'r5', on = true, target = 'TOP_ENMITY', cond = { 'HPP_LT', 80 }, action = { 'spell', 'CURE' }, wake = true },
+                { id = 'r6', on = true, target = 'PARTY_LOWEST_HPP', cond = { 'HPP_LT', 65 }, action = { 'spell', 'CURE' } },
+                { id = 'r7', on = true, target = 'PARTY', cond = { 'STATUS', 'PARALYSIS' }, action = { 'spell', 'PARALYNA' } },
+                { id = 'r8', on = true, target = 'PARTY', cond = { 'STATUS', 'SILENCE' }, action = { 'spell', 'SILENA' } },
+                { id = 'r9', on = true, target = 'PARTY', cond = { 'STATUS', 'POISON' }, action = { 'spell', 'POISONA' } },
+                { id = 'r10', on = true, target = 'PARTY', cond = { 'STATUS', 'BLINDNESS' }, action = { 'spell', 'BLINDNA' } },
+                { id = 'r11', on = true, target = 'TOP_ENMITY', conds = { { 'NOT_STATUS', 'REGEN' }, { 'HPP_LT', 90 }, { 'MPP_GTE', 50, of = 'SELF' } }, action = { 'spell', 'REGEN' } },
+                { id = 'r12', on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'PROTECT' }, cond2 = { 'OUT_OF_COMBAT' }, action = { 'family', 'PROTECTRA' } },
+                { id = 'r13', on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'SHELL' }, cond2 = { 'OUT_OF_COMBAT' }, action = { 'family', 'SHELLRA' } },
+                { id = 'r14', on = true, target = 'PARTY', cond = { 'STATUS', 'CURSE_I' }, action = { 'spell', 'CURSNA' } },
+                { id = 'r15', on = true, target = 'PARTY', cond = { 'ERASABLE' }, action = { 'spell', 'ERASE' } },
+                { id = 'r16', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 60, of = 'SELF' }, { 'NOT_STATUS', 'DIA' } }, action = { 'family', 'DIA' }, retry = 60 },
+            } },
+        RDM = { name = 'World Bot Red Mage',
+            rules = {
+                { id = 'r1', on = true, target = 'TOP_ENMITY', cond = { 'HPP_LT', 45 }, action = { 'spell', 'CURE_II' }, wake = true },
+                { id = 'r2', on = true, target = 'PARTY_LOWEST_HPP', cond = { 'HPP_LT', 35 }, action = { 'spell', 'CURE_II' }, wake = true },
+                { id = 'r3', on = true, target = 'TOP_ENMITY', cond = { 'HPP_LT', 70 }, action = { 'spell', 'CURE' }, wake = true },
+                { id = 'r4', on = true, target = 'PARTY_LOWEST_HPP', cond = { 'HPP_LT', 55 }, action = { 'spell', 'CURE' } },
+                { id = 'r5', on = true, target = 'SELF', cond = { 'MPP_LT', 25 }, action = { 'ja', 'CONVERT' } },
+                { id = 'r6', on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'DIA' }, action = { 'family', 'DIA' }, retry = 15 },
+                { id = 'r7', on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'SLOW' }, action = { 'family', 'SLOW' }, retry = 60 },
+                { id = 'r8', on = true, target = 'TARGET', cond = { 'NOT_STATUS', 'PARALYSIS' }, action = { 'family', 'PARALYZE' }, retry = 60 },
+                { id = 'r9', on = true, target = 'MELEE', include = { 'TANK' }, cond = { 'NOT_STATUS', 'HASTE' }, action = { 'family', 'HASTE' } },
+                { id = 'r10', on = true, target = 'CASTER', include = { 'TANK', 'HEALER' }, cond = { 'NOT_STATUS', 'REFRESH' }, action = { 'spell', 'REFRESH' } },
+                { id = 'r11', on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'PROTECT' }, cond2 = { 'OUT_OF_COMBAT' }, action = { 'family', 'PROTECT' } },
+                { id = 'r12', on = true, target = 'PARTY', cond = { 'NOT_STATUS', 'SHELL' }, cond2 = { 'OUT_OF_COMBAT' }, action = { 'family', 'SHELL' } },
+                { id = 'r13', on = true, target = 'SELF', cond = { 'NOT_STATUS', 'PHALANX' }, action = { 'family', 'PHALANX' } },
+                { id = 'r14', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'SC_AVAILABLE', of = 'ENEMY' } }, action = { 'ws', 'BEST' } },
+                { id = 'r15', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'NOT_SC_AVAILABLE', of = 'ENEMY' }, { 'SC_PARTNER_READY' } }, action = { 'ws', 'BEST' } },
+                { id = 'r16', on = true, target = 'SELF', cond = { 'TP_GTE', 1500 }, action = { 'ws', 'BEST' } },
+                { id = 'r17', on = true, target = 'SELF', cond = { 'ALWAYS' }, action = { 'enweak' } },
+                { id = 'r18', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 30, of = 'SELF' }, { 'MB_AVAILABLE' } }, action = { 'burst' } },
+                { id = 'r19', on = true, target = 'TARGET', conds = { { 'MPP_GTE', 70, of = 'SELF' } }, action = { 'nuke' }, retry = 30 },
+            } },
+        WAR = { name = 'World Bot Warrior',
+            rules = {
+                { id = 'r1', on = true, target = 'TARGET', conds = { { 'NOT_HAS_TOP_ENMITY' }, { 'IN_ROLE_TANK', of = 'SELF' } }, action = { 'ja', 'PROVOKE' }, wake = true },
+                { id = 'r2', on = true, target = 'TARGET', conds = { { 'NOT_HAS_TOP_ENMITY' }, { 'IN_ROLE_MAGE', of = 'ENEMY_TARGET' }, { 'IN_ROLE_HEALER', of = 'ENEMY_TARGET', orPrev = true } }, action = { 'ja', 'PROVOKE' }, wake = true },
+                -- (2026-12-12, add fix) the off tank: an add on the party, and this Warrior is not the one holding its own
+                -- monster -> Provoke the add off whoever it hits
+                { id = 'r13', on = true, target = 'ENEMY_ADD', conds = { { 'ENEMY_COUNT', { cmp = 'AT_LEAST', count = 2 } }, { 'NOT_HAS_TOP_ENMITY', of = 'ENEMY' } }, action = { 'ja', 'PROVOKE' }, wake = true },
+                { id = 'r3', on = true, target = 'TARGET', cond = { 'NOT_HAS_TOP_ENMITY' }, cond2 = { 'NOT_PT_HAS_TANK' }, action = { 'ja', 'PROVOKE' } },
+                { id = 'r4', on = true, target = 'SELF', conds = { { 'HAS_TOP_ENMITY' }, { 'HPP_LT', 50 }, { 'NOT_STATUS', 'DEFENDER' } }, action = { 'ja', 'DEFENDER' } },
+                { id = 'r5', on = true, target = 'SELF', cond = { 'TP_GTE', 1000 }, cond2 = { 'NOT_STATUS', 'SNEAK_ATTACK' }, action = { 'ja', 'SNEAK_ATTACK' } },
+                { id = 'r6', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'SC_AVAILABLE', of = 'ENEMY' } }, action = { 'ws', 'BEST' } },
+                { id = 'r7', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000 }, { 'NOT_SC_AVAILABLE', of = 'ENEMY' }, { 'SC_PARTNER_READY' } }, action = { 'ws', 'BEST' } },
+                { id = 'r8', on = true, target = 'SELF', cond = { 'TP_GTE', 1500 }, action = { 'ws', 'BEST' } },
+                { id = 'r9', on = true, target = 'SELF', cond = { 'NOT_STATUS', 'BERSERK' }, cond2 = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'BERSERK' } },
+                { id = 'r10', on = true, target = 'SELF', cond = { 'NOT_STATUS', 'WARCRY' }, action = { 'ja', 'WARCRY' } },
+                { id = 'r11', on = true, target = 'SELF', cond = { 'NOT_STATUS', 'AGGRESSOR' }, cond2 = { 'NOT_HAS_TOP_ENMITY' }, action = { 'ja', 'AGGRESSOR' } },
+                { id = 'r12', on = true, target = 'SELF', cond = { 'NOT_STATUS', 'COPY_IMAGE' }, action = { 'family', 'UTSUSEMI' } },
+            } },
+    },
+}

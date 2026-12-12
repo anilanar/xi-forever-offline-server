@@ -1,0 +1,770 @@
+--[[
+* trackid - Start Wide Scan tracking of a mob by its ID, without opening the scan list.
+*
+* Usage (also available as /tid):
+*   /trackid <id>                    Track a mob now. <id> is the 3-digit hex index (0D3),
+*                                    a full decimal mob ID (17219795) or the number the game shows (#251, the last digits of the full ID),
+*                                    or a decimal index (dec147).
+*   /trackid t                       Track your current target.
+*   /trackid id                      Show your current target's ID (hex index and full ID).
+*   /trackid stop                    Stop tracking.
+*   /trackid watch add <ids> [label] Watch one or more IDs (comma separated) in the current zone.
+*   /trackid watch remove <ids>      Stop watching IDs in the current zone.
+*   /trackid watch list              Show the watch list.
+*   /trackid watch clear             Clear the watch list for the current zone (or 'all').
+*   /trackid watch on | off          Turn the background scan on or off.
+*   /trackid watch interval <sec>    Seconds between scans (default 5).
+*   /trackid autotrack on | off      Start tracking a watched mob when it shows up (default on).
+*   /trackid sound on | off          Play a sound on alerts (default on).
+*   /trackid overlay on | off        Show the small distance/direction window (default on).
+*
+*   /trackid scan                    List what Wide Scan sees right now, with IDs and distances.
+*   /trackid debug                   Print the Wide Scan packets as they come and go.
+*
+* Wide Scan rules come from the server: the mob must be spawned and inside your Wide Scan
+* range (150 yalms for any job on XI Forever, more for RNG/BST 20+). The server ignores
+* requests that fail these checks without saying so, so this addon waits for the server's
+* tracking update, and when none comes it runs a scan to tell you why.
+--]]
+
+addon.name    = 'trackid';
+addon.author  = 'Claude for Anil';
+addon.version = '1.0';
+addon.desc    = 'Wide Scan track a mob by its ID, with an optional watch list.';
+addon.link    = '';
+
+require 'common';
+
+local chat     = require 'chat';
+local imgui    = require 'imgui';
+local settings = require 'settings';
+
+local default_settings = T{
+    watch_enabled  = true,
+    watch_interval = 5,
+    autotrack      = true,
+    sound          = true,
+    overlay        = true,
+    watch          = T{ }, -- array of T{ zone = <zone id>, index = <target index>, label = <string> }
+};
+
+local trackid = T{
+    settings = settings.load(default_settings),
+
+    tracking = nil,      -- T{ index, x, y, z, last }
+    pending  = nil,      -- T{ index, deadline, quiet }
+    scan     = nil,      -- T{ started, found = { [index] = T{ level, dx, dz } } }
+    user_scan_until = 0, -- the player opened Wide Scan themselves; do not hide those results
+    next_scan = 0,
+    zone_hold = 0,       -- no scans right after zoning
+    present  = T{ },     -- [index] = true while a watched mob is in the scan list
+    last_seen = T{ },    -- [index] = T{ level, dx, dz, at }
+    overlay_open = T{ true, },
+};
+
+settings.register('settings', 'settings_update', function (s)
+    if (s ~= nil) then
+        trackid.settings = s;
+    end
+    trackid.present = T{ };
+    trackid.last_seen = T{ };
+end);
+
+--[[ Helpers ]]--
+
+local function now()
+    return ashita.time.get_tick64() / 1000;
+end
+
+local function msg(text)
+    print(chat.header(addon.name):append(chat.message(text)));
+end
+
+local function ok(text)
+    print(chat.header(addon.name):append(chat.success(text)));
+end
+
+local function warn(text)
+    print(chat.header(addon.name):append(chat.warning(text)));
+end
+
+local function err(text)
+    print(chat.header(addon.name):append(chat.error(text)));
+end
+
+local function hex(index)
+    return ('%03X'):fmt(index);
+end
+
+-- Target index of the current target (or nil).
+local function target_index()
+    local t = AshitaCore:GetMemoryManager():GetTarget();
+    local idx = t:GetTargetIndex(t:GetIsSubTargetActive() == 0 and 0 or 1);
+    if (idx == nil or idx == 0) then return nil; end
+    return idx;
+end
+
+local function current_zone()
+    return AshitaCore:GetMemoryManager():GetParty():GetMemberZone(0);
+end
+
+local function zone_name(id)
+    return AshitaCore:GetResourceManager():GetString('zones.names', id) or ('zone ' .. tostring(id));
+end
+
+local function play_alert()
+    if (trackid.settings.sound) then
+        ashita.misc.play_sound(addon.path:append('\\sounds\\alert.wav'));
+    end
+end
+
+local function watch_entry(index, zone)
+    zone = zone or current_zone();
+    for i, w in ipairs(trackid.settings.watch) do
+        if (w.zone == zone and w.index == index) then
+            return w, i;
+        end
+    end
+    return nil, nil;
+end
+
+-- A readable name for an index: watch label, then the client's entity name, then the hex ID.
+local function display_name(index)
+    local w = watch_entry(index);
+    local name = nil;
+    if (w ~= nil and w.label ~= nil and w.label ~= '') then
+        name = w.label;
+    else
+        local ok_, n = pcall(function () return AshitaCore:GetMemoryManager():GetEntity():GetName(index); end);
+        if (ok_ and n ~= nil and n ~= '') then
+            name = n;
+        end
+    end
+    if (name ~= nil) then
+        return ('%s (%s)'):fmt(name, hex(index));
+    end
+    return hex(index);
+end
+
+local compass = { 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW' };
+
+-- dx = east/west offset, dz = north/south offset (server coordinates, north is +z).
+local function direction(dx, dz)
+    if (dx == 0 and dz == 0) then
+        return '';
+    end
+    local deg = math.deg(math.atan2(dx, dz)) % 360;
+    return compass[(math.floor((deg + 22.5) / 45) % 8) + 1];
+end
+
+--[[
+* Parses an ID typed by the player and returns the 12-bit target index, or nil.
+*   0D3, D3, 0x0D3  -> hex index
+*   #251            -> last digits of the full decimal ID, in the current zone
+*   dec147          -> decimal index
+*   17219795        -> full decimal mob ID (5+ digits); the index is the low 12 bits
+--]]
+-- The game shows mobs by the last digits of their full decimal ID (17199251 shows as 251).
+-- Full ID = 0x01000000 + zone * 0x1000 + index, so a 3-digit tail matches about four indexes
+-- in a zone. Returns them, the most likely first: your target, then mobs the client has
+-- loaded, then the rest from low to high (mobs come before NPCs in a zone's ID range).
+local function tail_candidates(tail, digits)
+    local base = 0x01000000 + current_zone() * 0x1000;
+    local mod = 10 ^ digits;
+    local ent = AshitaCore:GetMemoryManager():GetEntity();
+    local ti = target_index();
+    local first, loaded, rest = T{ }, T{ }, T{ };
+    for i = 1, 0xFFF do
+        if ((base + i) % mod == tail) then
+            local sid = 0;
+            pcall(function () sid = ent:GetServerId(i) or 0; end);
+            if (i == ti) then
+                first:append(i);
+            elseif (sid == base + i) then
+                loaded:append(i);
+            else
+                rest:append(i);
+            end
+        end
+    end
+    for _, v in ipairs(loaded) do first:append(v); end
+    for _, v in ipairs(rest) do first:append(v); end
+    return first;
+end
+
+local function parse_id(s)
+    if (s == nil) then return nil; end
+    s = s:lower():gsub('%s', '');
+    local n = nil;
+    if (s:match('^0x%x+$')) then
+        n = tonumber(s:sub(3), 16);
+    elseif (s:match('^#%d%d?%d?%d?$')) then
+        local c = tail_candidates(tonumber(s:sub(2), 10), #s - 1);
+        if (#c == 0) then return nil; end
+        local alts = T{ };
+        for i = 2, #c do alts:append(c[i]); end
+        return c[1], alts;
+    elseif (s:match('^#%d+$')) then
+        n = bit.band(tonumber(s:sub(2), 10), 0xFFF);
+    elseif (s:match('^dec%d+$')) then
+        n = tonumber(s:sub(4), 10);
+    elseif (s:match('^%d%d%d%d%d+$')) then
+        n = bit.band(tonumber(s, 10), 0xFFF);
+    elseif (s:match('^%x%x?%x?%x?$')) then
+        n = tonumber(s, 16);
+    end
+    if (n == nil or n < 1 or n > 0xFFF) then
+        return nil;
+    end
+    return n;
+end
+
+local function parse_id_list(s)
+    local out = T{ };
+    for part in s:gmatch('[^,]+') do
+        local n = parse_id(part);
+        if (n == nil) then
+            return nil, part;
+        end
+        out:append(n);
+    end
+    return out, nil;
+end
+
+--[[ Packets ]]--
+
+-- Client -> server packets are 8 bytes: id, size (2 words << 1), 2 sync bytes, 4 data bytes.
+local function send_track(index, quiet, alts)
+    local packet = { 0xF5, 0x04, 0x00, 0x00, bit.band(index, 0xFF), bit.band(bit.rshift(index, 8), 0xFF), 0x00, 0x00 };
+    AshitaCore:GetPacketManager():AddOutgoingPacket(0xF5, packet);
+    trackid.pending = T{ index = index, deadline = now() + 4, quiet = quiet, alts = alts };
+end
+
+local function send_stop()
+    local packet = { 0xF6, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    AshitaCore:GetPacketManager():AddOutgoingPacket(0xF6, packet);
+end
+
+local function send_scan(purpose, index)
+    local packet = { 0xF4, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00 };
+    AshitaCore:GetPacketManager():AddOutgoingPacket(0xF4, packet);
+    trackid.scan = T{ started = now(), found = T{ }, purpose = purpose, index = index };
+    trackid.next_scan = now() + math.max(2, trackid.settings.watch_interval);
+end
+
+--[[ Watch logic ]]--
+
+local function zone_watch()
+    local zone = current_zone();
+    local out = T{ };
+    for _, w in ipairs(trackid.settings.watch) do
+        if (w.zone == zone) then
+            out:append(w);
+        end
+    end
+    return out;
+end
+
+local function report_scan(scan)
+    local found = scan.found;
+    local count = 0;
+    for _ in pairs(found) do count = count + 1; end
+
+    if (scan.purpose == 'diagnose') then
+        local idx = scan.index;
+        local f = found[idx];
+        if (f == nil and scan.alts ~= nil) then
+            for _, a in ipairs(scan.alts) do
+                if (found[a] ~= nil and found[a].type == 2) then
+                    msg(('%s is not in range, but %s ends in the same digits and is. Tracking that one.'):fmt(hex(idx), hex(a)));
+                    send_track(a, false);
+                    return;
+                end
+            end
+        end
+        if (count == 0) then
+            err('Wide Scan came back empty, so the server gives you no Wide Scan range right now. Try the game\'s own Wide Scan to compare.');
+        elseif (f ~= nil) then
+            local dist = math.sqrt(f.dx * f.dx + f.dz * f.dz);
+            err(('%s IS in the scan list (Lv.%d, %d yalms %s), but the server did not start tracking it. Run /trackid debug and try again, then send me what it prints.'):fmt(display_name(idx), f.level, math.floor(dist + 0.5), direction(f.dx, f.dz)));
+        else
+            err(('%s is not in the scan list (the scan found %d other entries). Either nothing with that ID is spawned and in range, or the ID is not the one the game uses.'):fmt(display_name(idx), count));
+            local ti = target_index();
+            if (ti ~= nil and ti ~= idx) then
+                msg(('Your current target %s has ID %s. To track it: /trackid %s  (or /trackid t)'):fmt(display_name(ti), hex(ti), hex(ti)));
+            else
+                msg('Target the mob and type /trackid t, or /trackid scan to see the IDs in range.');
+            end
+        end
+    elseif (scan.purpose == 'list') then
+        local rows = T{ };
+        for idx, f in pairs(found) do
+            if (f.type == 2) then
+                rows:append(T{ index = idx, f = f, dist = math.sqrt(f.dx * f.dx + f.dz * f.dz) });
+            end
+        end
+        table.sort(rows, function (a, b) return a.dist < b.dist; end);
+        msg(('Wide Scan sees %d mobs (%d entries in total), nearest first:'):fmt(#rows, count));
+        for i, r in ipairs(rows) do
+            if (i > 40) then
+                msg(('...and %d more.'):fmt(#rows - 40));
+                break;
+            end
+            print(chat.header(addon.name):append(chat.success(hex(r.index))):append(chat.message(('  Lv.%d  %d yalms %s  %s'):fmt(r.f.level, math.floor(r.dist + 0.5), direction(r.f.dx, r.f.dz), display_name(r.index)))));
+        end
+    end
+end
+
+local function finish_scan()
+    local scan = trackid.scan;
+    local found = scan.found;
+    trackid.scan = nil;
+    report_scan(scan);
+
+    local to_track = nil;
+    for _, w in ipairs(zone_watch()) do
+        local f = found[w.index];
+        if (f ~= nil) then
+            trackid.last_seen[w.index] = T{ level = f.level, dx = f.dx, dz = f.dz, at = now() };
+            if (not trackid.present[w.index]) then
+                trackid.present[w.index] = true;
+                local dist = math.sqrt(f.dx * f.dx + f.dz * f.dz);
+                ok(('%s is in Wide Scan range: Lv.%d, about %d yalms %s.'):fmt(display_name(w.index), f.level, math.floor(dist + 0.5), direction(f.dx, f.dz)));
+                play_alert();
+                if (to_track == nil) then
+                    to_track = w.index;
+                end
+            end
+        else
+            trackid.present[w.index] = nil;
+        end
+    end
+
+    if (to_track ~= nil and trackid.settings.autotrack and trackid.tracking == nil and trackid.pending == nil) then
+        send_track(to_track, false);
+    end
+end
+
+--[[ Commands ]]--
+
+local function print_help()
+    msg('Commands (/trackid or /tid):');
+    local cmds = {
+        { '<id>', 'Track a mob now. 0D3 = hex ID, #251 = the number the game shows, 17219795 = full ID.' },
+        { 't', 'Track your current target.' },
+        { 'id', 'Show your current target\'s ID.' },
+        { 'stop', 'Stop tracking.' },
+        { 'watch add <ids> [label]', 'Watch IDs in this zone, comma separated (0D3,15D Stray Mary).' },
+        { 'watch remove <ids>', 'Stop watching IDs in this zone.' },
+        { 'watch list', 'Show the watch list.' },
+        { 'watch clear [all]', 'Clear this zone\'s watch list, or every zone\'s.' },
+        { 'watch on | off', 'Turn the background scan on or off.' },
+        { 'watch interval <sec>', 'Seconds between scans.' },
+        { 'autotrack on | off', 'Track a watched mob as soon as it shows up.' },
+        { 'sound on | off', 'Alert sound.' },
+        { 'overlay on | off', 'Distance and direction window.' },
+        { 'scan', 'List the mobs Wide Scan sees, with IDs and distances.' },
+        { 'debug', 'Print Wide Scan packets (toggle).' },
+    };
+    for _, c in ipairs(cmds) do
+        print(chat.header(addon.name):append(chat.success('/trackid ' .. c[1])):append(chat.message(' - ' .. c[2])));
+    end
+end
+
+local function on_off(v)
+    if (v == nil) then return nil; end
+    v = v:lower();
+    if (v == 'on' or v == 'true' or v == '1') then return true; end
+    if (v == 'off' or v == 'false' or v == '0') then return false; end
+    return nil;
+end
+
+local function cmd_watch(args)
+    local sub = (args[3] or 'list'):lower();
+    local zone = current_zone();
+
+    if (sub == 'add') then
+        if (args[4] == nil) then
+            err('Usage: /trackid watch add <ids> [label]');
+            return;
+        end
+        local ids, bad = parse_id_list(args[4]);
+        if (ids == nil) then
+            err('Not a valid ID: ' .. tostring(bad));
+            return;
+        end
+        local label = table.concat(args, ' ', 5);
+        for _, idx in ipairs(ids) do
+            local w = watch_entry(idx, zone);
+            if (w ~= nil) then
+                w.label = label;
+            else
+                trackid.settings.watch:append(T{ zone = zone, index = idx, label = label });
+            end
+            msg(('Watching %s in %s.'):fmt(display_name(idx), zone_name(zone)));
+        end
+        settings.save();
+        if (not trackid.settings.watch_enabled) then
+            warn('The watch scan is off. Turn it on with /trackid watch on');
+        end
+        trackid.next_scan = 0;
+        return;
+    end
+
+    if (sub == 'remove' or sub == 'rm' or sub == 'del') then
+        local ids, bad = parse_id_list(args[4] or '');
+        if (ids == nil or #ids == 0) then
+            err('Not a valid ID: ' .. tostring(bad or args[4]));
+            return;
+        end
+        for _, idx in ipairs(ids) do
+            local w, i = watch_entry(idx, zone);
+            if (i ~= nil) then
+                table.remove(trackid.settings.watch, i);
+                trackid.present[idx] = nil;
+                msg('Removed ' .. hex(idx) .. '.');
+            else
+                warn(hex(idx) .. ' is not on this zone\'s watch list.');
+            end
+        end
+        settings.save();
+        return;
+    end
+
+    if (sub == 'clear') then
+        if (args[4] ~= nil and args[4]:lower() == 'all') then
+            trackid.settings.watch = T{ };
+            msg('Cleared the whole watch list.');
+        else
+            local keep = T{ };
+            for _, w in ipairs(trackid.settings.watch) do
+                if (w.zone ~= zone) then keep:append(w); end
+            end
+            trackid.settings.watch = keep;
+            msg('Cleared the watch list for ' .. zone_name(zone) .. '.');
+        end
+        trackid.present = T{ };
+        settings.save();
+        return;
+    end
+
+    local flag = on_off(sub);
+    if (flag ~= nil) then
+        trackid.settings.watch_enabled = flag;
+        trackid.next_scan = 0;
+        settings.save();
+        msg('Watch scan ' .. (flag and 'on' or 'off') .. '.');
+        return;
+    end
+
+    if (sub == 'interval') then
+        local n = tonumber(args[4] or '');
+        if (n == nil or n < 2) then
+            err('Usage: /trackid watch interval <seconds, 2 or more>');
+            return;
+        end
+        trackid.settings.watch_interval = n;
+        settings.save();
+        msg(('Scanning every %d seconds.'):fmt(n));
+        return;
+    end
+
+    -- list
+    if (#trackid.settings.watch == 0) then
+        msg('The watch list is empty. Add with /trackid watch add 0D3 Stray Mary');
+        return;
+    end
+    msg(('Watch list (scan %s, every %ds):'):fmt(trackid.settings.watch_enabled and 'on' or 'off', trackid.settings.watch_interval));
+    for _, w in ipairs(trackid.settings.watch) do
+        local here = w.zone == zone;
+        local state = here and (trackid.present[w.index] and ' - in range' or ' - not in range') or '';
+        local label = (w.label ~= nil and w.label ~= '') and (' ' .. w.label) or '';
+        print(chat.header(addon.name):append(chat.success(hex(w.index))):append(chat.message(label .. ' [' .. zone_name(w.zone) .. ']' .. state)));
+    end
+end
+
+ashita.events.register('command', 'command_cb', function (e)
+    local args = e.command:args();
+    if (#args == 0 or not args[1]:lower():any('/trackid', '/tid')) then
+        return;
+    end
+    e.blocked = true;
+
+    local sub = (args[2] or 'help'):lower();
+
+    if (sub == 'help') then
+        print_help();
+        return;
+    end
+
+    if (sub == 'stop') then
+        send_stop();
+        trackid.tracking = nil;
+        trackid.pending = nil;
+        msg('Stopped tracking.');
+        return;
+    end
+
+    if (sub == 'watch') then
+        cmd_watch(args);
+        return;
+    end
+
+    if (sub == 't' or sub == 'target' or sub == 'id') then
+        local ti = target_index();
+        if (ti == nil) then
+            err('You have no target.');
+            return;
+        end
+        if (sub == 'id') then
+            local sid = AshitaCore:GetMemoryManager():GetEntity():GetServerId(ti);
+            msg(('%s: ID %s (full ID %d)'):fmt(display_name(ti), hex(ti), sid or 0));
+            return;
+        end
+        msg('Asking the server to track ' .. display_name(ti) .. '...');
+        send_track(ti, false);
+        return;
+    end
+
+    if (sub == 'scan') then
+        if (trackid.scan ~= nil) then
+            warn('A scan is already running; try again in a moment.');
+            return;
+        end
+        send_scan('list');
+        return;
+    end
+
+    if (sub == 'debug') then
+        trackid.debug = not trackid.debug;
+        msg('Packet debug ' .. (trackid.debug and 'on' or 'off') .. '.');
+        return;
+    end
+
+    if (sub == 'autotrack' or sub == 'sound' or sub == 'overlay') then
+        local flag = on_off(args[3]);
+        if (flag == nil) then
+            err(('Usage: /trackid %s on | off'):fmt(sub));
+            return;
+        end
+        trackid.settings[sub] = flag;
+        settings.save();
+        msg(('%s %s.'):fmt(sub, flag and 'on' or 'off'));
+        return;
+    end
+
+    local index, alts = parse_id(args[2]);
+    if (index == nil) then
+        err('Not a valid ID: ' .. args[2] .. '. Try 0D3 (hex), #251 (the number the game shows) or 17219795 (full ID).');
+        return;
+    end
+    local typed = args[2]:lower();
+    if (typed:match('^#%d%d?%d?%d?$')) then
+        msg(('%s matches hex ID %s here (full ID %d).'):fmt(args[2], hex(index), 0x01000000 + current_zone() * 0x1000 + index));
+    elseif (typed:match('^#') or typed:match('^dec') or typed:match('^%d%d%d%d%d+$')) then
+        msg(('%s is decimal; as a hex ID that is %s.'):fmt(args[2], hex(index)));
+    end
+    msg('Asking the server to track ' .. display_name(index) .. '...');
+    send_track(index, false, alts);
+end);
+
+--[[ Packets ]]--
+
+local function debug_packet(dir, e)
+    if (trackid.debug and e.id >= 0x00F4 and e.id <= 0x00F6) then
+        local n = math.min(e.size or #e.data, 24);
+        local bytes = T{ };
+        for i = 1, n do bytes:append(('%02X'):fmt(e.data:byte(i))); end
+        print(chat.header(addon.name):append(chat.color1(6, ('%s 0x%03X%s: %s'):fmt(dir, e.id, e.injected and ' (addon)' or '', table.concat(bytes, ' ')))));
+    end
+end
+
+ashita.events.register('packet_out', 'packet_out_cb', function (e)
+    debug_packet('out', e);
+    if (e.injected) then return; end
+
+    if (e.id == 0x00F4) then
+        -- The player opened Wide Scan; let them see the results even if our scan is in flight.
+        trackid.user_scan_until = now() + 5;
+    elseif (e.id == 0x00F6) then
+        -- The player stopped tracking from the game menu.
+        trackid.tracking = nil;
+        trackid.pending = nil;
+    end
+end);
+
+ashita.events.register('packet_in', 'packet_in_cb', function (e)
+    if (e.id ~= 0x00F4) then debug_packet('in', e); end -- list entries are too many to print
+    -- Zone change: forget everything that is zone specific.
+    if (e.id == 0x000A) then
+        trackid.tracking = nil;
+        trackid.pending = nil;
+        trackid.scan = nil;
+        trackid.present = T{ };
+        trackid.last_seen = T{ };
+        trackid.zone_hold = now() + 10;
+        return;
+    end
+
+    local hide = trackid.scan ~= nil and now() > trackid.user_scan_until;
+
+    -- Wide Scan list start / end
+    if (e.id == 0x00F6) then
+        local state = struct.unpack('B', e.data, 0x04 + 1);
+        if (trackid.scan ~= nil and state == 0x02) then
+            finish_scan();
+        end
+        if (hide and (state == 0x01 or state == 0x02)) then
+            e.blocked = true;
+        end
+        return;
+    end
+
+    -- Wide Scan list entry
+    if (e.id == 0x00F4) then
+        if (trackid.scan ~= nil) then
+            local index = struct.unpack('H', e.data, 0x04 + 1);
+            local level = struct.unpack('B', e.data, 0x06 + 1);
+            local dx    = struct.unpack('h', e.data, 0x08 + 1);
+            local dz    = struct.unpack('h', e.data, 0x0A + 1);
+            local ty    = bit.band(struct.unpack('B', e.data, 0x07 + 1), 0x07);
+            trackid.scan.found[index] = T{ level = level, dx = dx, dz = dz, type = ty };
+        end
+        if (hide) then
+            e.blocked = true;
+        end
+        return;
+    end
+
+    -- Tracking position update
+    if (e.id == 0x00F5) then
+        local x, y, z = struct.unpack('fff', e.data, 0x04 + 1);
+        local index   = struct.unpack('H', e.data, 0x12 + 1);
+        local state   = struct.unpack('B', e.data, 0x14 + 1);
+
+        if (state == 2 or state == 3) then
+            local name = display_name(index);
+            trackid.tracking = nil;
+            trackid.present[index] = nil;
+            if (trackid.pending ~= nil and trackid.pending.index == index) then
+                trackid.pending = nil;
+            end
+            warn('Lost track of ' .. name .. ' (it died or despawned).');
+            play_alert();
+            return;
+        end
+
+        local t = trackid.tracking;
+        if (t == nil or t.index ~= index) then
+            trackid.tracking = T{ index = index };
+            t = trackid.tracking;
+            if (trackid.pending ~= nil and trackid.pending.index == index) then
+                ok('Now tracking ' .. display_name(index) .. '.');
+            end
+        end
+        if (trackid.pending ~= nil and trackid.pending.index == index) then
+            trackid.pending = nil;
+        end
+        t.x, t.y, t.z, t.last = x, y, z, now();
+        return;
+    end
+end);
+
+--[[ Timers and overlay ]]--
+
+local function tick()
+    local t = now();
+
+    -- Did the server accept our tracking request?
+    local p = trackid.pending;
+    if (p ~= nil and t > p.deadline) then
+        trackid.pending = nil;
+        if (not p.quiet) then
+            warn(('The server did not start tracking %s. Checking Wide Scan to see why...'):fmt(display_name(p.index)));
+            if (trackid.scan == nil) then
+                send_scan('diagnose', p.index);
+                trackid.scan.alts = p.alts;
+            end
+        end
+    end
+
+    -- Updates stop when tracking ends some other way.
+    if (trackid.tracking ~= nil and trackid.tracking.last ~= nil and t - trackid.tracking.last > 15) then
+        trackid.tracking = nil;
+    end
+
+    -- Scan timeout
+    if (trackid.scan ~= nil and t - trackid.scan.started > 5) then
+        trackid.scan = nil;
+    end
+
+    -- Background watch scan
+    if (trackid.settings.watch_enabled and trackid.scan == nil and t >= trackid.next_scan and t >= trackid.zone_hold) then
+        trackid.next_scan = t + math.max(2, trackid.settings.watch_interval);
+        local party = AshitaCore:GetMemoryManager():GetParty();
+        if (party:GetMemberIsActive(0) ~= 0 and party:GetMemberServerId(0) ~= 0 and #zone_watch() > 0) then
+            send_scan();
+        end
+    end
+end
+
+local function draw_overlay()
+    if (not trackid.settings.overlay) then return; end
+
+    local watched = zone_watch();
+    if (trackid.tracking == nil and #watched == 0) then return; end
+
+    local flags = bit.bor(ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoFocusOnAppearing, ImGuiWindowFlags_NoNav);
+    imgui.SetNextWindowBgAlpha(0.8);
+    if (imgui.Begin('trackid', trackid.overlay_open, flags)) then
+        local tr = trackid.tracking;
+        if (tr ~= nil and tr.x ~= nil) then
+            local mm = AshitaCore:GetMemoryManager();
+            local me = mm:GetParty():GetMemberTargetIndex(0);
+            local ent = mm:GetEntity();
+            -- Ashita: X = east, Y = north, Z = height. Server packet: x = east, y = height, z = north.
+            local dx = tr.x - ent:GetLocalPositionX(me);
+            local dz = tr.z - ent:GetLocalPositionY(me);
+            local dist = math.sqrt(dx * dx + dz * dz);
+            imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, 'Tracking ' .. display_name(tr.index));
+            imgui.Text(('%.1f yalms %s'):fmt(dist, direction(dx, dz)));
+        elseif (trackid.pending ~= nil) then
+            imgui.Text('Requesting ' .. display_name(trackid.pending.index) .. '...');
+        else
+            imgui.TextDisabled('Not tracking');
+        end
+
+        if (#watched > 0) then
+            imgui.Separator();
+            imgui.TextDisabled(trackid.settings.watch_enabled and 'Watching' or 'Watch off');
+            for _, w in ipairs(watched) do
+                if (trackid.present[w.index]) then
+                    imgui.TextColored({ 1.0, 0.85, 0.3, 1.0 }, display_name(w.index) .. ' - in range');
+                else
+                    imgui.TextDisabled(display_name(w.index));
+                end
+            end
+        end
+    end
+    imgui.End();
+
+    if (not trackid.overlay_open[1]) then
+        trackid.overlay_open[1] = true;
+        trackid.settings.overlay = false;
+        settings.save();
+        msg('Overlay hidden. Show it again with /trackid overlay on');
+    end
+end
+
+ashita.events.register('d3d_present', 'present_cb', function ()
+    tick();
+    draw_overlay();
+end);
+
+ashita.events.register('load', 'load_cb', function ()
+    msg('Loaded. Type /trackid help for commands.');
+end);
+
+ashita.events.register('unload', 'unload_cb', function ()
+    settings.save();
+end);

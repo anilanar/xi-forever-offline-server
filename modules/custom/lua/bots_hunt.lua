@@ -49,7 +49,9 @@ local NO_WAY_MOVE   = 3     -- pulls in a row it could not get to: the party tak
 local STUCK_PLACE   = 3     -- camps in a row it could not walk to: boxed in, put at a new camp (2026-12-05)
 local PARTY_MIN_LVL = 10
 local GR_AMMO_LOW   = 8     -- rounds: under this a puller hands the pull on (bots_gear.lua AMMO_LOW)
-local PARTY_SPAN    = 3     -- levels: a bot party (no Level Sync) takes bots this close to the first one picked
+-- (2026-12-12, Anil: "limit parties to at most 2 level difference") was 3 around the first one picked, so a party
+-- could span 6 levels; now the highest and lowest member of a bot party (no Level Sync) are at most this far apart
+local PARTY_SPAN    = 2     -- levels: the most a bot party's (no Level Sync) members' levels may differ
 local PARTY_CHECK   = 20    -- seconds between two "does anyone form a party?" checks
 -- Level Sync (Phoenix rules: the levels in the party within 10 of each other, the target 10+, gear is not synced):
 -- about this share of bot parties are formed that way, synced to their lowest member, as players did
@@ -82,8 +84,10 @@ local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
 
 -- where to hunt, by level and nation (0 San d'Oria, 1 Bastok, 2 Windurst)
 local AREAS = {
-    { 1, 7,   { [0] = { 100, 101 }, [1] = { 106, 107 }, [2] = { 115, 116 } } },        -- Ronfaure, Gustaberg, Sarutabaruta
-    { 8, 15,  { [0] = { 102, 101 }, [1] = { 108, 107 }, [2] = { 117, 116 } } },        -- La Theine, Konschtat, Tahrongi
+    -- (2026-12-12, Anil: "for solo bots ... stick to city zones and around and kill lv1-3 mobs until lv10") the home
+    -- fields up to 9 (was 7): their monsters (Lv1-8) are still easy prey there, 100-140 exp each; the second fields from 10
+    { 1, 9,   { [0] = { 100, 101 }, [1] = { 106, 107 }, [2] = { 115, 116 } } },        -- Ronfaure, Gustaberg, Sarutabaruta
+    { 10, 15, { [0] = { 102, 101 }, [1] = { 108, 107 }, [2] = { 117, 116 } } },        -- La Theine, Konschtat, Tahrongi
     { 13, 20, { [0] = { 103, 104 }, [1] = { 103, 108 }, [2] = { 103, 118 } } },        -- Valkurm, Jugner, Buburimu
     { 19, 28, { [0] = { 126, 104, 196 }, [1] = { 126, 173, 196 }, [2] = { 126, 118, 120 } } }, -- Qufim, Gusgen, Korroloka, Sauromugue
     { 27, 40, { [0] = { 197, 120, 200 }, [1] = { 197, 200, 173 }, [2] = { 197, 120, 200 } } }, -- Crawlers' Nest, Garlaige
@@ -105,21 +109,22 @@ local PARTY_AREAS = {
     -- killer of the Lv10-15 parties there) half the share at 12. (2026-12-05, 21:20: 64 bot deaths there for 86 kills, its
     -- hares and lizards Lv15-19: nothing a Lv10-11 party can pull, all that walks by kills it: Valkurm from Lv12)
     -- Valkurm from Lv12
-    { 12, 12, 103, 25 }, { 13, 14, 103, 50 }, { 10, 14, 118, 25 }, -- Valkurm Dunes, Buburimu Peninsula
+    -- (2026-12-12) Valkurm and Buburimu from 13: their lowest monsters are Lv15 (1-3 over the highest member); Pashhow added
+    { 13, 14, 103, 50 }, { 13, 14, 118, 25 }, -- Valkurm Dunes, Buburimu Peninsula (Pashhow 12-14 dropped 2026-12-12: Lv27 aggressive Malboros)
     { 10, 14, 102, 7 }, { 10, 14, 108, 7 }, { 10, 14, 117, 6 }, -- La Theine Plateau, Konschtat Highlands, Tahrongi Canyon
-    { 12, 15, 198, 5 }, { 12, 14, 119, 5 },                -- Maze of Shakhrami, Meriphataud Mountains
+    { 12, 15, 198, 5 },                                    -- Maze of Shakhrami (Meriphataud 12-14 dropped 2026-12-12: Lv17-21 goblins)
     -- (2026-12-06, 16:05: Lv20 bats killed three bots of a Lv10 party in Ordelle's) Ordelle's from Lv12
     { 12, 14, 193, 4 }, { 11, 14, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
     -- 15-19: Valkurm, Buburimu; Jugner, Pashhow, Meriphataud and the rest
     { 15, 19, 103, 45 }, { 15, 19, 118, 25 },
-    { 15, 19, 104, 6 }, { 15, 19, 109, 6 }, { 15, 19, 119, 6 }, -- Jugner Forest, Pashhow Marshlands, Meriphataud
+    { 15, 19, 104, 6 }, { 15, 19, 119, 6 }, -- Jugner Forest, Meriphataud (Pashhow 15-19 dropped 2026-12-12: Lv27 aggressive Malboros)
     -- (2026-12-06, 16:05: a Lv15 party wiped twice by Korroloka's aggressive Lv24-25 jellies; its Lv20 worms link with
     -- Lv24 ones) Korroloka from Lv18
     { 18, 19, 173, 4 }, { 17, 19, 120, 3 }, { 16, 19, 110, 3 }, -- Korroloka Tunnel, Sauromugue Champaign, Rolanberry
     { 15, 19, 198, 3 }, { 15, 19, 191, 2 }, { 15, 19, 147, 2 }, { 15, 19, 151, 2 }, -- Shakhrami, Dangruf, Beadeaux, Oztroja
     { 15, 19, 193, 4 }, { 15, 19, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
     -- 20-27: Qufim
-    { 20, 27, 126, 50 },                                   -- Qufim Island
+    { 24, 28, 126, 50 },                                   -- Qufim Island (2026-12-12: from 24, was 20 - its monsters are Lv26-29)
     { 20, 27, 119, 8 }, { 20, 27, 120, 8 }, { 20, 27, 110, 6 }, { 20, 27, 166, 6 }, -- Meriphataud, Sauromugue, Rolanberry, Ranguemont
     { 20, 27, 184, 5 }, { 20, 27, 173, 5 }, { 20, 27, 198, 5 }, { 20, 27, 193, 4 }, -- Lower Delkfutt's, Korroloka, Shakhrami, Ordelle's
     { 20, 27, 121, 4 }, { 20, 27, 149, 3 }, { 20, 26, 142, 3 },   -- Zi'Tah, Davoi, Yughott Grotto
@@ -154,7 +159,7 @@ local PARTY_AREAS = {
     { 68, 75, 65, 5 }, { 68, 75, 62, 4 }, { 68, 75, 4, 4 }, { 68, 75, 7, 4 }, { 68, 75, 122, 4 }, { 68, 75, 12, 4 }, -- Mamook, Halvung, Bibiki, Attohwa, Ro'Maeve, Newton
     -- (2026-12-05: "Those are fun places too. I want the bots to use them but at their leveling range monsters
     -- there") the dungeons: at the levels of this server's own monsters there, now and then
-    { 10, 21, 190, 3 },   -- King Ranperre's Tomb
+    -- (2026-12-12) King Ranperre's Tomb dropped: undead and goblins at these levels (68 party deaths on 2026-12-12)
     { 24, 27, 123, 5 },   -- Yuhtunga Jungle (beside its 28-36 row)
     { 37, 51, 123, 4 },
     { 34, 36, 200, 5 },   -- Garlaige Citadel (beside its 37-59 rows)
@@ -682,15 +687,56 @@ local CHECK_FLOOR   = 3 -- a party never hunts easier than "decent challenge" (l
 -- a group of 5, 4 or 5 levels over, a group of 4, 3-4 levels over", and "focusing on the lowest level monsters first".
 -- So: never more than LEVEL_CAP levels over the weakest member, never easier than decent challenge (its /check), and
 -- among those the lowest monsters first, then the nearest. (Was: very tough / incredibly tough first for six.)
-local LEVEL_CAP = { [6] = 6, [5] = 5, [4] = 4, [3] = 2 }
+-- (2026-12-12, Anil: "let's try fighting 1-3 levels above first and see if they keep dying") the day's log: 407 deaths in
+-- bot parties, most to monsters 4-6 levels over the bot that fell (the cap was over the weakest member, and the server
+-- pays exp against the highest). Now LEVEL_CAP is over the party's HIGHEST member, and the floor is LEVEL_CAP - 2:
+-- 5 or 6 members +1..+3, 4 members 0..+2, 3 members -1..+1. Monsters that attack on their own (undead, beastmen at
+-- their camps, bombs, ghosts, elementals, hounds) are not pulled at all.
+local LEVEL_CAP = { [6] = 3, [5] = 3, [4] = 2, [3] = 1 }
 local function levelRange(lvl, party)
     if party then
         local n = math.max(3, math.min(6, type(party) == 'number' and party or 3))
-        return math.max(1, lvl - 3), lvl + LEVEL_CAP[n]
+        return math.max(1, lvl - 3), lvl + PARTY_SPAN + LEVEL_CAP[n] -- (lvl: the weakest; the cap counts from the highest)
     end
 
-    return math.max(1, lvl - (lvl <= 10 and 3 or 5)), lvl + (lvl <= 5 and 1 or 0)
+    -- (2026-12-12, Anil: "let them kill easy preys (except at lv1-lv3)"; the log of that day: 12,141 deaths of bots
+    -- hunting alone, most at levels 1-5 to a monster one level above them) never above its own level; from level 4
+    -- only easy prey (the /check, in the hunt's monster scan: H.soloFits)
+    -- (2026-12-12) up to 10 the easy prey reaches 6 levels down (a Lv9 gets 100 exp from a Lv3), so the look goes that far
+    return math.max(1, lvl - (lvl <= 10 and 6 or 5)), lvl
 end
+
+-- (2026-12-12) a bot hunting alone: from SOLO_EASY_FROM on only monsters that /check as easy prey (or incredibly easy prey
+-- that still gives exp); below that level anything up to its own level (there is next to no easy prey at levels 1-3)
+-- (no new locals here: this file's main chunk is at LuaJIT's 200-local limit)
+function H.soloFits(bot, mob)
+    if bot:getMainLvl() < 10 and H.isBeast(mob) then
+        return false -- (2026-12-12: a lone bot below Lv10 never takes on a beastman)
+    end
+
+    -- (2026-12-12, Anil: yes to "solo bots stop pulling aggressive mobs") a monster that attacks on its own is not taken
+    -- (goblins, orcs, yagudo, quadav, crawlers ... were 4,500 of that morning's 12,141 solo deaths)
+    if senses then
+        local okI, i = pcall(senses.info, mob)
+        if okI and i and i.aggressive then
+            return false
+        end
+    end
+
+    if bot:getMainLvl() < 4 then -- (SOLO_EASY_FROM)
+        return true
+    end
+
+    local ok, c = pcall(function()
+        return bot:checkDifficulty(mob)
+    end)
+    if not ok or type(c) ~= 'number' then
+        return mob:getMainLvl() < bot:getMainLvl() -- (no /check: below its level)
+    end
+
+    return c >= 1 and c <= 2 -- incredibly easy prey, easy prey
+end
+
 
 H.levelRange = levelRange
 
@@ -702,20 +748,28 @@ local function partyFit(probe, mob, size, lvl)
         return probe:getMainLvl()
     end)
     local low = (okL and type(pl) == 'number') and math.min(lvl, pl) or lvl
-    local d = mob:getMainLvl() - low
-    if d > LEVEL_CAP[n] then
+    -- (2026-12-12) the party's highest member (the server grades exp against it); a Level Sync party shows its synced levels
+    local high = low
+    pcall(function()
+        for _, m in pairs(probe:getParty() or {}) do
+            local ml = m:getMainLvl()
+            if type(ml) == 'number' and ml > high and ml <= low + 10 then
+                high = ml
+            end
+        end
+    end)
+
+    local d = mob:getMainLvl() - high
+    if d > LEVEL_CAP[n] or d < LEVEL_CAP[n] - (LEVEL_CAP.window or 2) then
         return nil
     end
 
-    local ok, c = pcall(function()
-        return probe:checkDifficulty(mob)
-    end)
-    if ok and type(c) == 'number' then
-        if c < CHECK_FLOOR then
+    -- (2026-12-12) only monsters that do not attack on their own
+    if senses then
+        local okI, i = pcall(senses.info, mob)
+        if okI and i and i.aggressive then
             return nil
         end
-    elseif d < -2 then
-        return nil -- (no /check: about decent challenge and up)
     end
 
     return d
@@ -837,6 +891,17 @@ function H.partyCamp(huntLvl, size, probe, avoid)
         end
     end
 
+    -- (2026-12-12) no camp out of sight of aggressive / night monsters anywhere in the band: the least bad spot, as before
+    if not H.campLoose then
+        H.campLoose = true
+        local ok, zoneId, camp, chance, there = pcall(H.partyCamp, huntLvl, size, probe, avoid)
+        H.campLoose = nil
+        if ok and zoneId then
+            print(string.format('[bots] a Lv%d party finds no camp clear of aggressive or night monsters: the least bad one', huntLvl))
+            return zoneId, camp, chance, there
+        end
+    end
+
     return nil, nil
 end
 
@@ -901,6 +966,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
         local ml = mob:getMainLvl()
         if
             ml >= lo and ml <= hi and isEnemy(mob) and mob:isAlive() and not mob:isNM() and
+            not (not partyLvl and lvl < 10 and H.isBeast(mob)) and -- (2026-12-12: no beastmen for solo bots below Lv10)
             not (xi.growNm ~= nil and xi.growNm.leave ~= nil and xi.growNm.leave[mob:getID()] == true) -- (see freeMob)
         then
             local mp = mob:getPos()
@@ -1003,7 +1069,8 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
     -- beyond its notice range; no such spot here: no camp (the party tries another zone of its band)
     local strong = {}
     if senses then
-        local over = ({ [6] = 7, [5] = 6 })[type(partyLvl) == 'number' and partyLvl or 0] or 5
+        -- (2026-12-12) alone: aggressive monsters 2 levels over it already keep a camp away (was 5)
+        local over = ({ [6] = 7, [5] = 6 })[type(partyLvl) == 'number' and partyLvl or 0] or (partyLvl and 5 or 2)
         for _, m in ipairs(mobs) do
             local okS, yes = pcall(function()
                 return isEnemy(m) and m:isAlive() and m:getMainLvl() >= lvl + over and senses.aggroesOn(m, probe or lvl)
@@ -1016,6 +1083,61 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
                 strong[#strong + 1] = { p = m:getPos(), sp = okP and type(sp) == 'table' and sp.x ~= nil and sp or nil, r2 = r * r }
             end
         end
+    end
+
+    -- (2026-12-12, Anil: "camp them at city zones where there are no beastmen") alone below Lv10: a camp keeps
+    -- BEAST_SPACE yalms from every beastman (Yagudo, Goblin, Quadav, Orc ...) and from its spawn point, dead or alive.
+    -- They were most of the solo deaths, even 1-3 levels below the bot. No such spot: the least bad one, as before.
+    -- (2026-12-12, Anil: "gobs etc hitting parties, isn't that a problem of camp too?") a party: every aggressive
+    -- monster 2+ levels over its weakest member (goblins, night undead ...), spawned or not (its spawn point counts, so
+    -- a camp made by day is not in the middle of the undead at night), is kept BEAST_SPACE yalms off as well.
+    local beasts = {}
+    local soloBeasts = not partyLvl and lvl < 10
+    if soloBeasts or partyLvl then
+        for _, m in ipairs(mobs) do
+            local avoid = false
+            if soloBeasts then
+                avoid = H.isBeast(m)
+            elseif senses then
+                local okA, a = pcall(function()
+                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= lvl + 2 and senses.info(m).aggressive == true
+                end)
+                avoid = okA and a == true
+            end
+
+            -- (2026-12-12, Anil: "for camps and night mobs, we need to somehow take night spawns into consideration") a
+            -- party: an aggressive monster that comes out only at night or in the evening (Tahrongi's Ghosts ...) at the
+            -- weakest member's level or over, kept NIGHT_SPACE yalms off its spawn point by day as well (a camp lasts)
+            local r = nil
+            if not avoid and partyLvl and senses and H.isNightSpawner(m) then
+                local okN, n = pcall(function()
+                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= lvl and senses.info(m).aggressive == true
+                end)
+                if okN and n == true then
+                    avoid, r = true, H.NIGHT_SPACE or 60
+                end
+            end
+
+            if avoid then
+                local okP, sp = pcall(function()
+                    return m:getSpawnPos()
+                end)
+                beasts[#beasts + 1] = { p = m:isAlive() and m:getPos() or nil, sp = okP and type(sp) == 'table' and sp.x ~= nil and sp or nil,
+                    r2 = r and r * r or nil }
+            end
+        end
+    end
+
+    local function nearBeast(camp)
+        local r2 = (H.BEAST_SPACE or 70) ^ 2
+        for _, b in ipairs(beasts) do
+            local br2 = b.r2 or r2
+            if (b.p and d2(b.p, camp) <= br2) or (b.sp and d2(b.sp, camp) <= br2) then
+                return true
+            end
+        end
+
+        return false
     end
 
     local function nearStrong(camp)
@@ -1045,17 +1167,24 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
                 camp = grounded(zone, camp) -- (2026-12-05: at the ground's own height, not the monster's)
                 local gap = room(camp)
                 local risk = senses and #senses.campRisk(camp, mobs, probe or lvl) or 0
-                if risk == 0 and gap >= space then
+                local beast = #beasts > 0 and nearBeast(camp)
+                if risk == 0 and gap >= space and not beast then
                     return camp
                 end
 
-                -- (spaced first, then the fewest aggressive ones near, then the most room)
-                local score = (gap >= space and 0 or 1000) + risk * 100 - math.min(gap, space)
+                -- (no beastmen first (alone below Lv10), spaced, then the fewest aggressive ones near, then the most room)
+                local score = (beast and 2000 or 0) + (gap >= space and 0 or 1000) + risk * 100 - math.min(gap, space)
                 if not best or score < bestScore then
                     best, bestScore = camp, score
                 end
             end
         end
+    end
+
+    -- (2026-12-12) a party takes no camp in sight of those (beasts above): the next zone of its band instead
+    -- (H.partyCamp); only when no zone has one does it take the least bad spot (H.campLoose)
+    if partyLvl and best and bestScore >= 2000 and not H.campLoose then
+        return nil
     end
 
     return best
@@ -1837,11 +1966,27 @@ local function campDanger(bot, h, party, t)
         end
     end
 
+    -- (2026-12-12, night spawns) a party: a monster out only at night, at its weakest member's level or over, coming
+    -- within notice of the camp is a threat too (Tahrongi 20:57: a Lv11-13 party wiped by a Lv15 Ghost)
+    local over = DANGER_LEVELS[#party] or 5
+    if not threat and #party > 1 then
+        for _, m in ipairs(near or {}) do
+            if m:getMainLvl() >= plvl and H.isNightSpawner(m) and not m:isEngaged() and
+                (not threat or m:getMainLvl() > threat:getMainLvl()) then
+                threat = m
+            end
+        end
+
+        if threat then
+            over = math.max(0, threat:getMainLvl() - plvl)
+        end
+    end
+
     if not threat then
         return false
     end
 
-    local step, dist = H.stepAside(bot, h, threat, probe, plvl, DANGER_LEVELS[#party] or 5)
+    local step, dist = H.stepAside(bot, h, threat, probe, plvl, over)
     if step then
         print(string.format("[bots] %s%s steps its camp %d yalms away from %s Lv%d (the party's weakest is Lv%d)", bot:getName(),
             #party > 1 and "'s party" or '', dist, threat:getName(), threat:getMainLvl(), plvl))
@@ -2177,7 +2322,15 @@ local function fightTurn(bot, h, target)
     -- in a party a WHM / BLM / BRD / SMN stays back and casts, as it does in your party (it used to run into melee)
     local back = inParty and partyPlay and partyPlay.stayBack(bot) or false
     if back then
-        h.attacking = nil
+        -- (2026-12-12, add fix part 2) a back-line mage engages too, from where it stands, as it does in your party
+        -- (bots.lua): the gambit engine runs a bot's fight rules, its cures included, only while it is engaged. Death
+        -- snapshots showed every WHM / RDM / BLM of bot parties "idle" at full MP while the tank died.
+        if bot:getGambitsEnabled() and not (xi.bots.isCasting and xi.bots.isCasting(bot)) and
+            (h.attacking ~= target:getID() or (not bot:isEngaged() and now() >= (h.attackAt or 0))) then
+            h.attackAt = now() + 3
+            h.attacking = BotAttack(id, target) and target:getID() or nil
+        end
+
         backLineTurn(bot, h, target)
     else
         -- the attack is sent again (every 3 s) until the server really has the bot engaged: a refused packet
@@ -2936,12 +3089,19 @@ function H.think(bot, st)
     local h = st.hunt
     local id = bot:getID()
     local t = now()
+    pcall(H.traceMark, bot, h)
+    pcall(H.soloNote, bot, h, t)
     if not bot:isDead() and bot:getZoneID() == h.zone then
         onGround(bot, h, t) -- (2026-12-05: the strict walk gives a bot off the ground no way at all)
     end
 
     if bot:isDead() then
+        if not h.deadAt and bot:getPartySize() <= 1 then
+            pcall(H.soloDeath, bot, h, t)
+        end
+
         if not h.deadAt and bot:getPartySize() > 1 then
+            pcall(H.deathSnapshot, bot)
             deathLoopTurn(bot, h, nil, t) -- (2026-12-05: counted, a camp where the party keeps falling is given up)
         end
 
@@ -3123,7 +3283,10 @@ function H.think(bot, st)
             partyFoe = nil -- (2026-12-05: too strong on the way to camp: the party walks on)
         end
 
-        local target = mob or (leader:isEngaged() and leader:getTarget()) or partyFoe or nil
+        -- (2026-12-12, add fix) a monster on another member that the party should take now (H.partyAdd): with no leader
+        -- target, while the leader is out pulling, or when it hits a mage / healer. Mages engage it, so their rules (cures) run.
+        local add = not mob and lh and H.partyAdd(bot, leader, lh, t) or nil
+        local target = mob or add or (leader:isEngaged() and leader:getTarget()) or partyFoe or nil
         local camp = (lh and lh.camp) or h.camp
         if target and target:isAlive() then
             BotHeal(id, false)
@@ -3640,6 +3803,8 @@ function H.think(bot, st)
                 local fit = 0
                 if sizeProbe then
                     fit = partyFit(sizeProbe, mob, #party, lvl)
+                elseif #party <= 1 and not H.soloFits(bot, mob) then
+                    fit = nil
                 end
 
                 if fit then
@@ -3996,6 +4161,18 @@ local function topUp(free, t)
             if size < full and not realPlayerIn(party) then
                 local base = lh.huntLvl or leader:getMainLvl()
                 local lo, hi = base - PARTY_SPAN, base + PARTY_SPAN
+                -- (2026-12-12) the newcomer keeps the whole party within PARTY_SPAN levels: lowest and highest member
+                local pLo, pHi
+                if not lh.sync then
+                    for _, m in ipairs(party) do
+                        local ml = m:getMainLvl()
+                        pLo, pHi = math.min(pLo or ml, ml), math.max(pHi or ml, ml)
+                    end
+
+                    if pLo then
+                        lo, hi = math.max(lo, pHi - PARTY_SPAN), math.min(hi, pLo + PARTY_SPAN)
+                    end
+                end
                 if lh.sync then
                     lo, hi = base, base + SYNC_SPAN -- (a sync party: anyone from its synced level up)
                 end
@@ -4024,6 +4201,13 @@ local function topUp(free, t)
                         break
                     end
 
+                    local bl = b:getMainLvl()
+                    local fits = lh.sync or not pLo or (math.max(pHi, bl) - math.min(pLo, bl) <= PARTY_SPAN)
+                    if fits then
+                    if pLo then
+                        pLo, pHi = math.min(pLo, bl), math.max(pHi, bl)
+                    end
+
                     local mst = state[b:getID()]
                     freeUp(b, mst)
                     prepare(b)
@@ -4035,6 +4219,7 @@ local function topUp(free, t)
                     taken[b:getID()] = true
                     size = size + 1
                     names[#names + 1] = jobOf(b) .. b:getMainLvl() .. ' ' .. b:getName()
+                    end
                 end
 
                 if #names > 0 then
@@ -4057,6 +4242,7 @@ end
 H.topUp = topUp
 
 function H.tick(onlineIds)
+    pcall(H.applyTuning)
     guardHeal()
     local t = now()
     if t < nextPartyCheck or H.warmingUp() then
@@ -4152,7 +4338,18 @@ formParty = function(leader, free, t)
     local need = partyNeed(lvl, waited)
     local target = H.partySize(lvl)
     local sync = false
-    local members = chooseMembers(leader, poolIn(lvl - PARTY_SPAN, lvl + PARTY_SPAN), need, target)
+    -- (2026-12-12) a window of PARTY_SPAN levels that holds the leader: centred on it first, then lower, then higher
+    local members
+    local half = math.floor(PARTY_SPAN / 2)
+    for off = 0, PARTY_SPAN do
+        local lo = lvl - half + ((off == 0) and 0 or ((off % 2 == 1) and -math.ceil(off / 2) or math.ceil(off / 2)))
+        if lo <= lvl and lo + PARTY_SPAN >= lvl then
+            members = chooseMembers(leader, poolIn(lo, lo + PARTY_SPAN), need, target)
+            if members then
+                break
+            end
+        end
+    end
     if not members and BotLevelSync ~= nil and lvl >= PARTY_MIN_LVL and waited >= SYNC_AFTER then
         -- (no party at all within PARTY_SPAN: a smaller one there still takes in more between fights, topUp)
         local lo = math.max(PARTY_MIN_LVL, lvl - rnd(0, SYNC_SPAN))
@@ -4451,5 +4648,215 @@ function H.count()
 
     return n
 end
+
+-- (2026-12-12, live tuning) bots_hunt_config.lua is read again every 10 s (H.tick), so its values apply without a restart.
+-- A value missing or out of range there keeps the built-in one above. No file-level locals here: the main chunk is at
+-- LuaJIT's 200-local limit.
+function H.applyTuning(force)
+    local t = os.time()
+    if not force and t < (H.tuneAt or 0) then
+        return
+    end
+
+    H.tuneAt = t + 10
+    H.tuneDefaults = H.tuneDefaults or { LEVEL_CAP = LEVEL_CAP, PARTY_SPAN = PARTY_SPAN, REST_BELOW_HP = REST_BELOW_HP,
+        REST_BELOW_MP = REST_BELOW_MP, REST_UNTIL_HP = REST_UNTIL_HP, REST_UNTIL_MP = REST_UNTIL_MP }
+    local d = H.tuneDefaults
+    local path = 'modules/custom/lua/bots_hunt_config'
+    package.loaded[path] = nil
+    local ok, c = pcall(require, path)
+    package.loaded[path] = nil
+    if not ok or type(c) ~= 'table' then
+        local why = tostring(ok and 'it does not return a table' or c)
+        if H.tuneErr ~= why then
+            print('[bots] hunt tuning: bots_hunt_config.lua not used (built-in values): ' .. why)
+            H.tuneErr = why
+        end
+
+        c = {}
+    else
+        H.tuneErr = nil
+    end
+
+    local function num(v, lo, hi, def)
+        v = tonumber(v)
+        if v ~= nil and v >= lo and v <= hi then
+            return math.floor(v)
+        end
+
+        return def
+    end
+
+    local cap = { window = num(c.LEVEL_WINDOW, 0, 10, 2) }
+    for n, v in pairs(d.LEVEL_CAP) do
+        cap[n] = num(type(c.LEVEL_CAP) == 'table' and c.LEVEL_CAP[n] or nil, -5, 10, v)
+    end
+
+    LEVEL_CAP = cap
+    PARTY_SPAN = num(c.PARTY_SPAN, 0, 10, d.PARTY_SPAN)
+    REST_BELOW_HP = num(c.REST_BELOW_HP, 0, 100, d.REST_BELOW_HP)
+    REST_BELOW_MP = num(c.REST_BELOW_MP, 0, 100, d.REST_BELOW_MP)
+    REST_UNTIL_HP = num(c.REST_UNTIL_HP, 0, 100, d.REST_UNTIL_HP)
+    REST_UNTIL_MP = num(c.REST_UNTIL_MP, 0, 100, d.REST_UNTIL_MP)
+    H.traceLevel = num(c.TRACE_PARTY_ACTIONS, 0, 2, 0)
+    H.BEAST_SPACE = num(c.BEAST_SPACE, 20, 150, 70)
+    H.NIGHT_SPACE = num(c.NIGHT_SPACE, 20, 150, 60)
+    -- (no percent sign: the map server's log formatter throws on it, as the other bot lines show with "pct")
+    local sig = string.format('targets +%d/+%d/+%d/+%d over the highest member (parties of 6/5/4/3), window %d, level spread %d, rest below %d pct HP / %d pct MP until %d pct / %d pct',
+        cap[6] or 0, cap[5] or 0, cap[4] or 0, cap[3] or 0, cap.window, PARTY_SPAN, REST_BELOW_HP, REST_BELOW_MP, REST_UNTIL_HP, REST_UNTIL_MP)
+    if sig ~= H.tuneSig then
+        print('[bots] hunt tuning: ' .. sig)
+        H.tuneSig = sig
+    end
+end
+
+-- (2026-12-12, diagnosis) TRACE_PARTY_ACTIONS in bots_hunt_config.lua: 1 = the gambit engine logs every action a bot of a
+-- bot party starts ("[gambit] Name ma 1 -> Target ok"; ma 1 Cure, 2 Cure II), 2 = also what it turned down and why. Solo
+-- bots are left out (too many lines). 0 switches it off again (also for the bots that had it).
+function H.traceMark(bot, h)
+    local want = 0
+    if (H.traceLevel or 0) > 0 and bot:getPartySize() > 1 then
+        want = H.traceLevel
+    end
+
+    if bot:getLocalVar('GAMBIT_TRACE') ~= want then
+        bot:setLocalVar('GAMBIT_TRACE', want)
+    end
+end
+
+-- (2026-12-12, diagnosis) when a bot of a bot party falls: where every party member was and what it was doing, one line
+function H.deathSnapshot(bot)
+    local parts = {}
+    for _, m in ipairs(partyBots(bot)) do
+        if m:getID() ~= bot:getID() then
+            local ok, text = pcall(function()
+                local what = m:isDead() and 'dead' or (m:hasStatusEffect(xi.effect.HEALING) and 'resting' or (m:isEngaged() and 'fighting' or 'idle'))
+                local d = m:getZoneID() == bot:getZoneID() and math.floor(m:checkDistance(bot)) or -1
+                return string.format('%s %s%d hp %d mp %d dist %d %s', m:getName(), jobOf(m),
+                    m:getMainLvl(), m:getHPP(), m:getMPP(), d, what)
+            end)
+            parts[#parts + 1] = ok and text or '?'
+        end
+    end
+
+    print(string.format('[bots] party at the death of %s: %s', bot:getName(), table.concat(parts, ' | ')))
+end
+
+-- (2026-12-12, solo diagnosis) what a bot hunting alone was doing, noted each think while it is alive: its own target
+-- (when it took it: its HP/MP then, the /check, aggressive or not) and its last HP and state. H.soloDeath prints it.
+function H.soloNote(bot, h, t)
+    if bot:isDead() or bot:getPartySize() > 1 then
+        return
+    end
+
+    local tid = h.target
+    if tid and tid ~= h.snT then
+        local mob = GetMobByID(tid)
+        h.snT, h.snAt, h.snHp, h.snMp, h.snName, h.snCon, h.snAggro = tid, t, bot:getHPP(), bot:getMPP(), '?', -1, false
+        if mob then
+            h.snName = string.format('%s Lv%d', mob:getName(), mob:getMainLvl())
+            local okC, c = pcall(function()
+                return bot:checkDifficulty(mob)
+            end)
+            h.snCon = (okC and type(c) == 'number') and c or -1
+            if senses then
+                local okI, i = pcall(senses.info, mob)
+                h.snAggro = okI and i and i.aggressive and true or false
+            end
+        end
+    elseif not tid then
+        h.snT = nil
+    end
+
+    h.snLastHp, h.snLastMp = bot:getHPP(), bot:getMPP()
+    h.snState = bot:hasStatusEffect(xi.effect.HEALING) and 'resting' or (bot:isEngaged() and 'fighting' or 'idle')
+    h.snPhase = tostring(h.phase)
+end
+
+function H.soloDeath(bot, h, t)
+    local foes = {}
+    for _, m in ipairs(foesOnParty(bot, { bot })) do
+        foes[#foes + 1] = string.format('%s Lv%d hp %d', m:getName(), m:getMainLvl(), m:getHPP())
+    end
+
+    local own = 'none'
+    if h.snT then
+        local mob = GetMobByID(h.snT)
+        own = string.format('%s (con %d%s, mob hp %d, taken %d s ago at hp %d mp %d)', h.snName or '?', h.snCon or -1,
+            h.snAggro and ', aggressive' or '', mob and mob:getHPP() or -1, t - (h.snAt or t), h.snHp or -1, h.snMp or -1)
+    end
+
+    print(string.format('[bots] solo death of %s %s%d: own target %s | before: hp %d mp %d %s phase %s | on it: %s',
+        bot:getName(), jobOf(bot), bot:getMainLvl(), own, h.snLastHp or -1, h.snLastMp or -1, h.snState or '?',
+        h.snPhase or '?', #foes > 0 and table.concat(foes, ', ') or 'none'))
+    h.snT = nil
+end
+
+-- (2026-12-12, add fix) the monster on the party (not the leader's own target) its members should take now, or nil.
+-- Looked up once per party every 2 s (kept on the leader's hunt state), within 30 yalms of the asking member. Taken when
+-- the leader fights nothing, is out pulling, or the monster is on a mage or healer (they used to stand idle beside a
+-- dying tank: the gambit engine runs a bot's fight rules, cures included, only while it is engaged).
+function H.partyAdd(bot, leader, lh, t)
+    if t >= (lh.addAt or 0) then
+        lh.addAt, lh.addId, lh.addUrgent = t + 2, nil, false
+        local ok, lt = pcall(function()
+            return leader:isEngaged() and leader:getTarget() or nil
+        end)
+        lt = ok and lt or nil
+        local best, bestUrgent = nil, false
+        for _, m in ipairs(foesOnParty(leader, partyBots(leader))) do
+            if not lt or m:getID() ~= lt:getID() then
+                local okT, tg = pcall(function()
+                    return m:getTarget()
+                end)
+                local job = okT and tg and jobOf(tg) or ''
+                local urgent = job == 'WHM' or job == 'RDM' or job == 'BLM' or job == 'SMN' or job == 'BRD'
+                if not best or (urgent and not bestUrgent) then
+                    best, bestUrgent = m, urgent
+                end
+            end
+        end
+
+        if best then
+            lh.addId, lh.addUrgent = best:getID(), bestUrgent
+            lh.threatAt = 0 -- (the leader looks for the party now too)
+        end
+    end
+
+    local m = lh.addId and GetMobByID(lh.addId) or nil
+    if not m or not m:isAlive() or m:getZoneID() ~= bot:getZoneID() or m:checkDistance(bot) > 30 then
+        return nil
+    end
+
+    local leaderFree = not leader:isEngaged() or lh.pullPhase
+    if leaderFree or lh.addUrgent then
+        return m
+    end
+
+    return nil
+end
+
+-- (2026-12-12) a monster that spawns only at night or in the evening (bots_night_data.lua, generated from the zone data)
+function H.isNightSpawner(mob)
+    if H.nightData == nil then
+        local ok, d = pcall(require, 'modules/custom/lua/bots_night_data')
+        H.nightData = (ok and type(d) == 'table') and d or {}
+        if not ok then
+            print('[bots] bots_night_data.lua could not be loaded: camps do not look at night spawns')
+        end
+    end
+
+    return H.nightData[mob:getID()] == true
+end
+
+-- (2026-12-12) a beastman (Yagudo, Goblin, Quadav, Orc, ...): the Beastmen ecosystem
+function H.isBeast(mob)
+    local ok, yes = pcall(function()
+        return xi.ecosystem ~= nil and xi.ecosystem.BEASTMEN ~= nil and mob:getEcosystem() == xi.ecosystem.BEASTMEN
+    end)
+    return ok and yes == true
+end
+
+pcall(H.applyTuning, true)
 
 return H

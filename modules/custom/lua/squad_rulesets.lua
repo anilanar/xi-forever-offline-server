@@ -1876,18 +1876,22 @@ end
 -- saved sets, so a changed file applies with Apply now.
 R.DEFAULTS_MODULE = 'modules/custom/lua/squad_default_sets'
 R.DEFAULTS_FORMAT = 'xifo-default-sets'
+-- (2026-12-12, world bots) sets for bots whose party has no real player (a bot leads it, or it hunts alone): same format
+-- as squad_default_sets.lua; a job missing there falls back to the Stock set. Bots in a player's party are not affected.
+R.WORLD_MODULE = 'modules/custom/lua/bots_world_sets'
 local lastStockProblems = ''
-function R.stockSet(jobId)
+function R.stockSet(jobId, module)
     local job = type(jobId) == 'number' and R.jobName(jobId) or jobId
     if R.JOB_IDS[job] == nil then
         return nil
     end
 
-    package.loaded[R.DEFAULTS_MODULE] = nil
-    local ok, data = pcall(require, R.DEFAULTS_MODULE)
-    package.loaded[R.DEFAULTS_MODULE] = nil
+    module = module or R.DEFAULTS_MODULE
+    package.loaded[module] = nil
+    local ok, data = pcall(require, module)
+    package.loaded[module] = nil
     if not ok or type(data) ~= 'table' or data.format ~= R.DEFAULTS_FORMAT or type(data.sets) ~= 'table' then
-        local text = 'squad_default_sets.lua could not be read: ' .. tostring(ok and 'not a default-sets file' or data)
+        local text = module .. '.lua could not be read: ' .. tostring(ok and 'not a default-sets file' or data)
         if text ~= lastStockProblems then
             print('[squad] Rule Sets: ' .. text)
             lastStockProblems = text
@@ -1936,7 +1940,15 @@ end
 -- nil when the job has no Stock set. The set may hold no rule at all (a Beastmaster without a sub job): the member then
 -- only fights, and the built-in lists are still not used.
 function R.stockFor(m)
-    local stock = R.stockSet(m.job)
+    local stock = nil
+    local okBot, isBot = pcall(function()
+        return m.owner ~= nil and type(rawget(_G, 'BotIsBot')) == 'function' and BotIsBot(m.owner:getID()) == true
+    end)
+    if okBot and isBot then
+        stock = R.stockSet(m.job, R.WORLD_MODULE)
+    end
+
+    stock = stock or R.stockSet(m.job)
     if stock == nil then
         return nil, 0
     end

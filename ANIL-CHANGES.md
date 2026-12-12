@@ -1,0 +1,54 @@
+# Anil's custom changes (branch `anil-custom`)
+
+This branch is upstream XI: Forever Offline server **v0.4.20** (commit `8fbef56`, the version the launcher installed)
+plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
+keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## What changed
+
+Bots (`modules/custom/lua/`)
+- `bots_hunt.lua`: party span 2 levels; camp targets +1..+3 vs the highest member, scaled by party size; solo rules
+  (home fields, no beastmen camps for low levels); starter zones up to Lv9; Pashhow Marshlands out of the Lv12-19
+  party zone lists (roaming Malboros); night-spawn awareness (camps avoid night/evening spawners, camp watch steps
+  away); diagnosis logging of deaths. Reads the live config below every 10 s.
+- `bots_hunt_config.lua` (new): live tuning knobs (e.g. `BEAST_SPACE = 120`, `NIGHT_SPACE = 60`), re-read every 10 s.
+- `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with
+  `python modules/custom/tools/gen_bots_night_data.py` after the zone data changes.
+- `bots_craft.lua`: HELM gathering level gates per zone (bots only gather where they out-level the aggressive mobs).
+- `bots_world_sets.lua` (new): gambit Rule Sets for world-bot WHM / RDM / WAR.
+
+Squad gambits
+- `squad_rulesets.lua`: hook that loads `bots_world_sets.lua` for world bots.
+- `squad_rulesets_data.lua` (new here; ignored upstream, added with `git add -f`): Anil's Rule Sets 1-9
+  (sets 5-9: Aragorn Tank, Gimli Off Tank, Gandalf Healer, Galadriel Debuff, Sauron Nuker).
+
+Experience
+- `modules/custom/late/zz_exp_2010_table.lua` (new): the 2010 exp table (from AirSkyBoat). Delete the file to undo.
+
+Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
+- `trackid`: track mobs by id (`#NNN` = last 3 digits).
+- `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
+
+Not included on purpose: launcher-written config files (`*_config.lua`, `kit_paths.lua`, `hardcore_*.lua`, ...),
+`settings/*.lua`, logs, the database, bot state files (`bots_story.txt`, ...), and the World monitor add-on in
+`custom/late/world_monitor` (the launcher installs it).
+
+## After an upstream server update
+
+1. Update the server with the launcher as usual (it overwrites `bots_hunt.lua`, `bots_craft.lua`, `squad_rulesets.lua`).
+2. Bring this branch up to date with upstream:
+   ```
+   git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
+   git fetch upstream
+   git checkout anil-custom
+   git merge upstream/main          # fix any conflicts in the files listed above
+   git push
+   ```
+   Or on GitHub: open the fork, "Sync fork" updates `main`; then open a pull request from `main` into `anil-custom`.
+3. Copy the files listed above from the branch back into `C:\XIForeverOffline\server\modules\custom\...`
+   (the new files survive updates; the three modified ones need copying), then restart the server.
+
+## Saving later changes
+
+Copy the changed files from `C:\XIForeverOffline\server\modules\custom\...` into the same paths here, commit and push
+(or ask Claude to do it).
