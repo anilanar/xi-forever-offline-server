@@ -883,16 +883,18 @@ return {
                 {
                     id = "r2",
                     on = true,
-                    target = "PARTY",
+                    target = "PARTY_LOWEST_HPP",
                     cond = { "HPP_LT", 30 },
                     action = { "spell", "CURE_II" },
+                    wake = true,
                 },
                 {
                     id = "r4",
                     on = true,
-                    target = "PARTY",
+                    target = "PARTY_LOWEST_HPP",
                     cond = { "HPP_LT", 70 },
                     action = { "spell", "CURE" },
+                    wake = true,
                 },
                 {
                     id = "r3",
@@ -1017,9 +1019,10 @@ return {
                 {
                     id = "r6",
                     on = true,
-                    target = "PARTY",
+                    target = "PARTY_LOWEST_HPP",
                     cond = { "HPP_LT", 40 },
                     action = { "spell", "CURE" },
+                    wake = true,
                 },
                 {
                     id = "c1",
@@ -1032,6 +1035,7 @@ return {
                         } },
                     action = { "spell", "CURE" },
                     retry = 5,
+                    wake = true,
                 },
                 {
                     id = "r2",
