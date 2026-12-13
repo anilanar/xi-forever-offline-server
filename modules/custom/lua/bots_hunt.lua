@@ -3115,6 +3115,8 @@ end
 -- through the tunnels to it, jumped by a goblin and then a Lv24 Ghoul from its spawn beside the tunnel; Anil: "walking
 -- from camp to camp is a problem in most dungeons", "even then, they would have to run to zone, that's dangerous too")
 -- a cave, a dungeon (the zone's type)
+H.CAVE_WALK = 60 -- yalms: a new camp further than this in a cave, the party leaves for another zone instead
+
 function H.inCave(bot)
     local ok, cave = pcall(function()
         local dungeon = xi.zoneType and xi.zoneType.DUNGEON
@@ -4060,6 +4062,14 @@ function H.think(bot, st)
             camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe) or camp
             print(string.format("[bots] %s's party finds nothing to fight around here: a camp elsewhere in the zone", bot:getName()))
             wasRisky = true -- (said: no second line below)
+        end
+
+        -- (2026-12-13, Ordelles 02:02 wipe: "finds nothing to pull here: a new camp" 150 yalms off through the tunnels, a
+        -- Lv20 Goblin Tinkerer on the way) a party in a cave takes no new camp far off in it either: another zone instead
+        if camp and #party > 1 and d2(bot:getPos(), camp) > H.CAVE_WALK * H.CAVE_WALK and
+            H.leaveCave(bot, st, h, party, string.format('finds nothing to pull here, the next camp %d yalms off', math.floor(math.sqrt(d2(bot:getPos(), camp)))))
+        then
+            return 'zoning'
         end
 
         if camp then
