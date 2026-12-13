@@ -2,16 +2,21 @@
 # (as before the change, and as HorizonXI plays). Written for Anil, 2026-12-13.
 #
 # A slot is a "- members:" block in data\zones\<zone>\mobs.yaml; only one mob of a block can be up at a time.
-# Plain slots are removed. Slots where any member has a chance or cooldown are KEPT: those are lottery NMs sharing a
-# spawn with their placeholders (Valkurm Emperor / Damselfly, Golden Bat / Giant Bat, ...), and removing them would
-# let the NM spawn like a normal mob.
+# A slot is removed only when every member is NON-aggressive (Anil, 2026-12-13: "only do it for non-aggro mobs", so
+# e.g. the Valkurm oasis Snipper / Thread Leech pairs are freed but goblin / ghoul, Snipper / Bogy and elemental slots
+# stay and no extra aggressive mobs appear). A mob is aggressive when its spawn entry or its template has
+# "aggressive: true"; a member that cannot be looked up counts as aggressive.
+# Slots where any member has a chance or cooldown are always KEPT: those are lottery NMs sharing a spawn with their
+# placeholders (Valkurm Emperor / Damselfly, Golden Bat / Giant Bat, ...).
+# The script always starts from the update's original file (the backup), so changing these rules and running it again
+# gives the right result.
 #
 # A launcher server update overwrites data\zones, so run this again after every update (see ANIL-CHANGES.md).
 # The zone list below is the one source of truth; -All does every zone.
 #   powershell -ExecutionPolicy Bypass -File unslot.ps1            (the zones in $Zones)
 #   powershell -ExecutionPolicy Bypass -File unslot.ps1 -All
-# Takes effect at the next server start. Running it twice changes nothing. The original of each file is kept in
-# C:\XIForeverOffline\backups\unslot\<zone>\mobs.yaml (the first time only, per server version).
+# Takes effect at the next server start. Running it twice changes nothing. The update's original of each file is kept in
+# C:\XIForeverOffline\backups\unslot\<server commit>\<zone>\mobs.yaml (saved on the first run after an update).
 param([switch]$All)
 
 $Zones = @('valkurm_dunes')
@@ -28,7 +33,9 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 foreach ($zone in $targets) {
     $file = Join-Path $ZoneDir "$zone\mobs.yaml"
     if (-not (Test-Path $file)) { Write-Output "$zone : no mobs.yaml"; continue }
-    $text = [IO.File]::ReadAllText($file)
+    $zb = Join-Path $Backup $zone
+    $orig = Join-Path $zb 'mobs.yaml'
+    $text = if (Test-Path $orig) { [IO.File]::ReadAllText($orig) } else { [IO.File]::ReadAllText($file) }
     $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = $text -split "\r?\n"
 
@@ -47,14 +54,41 @@ foreach ($zone in $targets) {
     }
     if ($cur) { $blocks += , $cur }
 
-    $keep = @($blocks | Where-Object { ($_ -join "`n") -match '\b(chance|cooldown)\s*:' })
-    $removed = $blocks.Count - $keep.Count
-    if ($removed -eq 0) { Write-Output "$zone : nothing to remove ($($keep.Count) lottery slots kept)"; continue }
+    # which mobs are aggressive: templates with "aggressive: true", and spawn entries (by id) with it or with such a template
+    $aggroTemplate = @{}; $template = @{}; $aggroId = @{}
+    $section = ''; $name = $null
+    for ($i = 0; $i -lt $start; $i++) {
+        $l = $lines[$i]
+        if ($l -match '^(\w+):') { $section = $Matches[1]; $name = $null; continue }
+        if ($l -match '^  ([A-Za-z0-9_\-]+):\s*$') { $name = $Matches[1]; continue }
+        if (-not $name) { continue }
+        if ($section -eq 'templates' -and $l -match '^\s+aggressive:\s*true') { $aggroTemplate[$name] = $true }
+        if ($section -eq 'spawns') {
+            if ($l -match '^\s+template:\s*(\S+)') { $template[$name] = $Matches[1] }
+            if ($l -match '^\s+aggressive:\s*true') { $aggroId[$name] = $true }
+        }
+    }
+    $isAggro = {
+        param($id)
+        if ($aggroId[$id]) { return $true }
+        $t = $template[$id]
+        return (-not $t) -or [bool]$aggroTemplate[$t]
+    }
 
-    $zb = Join-Path $Backup $zone
-    if (-not (Test-Path (Join-Path $zb 'mobs.yaml'))) {
+    $keep = @(); $removedNames = @()
+    foreach ($b in $blocks) {
+        $blockText = $b -join "`n"
+        $ids = @([regex]::Matches($blockText, '(?m)^\s+(\d+):') | ForEach-Object { $_.Groups[1].Value })
+        $lottery = $blockText -match '\b(chance|cooldown)\s*:'
+        $aggro = @($ids | Where-Object { & $isAggro $_ }).Count -gt 0
+        if ($lottery -or $aggro -or $ids.Count -eq 0) { $keep += , $b }
+        else { $removedNames += (($ids | ForEach-Object { $template[$_] }) -join '/') }
+    }
+    $removed = $blocks.Count - $keep.Count
+
+    if (-not (Test-Path $orig)) {
         New-Item -ItemType Directory -Force $zb | Out-Null
-        Copy-Item $file (Join-Path $zb 'mobs.yaml')
+        Copy-Item $file $orig
     }
 
     $out = New-Object System.Collections.Generic.List[string]
@@ -68,5 +102,6 @@ foreach ($zone in $targets) {
     while ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '') { $out.RemoveAt($out.Count - 1) }
     if ($text.EndsWith("`n")) { $out.Add('') }
     [IO.File]::WriteAllText($file, ($out -join $nl), $utf8)
-    Write-Output "$zone : removed $removed shared spawns, kept $($keep.Count) lottery slots"
+    $summary = ($removedNames | Group-Object | ForEach-Object { "$($_.Count)x $($_.Name)" }) -join ', '
+    Write-Output "$zone : freed $removed shared spawns ($summary), kept $($keep.Count) (aggressive or lottery)"
 }

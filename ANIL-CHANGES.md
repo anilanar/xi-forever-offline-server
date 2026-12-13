@@ -74,9 +74,10 @@ Not included on purpose: launcher-written config files (`*_config.lua`, `kit_pat
 ### Shared spawn slots undone (2026-12-13)
 
 LandSandBoat added shared spawn slots in Jan 2026 (one of several mobs per spawn, e.g. Valkurm oasis crabs paired with
-Thread Leeches). `modules/custom/tools/unslot.ps1` removes the plain slots from `server/data/zones/<zone>/mobs.yaml`
-for the zones it lists (Valkurm Dunes so far; `-All` for every zone) and keeps the lottery-NM slots (any member with a
-chance or cooldown). Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. Data files are not in this
+Thread Leeches). `modules/custom/tools/unslot.ps1` removes slots from `server/data/zones/<zone>/mobs.yaml` for the zones it
+lists (Valkurm Dunes so far; `-All` for every zone), but only slots whose mobs are all non-aggressive (Anil: no extra
+aggro mobs; in Valkurm that frees the 8 oasis-area Snipper / Thread Leech pairs). Slots with an aggressive mob
+(goblin / ghoul, Snipper / Bogy, elementals) and lottery-NM slots (any member with a chance or cooldown) stay. Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. Data files are not in this
 branch, so the script has to run again after each launcher update.
 
 ## After an upstream server update
