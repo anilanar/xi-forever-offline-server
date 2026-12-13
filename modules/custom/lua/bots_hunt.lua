@@ -1997,6 +1997,10 @@ local function campDanger(bot, h, party, t)
         return true
     end
 
+    if H.leaveCave(bot, state[bot:getID()], h, party, string.format('steps away from %s Lv%d', threat:getName(), threat:getMainLvl())) then
+        return true
+    end
+
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
     local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party or nil, probe, nil, bot:getPos())
     if not camp or d2(camp, threat:getPos()) <= d2(h.camp, threat:getPos()) then
@@ -3035,9 +3039,11 @@ function H.noWayEscape(bot, st, h)
     local who = bot:getName() .. (#party > 1 and "'s party" or '')
     h.noWayMoves = (h.noWayMoves or 0) + 1
     local camp
-    if h.noWayMoves == 1 then
+    -- (2026-12-13) a party in a cave does not walk camp to camp through it (H.leaveCave): another zone at once
+    local cave = #party > 1 and H.inCave(bot)
+    if h.noWayMoves == 1 and not cave then
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos())
-    elseif h.noWayMoves == 2 then
+    elseif h.noWayMoves == 2 and not cave then
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe)
     end
 
@@ -3067,11 +3073,19 @@ function H.noWayEscape(bot, st, h)
         return nil
     end
 
+    H.moveParty(bot, h, party, zoneId, newCamp, string.format('%s: pulls it could not get to, camp after camp', who))
+    return 'zoning'
+end
+
+-- a party leader takes its party to a camp in another zone: it is put there (as a party leaving by Warp / Retrace /
+-- a Home Point would, no walk to the zone line), its members follow it into the zone
+function H.moveParty(bot, h, party, zoneId, newCamp, why)
     local okZ, zName = pcall(function()
         return GetZone(zoneId):getName()
     end)
-    print(string.format('[bots] %s: pulls it could not get to, camp after camp: it leaves for %s', who, okZ and zName or ('zone ' .. zoneId)))
+    print(string.format('[bots] %s: it leaves for %s', why, okZ and zName or ('zone ' .. zoneId)))
     h.zone, h.camp, h.noWayMoves, h.skip, h.risky, h.riskyWhy = zoneId, newCamp, 0, {}, nil, nil
+    h.target, h.phase, h.detour, h.dodgeWalk, h.safeWalk = nil, 'find', nil, nil, nil
     for _, m in ipairs(party) do
         local mst = m:getID() ~= bot:getID() and state[m:getID()]
         if mst and mst.hunt then
@@ -3082,7 +3096,39 @@ function H.noWayEscape(bot, st, h)
     BotStop(bot:getID())
     local g = grounded(GetZone(zoneId), newCamp)
     bot:setPos(g.x, g.y, g.z, 0, zoneId)
-    return 'zoning'
+end
+
+-- (2026-12-13, the two Maze of Shakhrami wipes: each began with "a camp elsewhere in the zone", the party walking
+-- through the tunnels to it, jumped by a goblin and then a Lv24 Ghoul from its spawn beside the tunnel; Anil: "walking
+-- from camp to camp is a problem in most dungeons", "even then, they would have to run to zone, that's dangerous too")
+-- a cave, a dungeon (the zone's type)
+function H.inCave(bot)
+    local ok, cave = pcall(function()
+        local dungeon = xi.zoneType and xi.zoneType.DUNGEON
+        return dungeon ~= nil and bit.band(bot:getZone():getTypeMask(), dungeon) ~= 0
+    end)
+    return ok and cave == true
+end
+
+-- a party in a cave that would walk to a camp far off in it goes to a camp in another zone of its band instead, put
+-- there at once (H.moveParty). True when it left; false (not a cave, alone, no other zone): the camp in the zone, as before.
+function H.leaveCave(bot, st, h, party, why)
+    if #party <= 1 or not H.inCave(bot) then
+        return false
+    end
+
+    local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
+    local zoneId, newCamp = H.partyCamp(lvl, #party, senses and senses.probe(party), bot:getZoneID())
+    if not zoneId then
+        return false
+    end
+
+    if h.target then
+        claimed[h.target] = nil
+    end
+
+    H.moveParty(bot, h, party, zoneId, newCamp, string.format("%s's party %s, in a cave: no walk through it to a camp far off", bot:getName(), why))
+    return true
 end
 
 function H.think(bot, st)
@@ -3477,6 +3523,10 @@ function H.think(bot, st)
     end
 
     if h.phase ~= 'fight' and campDanger(bot, h, party, t) then
+        if bot:getZoneID() ~= h.zone then
+            return 'zoning' -- (2026-12-13, H.leaveCave: the party left the cave for another zone)
+        end
+
         return
     end
 
@@ -3988,6 +4038,10 @@ function H.think(bot, st)
             if #party <= 1 then
                 print(string.format('[bots] %s finds nothing it can fight around here: it ends this hunt', bot:getName()))
                 return stopHunt(bot, st, true)
+            end
+
+            if H.leaveCave(bot, st, h, party, 'finds nothing to fight around here') then
+                return 'zoning'
             end
 
             camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe) or camp

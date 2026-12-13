@@ -16,6 +16,8 @@ Bots (`modules/custom/lua/`)
   drag a fight away from one; away from camp or out pulling every bot (party members too) walks a detour around
   one, and a puller bringing its monster back walks it around kin that would link (real link rules);
   `AGGRO_WATCH` in the config switches it off.
+  A party in a cave (dungeon zone) never walks through it to a far camp: when it would, it is put at a camp in
+  another zone of its band at once, as with Warp (2026-12-13, Maze of Shakhrami wipes).
 - `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
   band, counted from online bots, kept in server vars `[BotsPace]T<band>` / `U<band>`), x the growth pace; the old
   per-personality numbers until a band has 20 bot-hours.
