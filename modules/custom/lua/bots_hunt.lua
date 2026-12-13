@@ -3220,6 +3220,11 @@ function H.think(bot, st)
         -- fallen and rests, until the leader is back (or the party's time is up).
         local lst = state[leader:getID()]
         local lhunt = lst and lst.hunt or nil
+        -- (2026-12-13) away from the party's camp it watches for aggressive monsters around itself (H.aggroWatch)
+        if lhunt and select(2, pcall(H.aggroWatch, bot, h, {}, t, lhunt)) == true then
+            return
+        end
+
         if leader:isDead() or (lhunt and lhunt.backAt) then
             h.awaySince = nil
             if t >= (h.untilT or 0) then
@@ -4907,6 +4912,8 @@ end
 --    of every other's range; the bot (the leader: the party follows its camp) walks there, and rests there if it must
 --  * in a fight the camp moves the same way and the one the fought monster is on walks it there (dragTo, as
 --    H.chainWatch does), twice a fight at most; not when that monster is nearly dead (30 pct HP or less): finished first
+--  * away from its camp, or out pulling, every bot (members too) watches around itself and walks a detour around
+--    such a monster (H.travelLook)
 -- No quiet spot: it stays. bots_hunt_config.lua AGGRO_WATCH = false switches it off (live).
 H.WATCH_LOOK = 45  -- yalms around the bot (the camp) that are looked at
 H.WATCH_AHEAD = 4  -- seconds a monster's walk is carried on
@@ -4915,27 +4922,38 @@ H.WATCH_AHEAD = 4  -- seconds a monster's walk is carried on
 -- zone and second for all its bots (positions are copied once: a bot's look is plain arithmetic)
 function H.watchList(zone, t)
     H.watchCache = H.watchCache or {}
+    -- (2026-12-13, the first run: 0.9 ms a look) a monster that never aggroes is known as such for good
+    -- (one id lookup), and the list is made every 2 s
+    H.watchQuiet = H.watchQuiet or {}
+    local quiet = H.watchQuiet
     local zid = zone:getID()
     local c = H.watchCache[zid]
-    if c and t - c.at < 1 then
+    if c and t - c.at < 2 then
         return c.list
     end
 
+    local c0 = os.clock()
     local prev = c and c.pos or {}
     local list, pos = {}, {}
     for _, m in ipairs(mobsOf(zone)) do
         local ok, e = pcall(function()
-            if not m:isAlive() or m:isEngaged() or m:getTarget() ~= nil or not isEnemy(m) then
+            local mid = m:getID()
+            if quiet[mid] then
                 return nil
             end
 
             local i = senses.info(m)
-            if not i or not i.aggressive or i.noAggro then
+            if i and (not i.aggressive or i.noAggro) then
+                quiet[mid] = true
+                return nil
+            end
+
+            if not i or not m:isAlive() or m:getTarget() ~= nil or m:isEngaged() or not isEnemy(m) then
                 return nil
             end
 
             local p = m:getPos()
-            return { m = m, id = m:getID(), x = p.x, y = p.y, z = p.z }
+            return { m = m, id = mid, x = p.x, y = p.y, z = p.z }
         end)
         if ok and e then
             local last = prev[e.id]
@@ -4952,6 +4970,10 @@ function H.watchList(zone, t)
     end
 
     H.watchCache[zid] = { at = t, list = list, pos = pos }
+    if H.watchStats then
+        H.watchStats.lists = (H.watchStats.lists or 0) + (os.clock() - c0)
+    end
+
     return list
 end
 
@@ -4997,70 +5019,13 @@ function H.dodgeSpot(bot, center, threat, probe, strict, t)
     return nil
 end
 
--- true when it took the turn (a walk away between two fights)
-function H.aggroWatch(bot, h, party, t)
-    local id = bot:getID()
-    -- on its way to the spot it stepped to: nothing else (no sitting down halfway), until it is there
-    if h.dodgeWalk then
-        if h.phase ~= 'fight' and t < (h.dodgeAt or 0) and d2(bot:getPos(), h.camp) > 3 * 3 then
-            if not BotIsMoving(id) then
-                H.moveTo(id, h.camp.x, h.camp.y, h.camp.z)
-            end
-
-            return true
-        end
-
-        h.dodgeWalk = nil
-    end
-
-    if not senses or H.AGGRO_WATCH == false or not h.camp or bot:getZoneID() ~= h.zone or t < (h.watchAt or 0) then
-        return false
-    end
-
-    h.watchAt = t + 1
-    -- what it costs, in the log every 5 minutes (os.clock: the server's CPU time)
-    local w = H.watchStats or { since = t, looks = 0, steps = 0, drags = 0, cpu = 0 }
-    H.watchStats = w
-    if t - w.since >= 300 then
-        print(string.format('[bots] aggro watch: %d looks, %d steps away, %d fights dragged in %d s, %.0f ms spent', w.looks,
-            w.steps, w.drags, t - w.since, w.cpu * 1000))
-        w.since, w.looks, w.steps, w.drags, w.cpu = t, 0, 0, 0, 0
-    end
-
-    local c0 = os.clock()
-    local ok, took = pcall(H.aggroLook, bot, h, party, t, w)
-    w.looks, w.cpu = w.looks + 1, w.cpu + (os.clock() - c0)
-    return ok and took == true
-end
-
-function H.aggroLook(bot, h, party, t, w)
-    local id = bot:getID()
-    -- (out to pull, or bringing it back: that way was planned around them; just stepped: it gets there first)
-    if h.pullPhase or t < (h.dodgeAt or 0) then
-        return false
-    end
-
-    local solo = #party <= 1
-    local me = bot:getPos()
-    local target = h.phase == 'fight' and h.target and GetMobByID(h.target) or nil
-    if target and not target:isAlive() then
-        return false
-    end
-
-    -- alone: where it stands, in a fight or within 25 yalms of its camp (a longer walk goes around them: walkSafe);
-    -- a party: its camp, once the leader is there
-    if (not solo or not target) and d2(me, h.camp) > 25 * 25 then
-        return false
-    end
-
-    local center = solo and me or h.camp
-    local resting = h.phase == 'rest'
-    local probe = solo and bot or (senses.probe(party) or bot)
-    local spread = solo and 4 or 8 -- (yalms: a bot is no point, a party stands around its camp)
+-- the aggressive monster that would notice `bot` around `center` soonest (in range now, or where it walks in
+-- WATCH_AHEAD s), `spread` yalms of room; skipId: the monster it fights or pulls. Nil when none.
+function H.watchThreat(bot, center, probe, resting, spread, skipId, t)
     local best, bestGap, how, bestNow
     for _, e in ipairs(H.watchList(bot:getZone(), t)) do
         local dNow2 = d2(e, center)
-        if dNow2 <= H.WATCH_LOOK * H.WATCH_LOOK and (not target or e.id ~= target:getID()) then
+        if dNow2 <= H.WATCH_LOOK * H.WATCH_LOOK and e.id ~= skipId then
             local dNow = math.sqrt(dNow2)
             local dAhead = math.sqrt((e.ax - center.x) ^ 2 + (e.az - center.z) ^ 2)
             local dMin = math.min(dNow, dAhead)
@@ -5079,6 +5044,135 @@ function H.aggroLook(bot, h, party, t, w)
             end
         end
     end
+
+    return best, how, bestNow
+end
+
+-- (2026-12-13, Anil: "each individual bot should run it while they are on the way/outside the camp, including when a
+-- puller is pulling") away from its camp (on its way there, back from a Home Point, a member catching up) or out
+-- pulling and bringing the monster back, a bot watches around itself: an aggressive monster about to notice it (not
+-- the one it pulls), it walks a detour to a quiet spot 15-30 yalms aside, away from that one, then goes on (its walk
+-- planned anew from there). Not while it fights where it stands (the camp watch drags those fights).
+function H.travelLook(bot, h, t, w)
+    if (bot:isEngaged() and not h.pullPhase) or t < (h.detourAt or 0) then
+        return false
+    end
+
+    local me = bot:getPos()
+    local best, how, bestNow = H.watchThreat(bot, me, bot, false, 4, h.pullPhase and h.target or nil, t)
+    if not best then
+        return false
+    end
+
+    local step, dist = H.dodgeSpot(bot, me, best, bot, false, t)
+    if not step then
+        return false
+    end
+
+    step.untilT = t + 12
+    h.detour, h.detourSent, h.detourAt = step, step, t + 20 -- (one detour, then on its way at least 8 s)
+    w.detours = (w.detours or 0) + 1
+    print(string.format('[bots] %s walks %d yalms aside%s: %s Lv%d comes its way (%s, %d yalms off)', bot:getName(), dist,
+        h.pullPhase and ' on its pull' or ' on its way', best:getName(), best:getMainLvl(), how or '?', math.floor(bestNow)))
+    H.moveTo(bot:getID(), step.x, step.y, step.z)
+    return true
+end
+
+-- true when it took the turn (a walk away between two fights)
+function H.aggroWatch(bot, h, party, t, memberOf)
+    local id = bot:getID()
+    -- on a detour around a monster (H.travelLook): there first, then on its way again (its walk planned anew)
+    if h.detour then
+        if t < h.detour.untilT and d2(bot:getPos(), h.detour) > 3 * 3 then
+            if h.detourSent ~= h.detour or not BotIsMoving(id) then
+                h.detourSent = h.detour
+                H.moveTo(id, h.detour.x, h.detour.y, h.detour.z)
+            end
+
+            return true
+        end
+
+        h.detour, h.detourSent, h.safeWalk, h.safeWalkAt = nil, nil, nil, 0
+    end
+
+    -- on its way to the spot it stepped to: nothing else (no sitting down halfway), until it is there
+    if h.dodgeWalk then
+        if h.phase ~= 'fight' and t < (h.dodgeAt or 0) and d2(bot:getPos(), h.camp) > 3 * 3 then
+            if not BotIsMoving(id) then
+                H.moveTo(id, h.camp.x, h.camp.y, h.camp.z)
+            end
+
+            return true
+        end
+
+        h.dodgeWalk = nil
+    end
+
+    local camp, zoneId = h.camp, h.zone
+    if memberOf then
+        camp, zoneId = memberOf.camp, memberOf.zone
+    end
+
+    if not senses or H.AGGRO_WATCH == false or not camp or bot:getZoneID() ~= zoneId or t < (h.watchAt or 0) then
+        return false
+    end
+
+    h.watchAt = t + 1
+    -- what it costs, in the log every 5 minutes (os.clock: the server's CPU time)
+    local w = H.watchStats or { since = t, looks = 0, steps = 0, drags = 0, cpu = 0 }
+    H.watchStats = w
+    if t - w.since >= 300 then
+        print(string.format('[bots] aggro watch: %d looks, %d steps away, %d fights dragged, %d detours on the way in %d s, %.0f ms spent (%.0f ms of it on monster lists)',
+            w.looks, w.steps, w.drags, w.detours or 0, t - w.since, w.cpu * 1000, (w.lists or 0) * 1000))
+        w.since, w.looks, w.steps, w.drags, w.detours, w.cpu, w.lists = t, 0, 0, 0, 0, 0, 0
+    end
+
+    local c0 = os.clock()
+    local ok, took = false, false
+    if memberOf then
+        -- a member: at its party's camp the leader watches for it; away from it (on its way there, back from a Home
+        -- Point, catching up) it watches around itself
+        if not bot:isEngaged() and d2(bot:getPos(), camp) > 25 * 25 then
+            ok, took = pcall(H.travelLook, bot, h, t, w)
+        end
+    else
+        ok, took = pcall(H.aggroLook, bot, h, party, t, w)
+    end
+
+    w.looks, w.cpu = w.looks + 1, w.cpu + (os.clock() - c0)
+    return ok and took == true
+end
+
+function H.aggroLook(bot, h, party, t, w)
+    local id = bot:getID()
+    -- out to pull or bringing it back: it watches around itself on the way (H.travelLook)
+    if h.pullPhase then
+        return H.travelLook(bot, h, t, w)
+    end
+
+    -- (just stepped: it gets there first)
+    if t < (h.dodgeAt or 0) then
+        return false
+    end
+
+    local solo = #party <= 1
+    local me = bot:getPos()
+    local target = h.phase == 'fight' and h.target and GetMobByID(h.target) or nil
+    if target and not target:isAlive() then
+        return false
+    end
+
+    -- alone: where it stands, in a fight or within 25 yalms of its camp; a party: its camp, once the leader is there.
+    -- Farther from its camp (on its way there): it watches around itself (H.travelLook)
+    if (not solo or not target) and d2(me, h.camp) > 25 * 25 then
+        return H.travelLook(bot, h, t, w)
+    end
+
+    local center = solo and me or h.camp
+    local resting = h.phase == 'rest'
+    local probe = solo and bot or (senses.probe(party) or bot)
+    local spread = solo and 4 or 8 -- (yalms: a bot is no point, a party stands around its camp)
+    local best, how, bestNow = H.watchThreat(bot, center, probe, resting, spread, target and target:getID(), t)
 
     if not best then
         return false

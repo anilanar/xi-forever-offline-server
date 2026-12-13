@@ -13,7 +13,8 @@ Bots (`modules/custom/lua/`)
   away); diagnosis logging of solo deaths (with main/ranged weapon) and of party deaths (camp spot, foes and
   their distance from the camp and spawn point). Aggro watch (2026-12-13): solo bots and party leaders
   step away from aggressive monsters coming their way (sight cone, sound, low HP; resting counts too-weak ones) and
-  drag a fight away from one; `AGGRO_WATCH` in the config switches it off.
+  drag a fight away from one; away from camp or out pulling every bot (party members too) walks a detour around
+  one; `AGGRO_WATCH` in the config switches it off.
 - `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
   band, counted from online bots, kept in server vars `[BotsPace]T<band>` / `U<band>`), x the growth pace; the old
   per-personality numbers until a band has 20 bot-hours.
