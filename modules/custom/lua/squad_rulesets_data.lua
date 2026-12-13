@@ -888,6 +888,13 @@ return {
                     action = { "spell", "CURE_II" },
                 },
                 {
+                    id = "r4",
+                    on = true,
+                    target = "PARTY",
+                    cond = { "HPP_LT", 70 },
+                    action = { "spell", "CURE" },
+                },
+                {
                     id = "r3",
                     on = true,
                     target = "PARTY",
@@ -900,13 +907,6 @@ return {
                             [2] = "LULLABY",
                             orPrev = true,
                         } },
-                    action = { "spell", "CURE" },
-                },
-                {
-                    id = "r4",
-                    on = true,
-                    target = "PARTY",
-                    cond = { "HPP_LT", 70 },
                     action = { "spell", "CURE" },
                 },
                 {
@@ -1007,6 +1007,33 @@ return {
             readonly = false,
             rules = {
                 {
+                    id = "c2",
+                    on = true,
+                    target = "PARTY_LOWEST_HPP",
+                    cond = { "HPP_LT", 30 },
+                    action = { "spell", "CURE_II" },
+                    wake = true,
+                },
+                {
+                    id = "r6",
+                    on = true,
+                    target = "PARTY",
+                    cond = { "HPP_LT", 40 },
+                    action = { "spell", "CURE" },
+                },
+                {
+                    id = "c1",
+                    on = true,
+                    target = "TANK",
+                    conds = { { "HPP_LT", 70 }, {
+                            [1] = "MPP_GTE",
+                            [2] = 30,
+                            of = "SELF",
+                        } },
+                    action = { "spell", "CURE" },
+                    retry = 5,
+                },
+                {
                     id = "r2",
                     on = true,
                     target = "SELF",
@@ -1034,19 +1061,16 @@ return {
                     action = { "ws", "BEST" },
                 },
                 {
-                    id = "r6",
-                    on = true,
-                    target = "PARTY",
-                    cond = { "HPP_LT", 40 },
-                    action = { "spell", "CURE" },
-                },
-                {
                     id = "r7",
                     on = true,
                     target = "TARGET",
-                    cond = { "NOT_STATUS", "DIA" },
+                    conds = { { "NOT_STATUS", "DIA" }, {
+                            [1] = "MPP_GTE",
+                            [2] = 50,
+                            of = "SELF",
+                        } },
                     action = { "family", "DIA" },
-                    retry = 15,
+                    retry = 30,
                 },
                 {
                     id = "r8",
@@ -1144,6 +1168,23 @@ return {
             owner = 1,
             readonly = false,
             rules = { {
+                    id = "c1",
+                    on = true,
+                    target = "TARGET",
+                    conds = { {
+                            [1] = "NOT_HAS_TOP_ENMITY",
+                            of = "SELF",
+                        }, {
+                            [1] = "NOT_IN_ROLE_TANK",
+                            of = "ENEMY_TARGET",
+                        }, {
+                            [1] = "HPP_LT",
+                            [2] = 90,
+                            of = "ENEMY_TARGET",
+                        } },
+                    action = { "ja", "PROVOKE" },
+                    retry = 30,
+                }, {
                     id = "r2",
                     on = true,
                     target = "SELF",
@@ -1186,6 +1227,10 @@ return {
                     conds = { {
                             [1] = "NOT_HAS_TOP_ENMITY",
                             of = "SELF",
+                        }, {
+                            [1] = "HPP_LT",
+                            [2] = 95,
+                            of = "ENEMY_TARGET",
                         } },
                     action = { "ja", "PROVOKE" },
                     retry = 20,
