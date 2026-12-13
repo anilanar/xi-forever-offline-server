@@ -577,6 +577,13 @@ if not huntOk or type(hunt) ~= 'table' then
     hunt = nil
 end
 
+-- (2026-12-13) the exp camps of this world (bots_camps.lua): what a bot knows about camps when it chats and shouts
+local campsOk, camps = pcall(require, 'modules/custom/lua/bots_camps')
+if not campsOk or type(camps) ~= 'table' then
+    print('[bots] camp list is off: bots_camps.lua could not be loaded: ' .. tostring(camps))
+    camps = nil
+end
+
 local craftOk, craft = pcall(require, 'modules/custom/lua/bots_craft')
 if not craftOk or type(craft) ~= 'table' then
     print('[bots] crafting, gathering and the auction house are off: bots_craft.lua could not be loaded: ' .. tostring(craft))
@@ -1234,6 +1241,62 @@ end
 
 xi.bots.diary = function(bot, text, public)
     pcall(diary, bot, text, public)
+end
+
+-- (2026-12-13) crowds_chat.lua: a bot shouted or said something in town (kind 1 shout, 0 say): the AI gets it when
+-- someone asks about it ("didn't you just shout lfm?")
+xi.bots.noteSaid = function(bot, kind, text)
+    local st = bot and state[bot:getID()]
+    if st and type(text) == 'string' and text ~= '' then
+        st.said = { t = os.time(), kind = kind, text = text }
+    end
+end
+
+-- (2026-12-13) crowds_chat.lua: party shouts only from a bot that really looks for a party (bots_hunt.lua seeking).
+-- nil: not seeking. Else { camp = camp row (bots_camps.lua: the draw bot parties use, kept for this search),
+-- lo, hi = the levels it asks for, need = a role it lacks, form = true when it would lead (it shouts lfm) }
+local WISH_HEALS = { [3] = true, [5] = true }       -- WHM, RDM
+local WISH_TANKS = { [1] = true, [7] = true, [13] = true } -- WAR, PLD, NIN
+xi.bots.partyWish = function(bot)
+    local st = bot and state[bot:getID()]
+    if not st or not st.seek or not camps or st.hunt and (st.hunt.leaderOf or st.hunt.phase == 'member') then
+        return nil
+    end
+
+    local lvl = bot:getMainLvl()
+    local w = st.seek.wish
+    if not w or w.lvl ~= lvl then
+        local c = camps.pick(lvl)
+        if not c then
+            return nil
+        end
+
+        local job = bot:getMainJob()
+        local need = WISH_HEALS[job] and (math.random() < 0.5 and 'tank' or 'DD') or
+            WISH_TANKS[job] and (math.random() < 0.6 and 'healer' or 'WHM') or
+            (math.random() < 0.5 and 'healer' or 'tank')
+        w = { lvl = lvl, camp = c, lo = math.max(c.lo, lvl - 1), hi = math.min(c.hi + 2, lvl + 2), need = need,
+              form = math.random() < 0.3 }
+        st.seek.wish = w
+    end
+
+    return w
+end
+
+-- (2026-12-13) crowds_chat.lua: something that happened to the bot lately and that it has not brought up in town yet
+-- (its diary: a level up, a death, a quest done), at most `age` seconds old; marked as told
+xi.bots.freshNews = function(bot, age)
+    local st = bot and state[bot:getID()]
+    local t = os.time()
+    for i = #(st and st.events or {}), 1, -1 do
+        local e = st.events[i]
+        if not e.told and t - e.t <= (age or 7200) then
+            e.told = true
+            return e.text
+        end
+    end
+
+    return nil
 end
 
 -- what changed since its last look: a level up, a new job, a death, the people in its party
@@ -2379,6 +2442,56 @@ local function facts(bot)
             end
         end
     end)
+
+    -- (2026-12-13, Anil: well known camps fed to the AI; a bot had made up a camp in Bastok Mines) the camp it is at,
+    -- the usual camps for its level, the zones to keep away from, and what it last shouted (the town chatter shouts
+    -- under its name: crowds_chat.lua), so the AI talks about real places and stands behind its own shouts
+    if camps then
+        pcall(function()
+            local lvl = f.level or 1
+            local h = st.hunt
+            if h and h.zone then
+                local c = camps.at(h.zone, lvl)
+                local zone = GetZone(h.zone)
+                local zname = zone and zone:getName():gsub('_', ' ') or nil
+                if c then
+                    f.camp = ((h.leaderOf or h.phase == 'member') and 'your party camps at ' or 'you are hunting at ') .. camps.text(c)
+                elseif zname then
+                    f.camp = 'you are hunting in ' .. zname
+                end
+            end
+
+            if lvl >= 10 then
+                local list = {}
+                for _, c in ipairs(camps.forLevel(lvl, 4)) do
+                    list[#list + 1] = camps.text(c)
+                end
+
+                if #list > 0 then
+                    f.camps = table.concat(list, ' | ')
+                end
+            end
+
+            local avoid = {}
+            for _, a in ipairs(camps.avoidFor(lvl)) do
+                avoid[#avoid + 1] = a.name .. ' (' .. a.why .. ')'
+            end
+
+            if #avoid > 0 then
+                f.avoid = table.concat(avoid, '; ')
+            end
+
+            local wish = st.seek and st.seek.wish
+            if wish and wish.camp then
+                f.wantCamp = string.format('%s, a Lv%d-%d party', wish.camp.name, wish.lo, wish.hi)
+            end
+        end)
+    end
+
+    if st.said and os.time() - st.said.t < 30 * 60 then
+        f.shouted = string.format('%s "%s" (%d min ago)', st.said.kind == 1 and 'you shouted' or 'you said',
+            st.said.text, math.floor((os.time() - st.said.t) / 60))
+    end
 
     -- its personality from the dialogue pack (the AI helper uses it too)
     if dialogue then

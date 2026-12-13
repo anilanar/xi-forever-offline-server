@@ -103,7 +103,20 @@ local AREAS = {
 -- the time, the other camps of the era now and then. Camps after the HorizonXI EXP camp list (a 75-cap era server,
 -- horizonffxi.wiki/EXP_Camps), each checked against data/zones/*/mobs.yaml for monsters of those levels.
 -- { lowest level, highest level, zone id, weight }: every row whose levels hold the party's level takes part.
-local PARTY_AREAS = {
+-- (2026-12-13, Anil: well known camps fed to the AI when bots form parties) the bands and weights now come from
+-- bots_camps.lua (bots_camps_data.lua, generated from modules/custom/tools/bots_camps_source.json, which holds these rows):
+-- what bots say about camps and where their parties go is one list. The table below is the fallback when it cannot be read.
+local PARTY_AREAS = (function(fallback)
+    local okC, camps = pcall(require, 'modules/custom/lua/bots_camps')
+    local rows = okC and type(camps) == 'table' and camps.bands and camps.bands() or nil
+    if type(rows) == 'table' and #rows > 0 then
+        print(string.format('[bots] party zones: %d camp rows from bots_camps_data.lua', #rows))
+        return rows
+    end
+
+    print('[bots] party zones: bots_camps_data.lua not read, using the built-in list')
+    return fallback
+end)({
     -- 10-14: Valkurm, Buburimu; the fields of the three nations; the first dungeons
     -- (2026-12-05: "Yes, lower Valkurm's share for level 10-12 parties": its roaming goblins Lv17-25 were the main
     -- killer of the Lv10-15 parties there) half the share at 12. (2026-12-05, 21:20: 64 bot deaths there for 86 kills, its
@@ -171,7 +184,7 @@ local PARTY_AREAS = {
     { 62, 68, 212, 4 },
     { 70, 75, 212, 4 },
     { 60, 63, 200, 4 },
-}
+})
 -- (2026-12-05: "If a zone becomes too full") a zone with parties camping in it already is drawn less: a main camp
 -- (weight 25+) holds ZONE_FULL_BIG parties, any other ZONE_FULL_SMALL; full: left out while the band has room (see partyArea)
 local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
