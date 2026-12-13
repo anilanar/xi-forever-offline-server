@@ -2291,9 +2291,30 @@ local function backLineTurn(bot, h, target)
     end
 
     local d = math.sqrt(d2(target:getPos(), bot:getPos()))
+    -- (2026-12-13, Anil: "bots, unlike squad mages, don't stay away from the mob in a camp") the monster brought to
+    -- camp stands where the mage waited: not on the mage, and much closer than the back line, it steps back out to
+    -- the back line on its own line, as a squad mate takes its spacing row. Not while it casts, and at most every 4 s.
+    if not onMe and d < BACK_LINE - 5 and not BotIsMoving(id) and now() >= (h.backStepAt or 0) and
+        not (xi.bots.isCasting and xi.bots.isCasting(bot))
+    then
+        h.backStepAt = now() + 4
+        local tp, bp = target:getPos(), bot:getPos()
+        local dx, dz = bp.x - tp.x, bp.z - tp.z
+        if d < 0.5 then
+            local a = math.random() * 2 * math.pi
+            dx, dz, d = math.cos(a), math.sin(a), 1
+        end
+
+        local k = BACK_LINE / d
+        if H.moveTo(id, tp.x + dx * k, bp.y, tp.z + dz * k) then
+            h.walkIn = nil
+            return
+        end
+    end
+
     if onMe or d <= CAST_REACH then
-        if BotIsMoving(id) and (onMe or not h.walkIn or d <= BACK_LINE + 1) then
-            BotStop(id) -- (also ends a follow of the monster left from before)
+        if BotIsMoving(id) and (onMe or ((not h.walkIn or d <= BACK_LINE + 1) and now() >= (h.backStepAt or 0) - 1)) then
+            BotStop(id) -- (also ends a follow of the monster left from before; a step back out runs its course)
         end
 
         if not BotIsMoving(id) then
