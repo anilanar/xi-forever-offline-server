@@ -3014,8 +3014,13 @@ local function sleepTurn(bot, h, party, target, t)
         return
     end
 
+    -- (2026-12-13, "bind and run") an add STRONG_ADD levels over the weakest member may be bound when no sleep is at hand
+    local weak = senses and senses.probe(party) or bot
+    local weakLvl = weak:getMainLvl()
     local ok, err = pcall(sleeper.turn, h, party, foes, target, t, function(line)
         print('[bots] ' .. line)
+    end, function(m)
+        return m:getMainLvl() >= weakLvl + H.STRONG_ADD
     end)
     if not ok then
         print('[bots] sleeping adds failed: ' .. tostring(err))
@@ -3026,6 +3031,11 @@ end
 local function heldAdd(lh, mob, t)
     if not sleeper or not lh or not mob or lh.target == mob:getID() then
         return false
+    end
+
+    -- (2026-12-13) the party binds it to run from it (H.runTurn): nobody hits it, a hit breaks the Bind
+    if lh.runFrom == mob:getID() and t < (lh.runUntil or 0) then
+        return true
     end
 
     local main = lh.target and GetMobByID(lh.target)
@@ -3525,6 +3535,15 @@ function H.think(bot, st)
     -- hitting the leader was nobody's fight; the party rested, the leader sat, stood to defend itself, sat ... each
     -- second) away from its camp, the party looks around itself
     local campHere = bot:getZoneID() == h.zone and h.camp and d2(bot:getPos(), h.camp) <= 30 * 30 and h.camp or nil
+    -- (2026-12-13, "bind and run") its target down, a strong add still on the party: bound first, then the party runs
+    if h.phase ~= 'fight' and #party > 1 and select(2, pcall(H.runTurn, bot, st, h, party, t)) == true then
+        if bot:getZoneID() ~= h.zone then
+            return 'zoning'
+        end
+
+        return
+    end
+
     if h.phase ~= 'fight' and (hp < (h.lastHP or 100) or t >= (h.threatAt or 0)) then
         if hp < (h.lastHP or 100) then
             h.threatAt = 0 -- (hurt: look now)
@@ -3585,6 +3604,7 @@ function H.think(bot, st)
         if target and target:isAlive() then
             h.fightAt = h.fightAt or t
             sleepTurn(bot, h, party, target, t) -- (2026-12-05, stage 3: an add is put to sleep)
+            pcall(H.bindDrag, bot, h, party, target, t) -- (2026-12-13: and the fight walks away from a bound one)
             local untouched = target:getHPP() >= 100 and target:getTarget() == nil
             -- (2026-12-05, the 13:10 session: 12 parties sent their puller out 10 to 19 times each and never touched a
             -- monster, 40 s a try) out to pull and no nearer after PULL_STALL s, not in range yet: no way there
@@ -3973,6 +3993,11 @@ function H.think(bot, st)
             links = { c.mob } -- (counted as risky below: skipped for RISKY_KEEP s)
         else
             links, adds, way = senses.pullRisk(c.mob, mobs, from, probe, nav)
+        end
+
+        -- (2026-12-13) a way around an aggressive monster far over the weakest member: that pull is passed over too
+        if #links == 0 and #adds == 0 and way and #way > 1 and probe then
+            adds = H.strongDetour(c.mob, mobs, from, probe)
         end
 
         if #links == 0 and #adds == 0 then
@@ -4960,7 +4985,7 @@ function H.partyAdd(bot, leader, lh, t)
         lt = ok and lt or nil
         local best, bestUrgent = nil, false
         for _, m in ipairs(foesOnParty(leader, partyBots(leader))) do
-            if not lt or m:getID() ~= lt:getID() then
+            if (not lt or m:getID() ~= lt:getID()) and not H.heldAdd(lh, m, t) then
                 local okT, tg = pcall(function()
                     return m:getTarget()
                 end)
@@ -5376,6 +5401,184 @@ function H.aggroLook(bot, h, party, t, w)
     w.steps = w.steps + 1
     BotHeal(id, false)
     H.moveTo(id, step.x, step.y, step.z)
+    return true
+end
+
+-----------------------------------
+-- (2026-12-13, Anil: "perhaps a problem is, when those parties get aggro, they don't fight back against adds?") The 122
+-- party deaths of 12:55-15:26 said they do fight back: a member stood fighting beside 99 of the fallen. But 99 fell to
+-- adds 3-8 levels over the party's weakest member (Valkurm and Buburimu goblins), and in 70 the nearest healer had
+-- under 15 pct MP. No sleep yet at Lv13-15 (Sleep: BLM 20, RDM 25), but Bind (BLM 7, RDM 11). Anil chose "bind and run":
+--  * an add STRONG_ADD levels or more over the weakest member is bound when no sleep is at hand (bots_sleep.lua) and
+--    left alone while the party fights its target;
+--  * bound and close to the fight: the party walks its fight away from it (H.bindDrag), out of its reach;
+--  * the target down and a strong add still on the party: fought, as before, while a healer has MP and it is under
+--    RUN_OVER levels over the weakest; else the party binds it and runs while it is held (H.runTurn): off to a camp in
+--    another zone of its band, put there at once as on a cave leave (on foot a party never gets away: a monster on
+--    someone runs at 2.5 times its speed, map.MOB_RUN_SPEED_MULTIPLIER). Not held within BIND_WAIT s: fought.
+-- Pulls around an aggressive monster STRONG_ADD levels over the weakest are passed over (H.strongDetour).
+-----------------------------------
+H.STRONG_ADD = 3  -- levels over the weakest member
+H.RUN_OVER   = 5  -- levels over the weakest: a bound add this strong is never fought, the party runs
+H.DRY_MP     = 30 -- pct MP: no healer standing above this, a strong add is not fought
+H.BIND_CLEAR = 12 -- yalms: a bound add this close to the party's target, the fight walks away from it
+H.BIND_WAIT  = 12 -- seconds the party waits for its Bind before it fights after all
+
+-- the level of the party's weakest standing member, and the best MP (pct) among its healers standing here (nil: none)
+function H.partyShape(bot, party)
+    local probe = senses and senses.probe(party) or bot
+    local mp
+    for _, m in ipairs(party) do
+        local ok, v = pcall(function()
+            return m:isAlive() and m:getZoneID() == bot:getZoneID() and HEALERS[jobOf(m)] and m:getMPP() or nil
+        end)
+        if ok and type(v) == 'number' and (not mp or v > mp) then
+            mp = v
+        end
+    end
+
+    return probe:getMainLvl(), mp
+end
+
+-- the aggressive monsters STRONG_ADD levels or more over the weakest member by the straight way from `from` to the
+-- target (the ones a detour went around): a pull with any of them is passed over
+function H.strongDetour(target, mobs, from, probe)
+    local out = {}
+    local ok, _, adds = pcall(senses.pullRisk, target, mobs, from, probe, nil)
+    for _, m in ipairs(ok and adds or {}) do
+        if m:getMainLvl() >= probe:getMainLvl() + H.STRONG_ADD then
+            out[#out + 1] = m
+        end
+    end
+
+    return out
+end
+
+-- in a fight: a strong add bound close to the party's target, the camp steps away from it and the one the target is
+-- on walks it there (as H.chainWatch does). Twice a fight at most.
+function H.bindDrag(bot, h, party, target, t)
+    if not sleeper or not senses or not h.cc or #party < 2 or not h.camp or t < (h.bindDragAt or 0) then
+        return false
+    end
+
+    h.bindDragAt = t + 2
+    local tid = target:getID()
+    h.bindDrags = h.bindDrags or {}
+    if (h.bindDrags[tid] or 0) >= 2 then
+        return false
+    end
+
+    local probe = senses.probe(party) or bot
+    local plvl = probe:getMainLvl()
+    local tp = target:getPos()
+    for addId, c in pairs(h.cc) do
+        local add = c.kind == 'bind' and addId ~= tid and GetMobByID(addId) or nil
+        if
+            add and add:isAlive() and add:getMainLvl() >= plvl + H.STRONG_ADD and sleeper.held(h, add, t) and
+            d2(add:getPos(), tp) <= H.BIND_CLEAR * H.BIND_CLEAR
+        then
+            local step = H.stepAside(bot, h, add, probe, plvl, H.STRONG_ADD)
+            if not step then
+                return false
+            end
+
+            h.bindDrags[tid] = (h.bindDrags[tid] or 0) + 1
+            h.camp = step
+            local okH, holder = pcall(function()
+                return target:getTarget()
+            end)
+            local hs = okH and holder and state and state[holder:getID()] and state[holder:getID()].hunt
+            if hs then
+                hs.dragTo, hs.dragUntil = step, t + 20
+            end
+
+            print(string.format("[bots] %s's party walks its fight with %s away from %s Lv%d (bound; its weakest is Lv%d)",
+                bot:getName(), target:getName(), add:getName(), add:getMainLvl(), plvl))
+            return true
+        end
+    end
+
+    return false
+end
+
+-- out of a fight (its target down): a strong add on the party that it cannot carry (no healer with MP, or RUN_OVER
+-- over the weakest) is bound, and once it is held the party runs. True when the turn is taken (binding or gone).
+function H.runTurn(bot, st, h, party, t)
+    if not sleeper or t < (h.runAt or 0) then
+        return false
+    end
+
+    h.runAt = t + 1
+    local plvl, mp = H.partyShape(bot, party)
+    local strong
+    for _, m in ipairs(foesOnParty(bot, party)) do
+        if m:getMainLvl() >= plvl + H.STRONG_ADD and (not strong or m:getMainLvl() > strong:getMainLvl()) then
+            strong = m
+        end
+    end
+
+    if not strong then
+        h.runFrom, h.runUntil = nil, nil
+        return false
+    end
+
+    local dry = mp == nil or mp < H.DRY_MP
+    if not dry and strong:getMainLvl() < plvl + H.RUN_OVER then
+        return false -- (a healer with MP, and not far too strong: the party fights it, as before)
+    end
+
+    -- a new one to run from: H.BIND_WAIT s for a Bind (nobody hits it meanwhile: heldAdd)
+    if h.runFrom ~= strong:getID() then
+        if h.ranFrom and h.ranFrom[strong:getID()] then
+            return false -- (its Bind did not hold before: fought)
+        end
+
+        h.runFrom, h.runUntil = strong:getID(), t + H.BIND_WAIT
+    end
+
+    if sleeper.sleepLeft(strong) <= 0 then
+        local trying = t < h.runUntil and sleeper.hold(h, party, strong, t, function(line)
+            print('[bots] ' .. line)
+        end, function()
+            return true
+        end)
+        if not trying then
+            -- nobody can bind it, or it did not hold: the party fights it after all (not tried again for this one)
+            h.ranFrom = h.ranFrom or {}
+            h.ranFrom[strong:getID()] = true
+            h.runFrom, h.runUntil = nil, nil
+            print(string.format("[bots] %s's party cannot bind %s Lv%d: it fights it (healer MP %s)", bot:getName(),
+                strong:getName(), strong:getMainLvl(), mp and tostring(mp) or 'none'))
+            return false
+        end
+
+        return true
+    end
+
+    local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
+    local zoneId, newCamp = H.partyCamp(lvl, #party, senses and senses.probe(party), bot:getZoneID())
+    if not zoneId then
+        return false
+    end
+
+    if h.target then
+        claimed[h.target] = nil
+    end
+
+    for _, m in ipairs(party) do
+        if m:isEngaged() then
+            BotAttackOff(m:getID())
+        end
+    end
+
+    local why = string.format("%s's party runs from %s Lv%d (held; its weakest is Lv%d, healer MP %s)", bot:getName(),
+        strong:getName(), strong:getMainLvl(), plvl, mp and tostring(mp) or 'none')
+    h.runFrom, h.runUntil, h.ranFrom = nil, nil, nil
+    H.moveParty(bot, h, party, zoneId, newCamp, why)
+    if needsRest(bot, party) then
+        h.phase, h.restSince = 'rest', nil -- (it ran with its healer dry: a rest first at the new camp)
+    end
+
     return true
 end
 

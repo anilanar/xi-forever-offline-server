@@ -12,6 +12,12 @@
 --   * nobody touches a sleeping add (or one being slept) while the target lives (S.held); once the target is dead,
 --     the party takes the adds one by one (bots_hunt.lua: its usual look for monsters on the party).
 -- Cost: one look per second in a fight with 2+ monsters on the party (a few server calls per add and per sleeper).
+--
+-- (2026-12-13, Anil chose "bind and run": parties of Lv13-15 have no sleep yet, and 99 of 122 party deaths were adds
+-- 3-8 levels over the weakest member) a strong add (the caller's `strong` test) with no sleep at hand is bound
+-- (Bind: BLM 7, RDM 11, DRK 20). A bound add cannot walk, but still hits whoever stands next to it, so bots_hunt.lua
+-- walks the fight away from it (H.bindDrag), or the party runs while it is held (H.runTurn). A sleep always comes
+-- first; Bind never goes on a weaker add, which the party simply fights.
 -----------------------------------
 local S = {}
 
@@ -24,14 +30,17 @@ local SPELLS = {
     { id = 376, name = 'Horde Lullaby', dur = 30, kind = 'light', aoe = true, mp = 0, lvl = { BRD = 25 } },
     { id = 463, name = 'Foe Lullaby',   dur = 30, kind = 'light', mp = 0, lvl = { BRD = 16 } },
     { id = 98,  name = 'Repose',        dur = 90, kind = 'light', mp = 26, lvl = { WHM = 48 } },
+    { id = 258, name = 'Bind',          dur = 60, kind = 'bind',  mp = 8,  lvl = { BLM = 7, RDM = 11, DRK = 20 } },
 }
 S.SPELLS = SPELLS
 
 local JOB_RANK  = { BLM = 1, RDM = 2, BRD = 3, WHM = 4, DRK = 5 } -- who sleeps first
 local SUB_EXTRA = 4            -- a support job's sleep comes after every main job's
 local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local EFFECT    = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193, SILENCE = 6 }
-local IMMUNE    = { dark = 0x1000, light = 0x800 } -- xi.immunity.DARK_SLEEP / LIGHT_SLEEP
+local EFFECT    = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193, SILENCE = 6, BIND = 11 }
+local IMMUNE    = { dark = 0x1000, light = 0x800, bind = 0x4 } -- xi.immunity.DARK_SLEEP / LIGHT_SLEEP / BIND
+local IMMUNE_NAME = { dark = 'DARK_SLEEP', light = 'LIGHT_SLEEP', bind = 'BIND' }
+local BIND_LAST = 10000   -- score: Bind only when no sleep at all is at hand
 
 local SLEEP_RANGE = 20    -- yalms from the caster to the add
 local AOE_RADIUS  = 10    -- yalms around the add that an area sleep reaches
@@ -58,10 +67,10 @@ local function has(e, name)
     return ok and yes == true
 end
 
--- seconds of sleep this monster has left (0: awake)
+-- seconds of sleep (or Bind) this monster has left (0: awake and free to walk)
 function S.sleepLeft(mob)
     local best = 0
-    for _, name in ipairs({ 'SLEEP_I', 'SLEEP_II', 'LULLABY' }) do
+    for _, name in ipairs({ 'SLEEP_I', 'SLEEP_II', 'LULLABY', 'BIND' }) do
         local ok, left = pcall(function()
             local eff = mob:getStatusEffect(effectId(name))
             if not eff then
@@ -81,7 +90,7 @@ end
 
 local function immune(mob, kind)
     local ok, yes = pcall(function()
-        return mob:hasImmunity((xi and xi.immunity and xi.immunity[kind == 'dark' and 'DARK_SLEEP' or 'LIGHT_SLEEP']) or IMMUNE[kind])
+        return mob:hasImmunity((xi and xi.immunity and xi.immunity[IMMUNE_NAME[kind]]) or IMMUNE[kind])
     end)
     return ok and yes == true
 end
@@ -101,7 +110,11 @@ function S.options(bot)
                 rank = JOB_RANK[sub] + SUB_EXTRA
             end
 
-            if rank and mp >= sp.mp and bot:hasSpell(sp.id) then
+            -- (2026-12-13) not while its recast runs: Bind has 40 s, and a cast on recast used up a try for nothing
+            local okR, waits = pcall(function()
+                return bot:hasRecast(xi.recast.MAGIC, sp.id)
+            end)
+            if rank and mp >= sp.mp and bot:hasSpell(sp.id) and not (okR and waits == true) then
                 out[#out + 1] = { spell = sp, rank = rank }
             end
         end
@@ -119,8 +132,9 @@ local function canAct(bot, t)
 end
 
 -- the best sleeper and spell for this add. `others`: the other adds (awake) an area sleep may take along.
--- Returns bot, spell, list of adds it reaches - or nil.
-function S.pick(members, add, main, others, t)
+-- `strong(add)`: true for an add Bind may go on. Returns bot, spell, list of adds it reaches - or nil.
+function S.pick(members, add, main, others, t, strong)
+    local bindOk = strong ~= nil and strong(add) == true
     local ap = add:getPos()
     local mainFar = not main or d2(main:getPos(), ap) > AOE_CLEAR * AOE_CLEAR
     local near = {}
@@ -138,9 +152,9 @@ function S.pick(members, add, main, others, t)
         if ok and fit and canAct(m, t) then
             for _, o in ipairs(S.options(m)) do
                 local sp = o.spell
-                if not immune(add, sp.kind) and (not sp.aoe or (mainFar and #near > 0)) then
+                if not immune(add, sp.kind) and (not sp.aoe or (mainFar and #near > 0)) and (sp.kind ~= 'bind' or bindOk) then
                     -- best: the lower rank; then an area sleep when it takes others along; then the longer sleep
-                    local score = o.rank * 1000 - (sp.aoe and 500 or 0) - sp.dur
+                    local score = o.rank * 1000 - (sp.aoe and 500 or 0) - sp.dur + (sp.kind == 'bind' and BIND_LAST or 0)
                     if not best or score < best.score then
                         best = { m = m, spell = sp, score = score }
                     end
@@ -176,8 +190,9 @@ function S.held(h, mob, t)
 end
 
 -- one look (the party's leader, in a fight): `foes` the monsters on the party, `main` the party's target.
--- `say(text)` gets a line for the server log. Returns the number of sleeps cast.
-function S.turn(h, members, foes, main, t, say)
+-- `say(text)` gets a line for the server log, `strong(add)` (may be nil) the adds Bind may go on. Returns the number
+-- of sleeps cast.
+function S.turn(h, members, foes, main, t, say, strong)
     h.cc = h.cc or {}
     local live = {}
     for _, m in ipairs(foes) do
@@ -206,7 +221,10 @@ function S.turn(h, members, foes, main, t, say)
             local left = S.sleepLeft(m)
             local pending = c.castAt ~= nil and t < c.castAt + SLEEP_WAIT
             if not c.fight and left <= RESLEEP_AT and not pending then
-                if c.tries >= GIVE_UP or (immune(m, 'dark') and immune(m, 'light')) then
+                if
+                    c.tries >= GIVE_UP or
+                    (immune(m, 'dark') and immune(m, 'light') and not (strong and strong(m) and not immune(m, 'bind')))
+                then
                     c.fight = true -- (it does not sleep: the party fights it after its target)
                 else
                     awake[#awake + 1] = m
@@ -219,7 +237,7 @@ function S.turn(h, members, foes, main, t, say)
     local done = {}
     for _, add in ipairs(awake) do
         if not done[add:getID()] then
-            local who, spell, reach = S.pick(members, add, main, awake, t)
+            local who, spell, reach = S.pick(members, add, main, awake, t, strong)
             if who then
                 local again = S.sleepLeft(add) > 0
                 busy[who:getID()] = t + BUSY
@@ -228,7 +246,7 @@ function S.turn(h, members, foes, main, t, say)
                 local names = {}
                 for _, r in ipairs(reach) do
                     local c = h.cc[r:getID()]
-                    c.castAt, c.by, c.tries = t, who:getID(), c.tries + 1
+                    c.castAt, c.by, c.tries, c.kind = t, who:getID(), c.tries + 1, spell.kind
                     done[r:getID()] = true
                     names[#names + 1] = r:getName()
                 end
@@ -242,6 +260,40 @@ function S.turn(h, members, foes, main, t, say)
     end
 
     return casts
+end
+
+-- (2026-12-13) one add held now, with the party's target down (H.runTurn: it binds a strong add before the party
+-- runs): the best one at hand sleeps or binds it. True while a spell is on its way; false when nobody can (or it
+-- did not hold after GIVE_UP tries).
+function S.hold(h, members, add, t, say, strong)
+    h.cc = h.cc or {}
+    local c = h.cc[add:getID()]
+    if not c then
+        c = { tries = 0 }
+        h.cc[add:getID()] = c
+    end
+
+    if c.castAt ~= nil and t < c.castAt + SLEEP_WAIT then
+        return true
+    end
+
+    if c.tries >= GIVE_UP then
+        return false
+    end
+
+    local who, spell = S.pick(members, add, nil, {}, t, strong)
+    if not who then
+        return false
+    end
+
+    busy[who:getID()] = t + BUSY
+    BotCast(who:getID(), spell.id, add)
+    c.castAt, c.by, c.tries, c.kind = t, who:getID(), c.tries + 1, spell.kind
+    if say then
+        say(string.format('%s casts %s on %s (a strong add, before the party runs)', who:getName(), spell.name, add:getName()))
+    end
+
+    return true
 end
 
 function S.reset()

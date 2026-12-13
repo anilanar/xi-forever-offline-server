@@ -18,6 +18,13 @@ Bots (`modules/custom/lua/`)
   `AGGRO_WATCH` in the config switches it off.
   A party in a cave (dungeon zone) never walks through it to a far camp: when it would, it is put at a camp in
   another zone of its band at once, as with Warp (2026-12-13, Maze of Shakhrami wipes).
+  Bind and run (2026-12-13): an add 3+ levels over the party's weakest member is bound (Bind, BLM 7 / RDM 11) when
+  no sleep is at hand and the fight walks away from it; with the target down and no healer above 30 pct MP (or the
+  add 5+ over the weakest) the party binds it and runs, put at a camp in another zone like the cave leave. Pulls
+  whose way goes around an aggressive monster 3+ over the weakest are skipped. Tunables: `H.STRONG_ADD`,
+  `H.RUN_OVER`, `H.DRY_MP`, `H.BIND_CLEAR`, `H.BIND_WAIT`.
+- `bots_sleep.lua`: Bind as a last-choice hold for strong adds (caller's `strong` test), skips spells on recast,
+  `S.hold` for one add outside a fight. Tests in `modules/custom/tests/test_bots_sleep.lua`.
 - `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
   band, counted from online bots, kept in server vars `[BotsPace]T<band>` / `U<band>`), x the growth pace; the old
   per-personality numbers until a band has 20 bot-hours.
