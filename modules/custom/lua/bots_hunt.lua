@@ -4980,7 +4980,7 @@ end
 -- a quiet spot 15-30 yalms from `center`, away from `threat` (straight away, else turned up to 110 degrees), on the
 -- walking map, that can be walked to, where no aggressive monster would notice the bot (`strict`: none at all, even
 -- one that checks "too weak": the bot will sit there)
-function H.dodgeSpot(bot, center, threat, probe, strict, t)
+function H.dodgeSpot(bot, center, threat, probe, strict, t, linkTarget, linkMobs)
     local zone = bot:getZone()
     local tp = threat:getPos()
     local dx, dz = center.x - tp.x, center.z - tp.z
@@ -4999,11 +4999,18 @@ function H.dodgeSpot(bot, center, threat, probe, strict, t)
 
     local here = d2(center, tp)
     for _, dist in ipairs({ 15, 20, 25, 30 }) do
-        for _, turn in ipairs({ 0, 35, -35, 70, -70, 110, -110 }) do
+        -- (walking a pull around kin standing toward camp: sideways first, not back where it came from)
+        for _, turn in ipairs(linkTarget and { 110, -110, 70, -70, 35, -35, 0 } or { 0, 35, -35, 70, -70, 110, -110 }) do
             local a = base + math.rad(turn)
             local q = groundPoint(zone, { x = center.x + math.cos(a) * dist, y = center.y, z = center.z + math.sin(a) * dist })
             if q and d2(q, tp) > here + 100 then
                 local okW, w = pcall(senses.watchers, q, near, (not strict) and probe or nil, nil, 5)
+                -- (a pull walked around kin: no kin of the pulled monster would link there either)
+                if okW and #w == 0 and linkTarget then
+                    local okL, ls = pcall(senses.linkers, linkTarget, linkMobs, q)
+                    okW = okL and #ls == 0
+                end
+
                 if okW and #w == 0 then
                     local okR, reach = pcall(function()
                         return zone:canReach(center, q)
@@ -5059,6 +5066,48 @@ function H.travelLook(bot, h, t, w)
     end
 
     local me = bot:getPos()
+    -- (2026-12-13, Anil: bot pullers should avoid "potential links on the way too") bringing its monster back: a kin of
+    -- it that would link (bots_senses S.linkers: its link group, each one's link radius) where the fight goes next (here,
+    -- 6 and 12 yalms on toward camp): the monster is walked around it first, to a spot no kin and no aggressive monster
+    -- covers. Only the monsters within 60 yalms are looked at.
+    local target = h.pullPhase == 'back' and h.camp and h.target and GetMobByID(h.target) or nil
+    if target and target:isAlive() then
+        local near = {}
+        for _, m in ipairs(mobsOf(bot:getZone())) do
+            local okP, p = pcall(function()
+                return m:getPos()
+            end)
+            if okP and p and d2(p, me) <= 60 * 60 then
+                near[#near + 1] = m
+            end
+        end
+
+        local dx, dz = h.camp.x - me.x, h.camp.z - me.z
+        local len = math.max(0.1, math.sqrt(dx * dx + dz * dz))
+        local kin = nil
+        for _, ahead in ipairs({ 0, 6, 12 }) do
+            local k = math.min(ahead, len)
+            local okL, ls = pcall(senses.linkers, target, near, { x = me.x + dx / len * k, y = me.y, z = me.z + dz / len * k })
+            if okL and ls and ls[1] then
+                kin = ls[1]
+                break
+            end
+        end
+
+        if kin then
+            local step, dist = H.dodgeSpot(bot, me, kin, bot, false, t, target, near)
+            if step then
+                step.untilT = t + 12
+                h.detour, h.detourSent, h.detourAt = step, step, t + 14
+                w.linkDetours = (w.linkDetours or 0) + 1
+                print(string.format('[bots] %s walks %s %d yalms aside: %s Lv%d would link (%d yalms off)', bot:getName(),
+                    target:getName(), dist, kin:getName(), kin:getMainLvl(), math.floor(math.sqrt(d2(kin:getPos(), me)))))
+                H.moveTo(bot:getID(), step.x, step.y, step.z)
+                return true
+            end
+        end
+    end
+
     local best, how, bestNow = H.watchThreat(bot, me, bot, false, 4, h.pullPhase and h.target or nil, t)
     if not best then
         return false
@@ -5122,9 +5171,9 @@ function H.aggroWatch(bot, h, party, t, memberOf)
     local w = H.watchStats or { since = t, looks = 0, steps = 0, drags = 0, cpu = 0 }
     H.watchStats = w
     if t - w.since >= 300 then
-        print(string.format('[bots] aggro watch: %d looks, %d steps away, %d fights dragged, %d detours on the way in %d s, %.0f ms spent (%.0f ms of it on monster lists)',
-            w.looks, w.steps, w.drags, w.detours or 0, t - w.since, w.cpu * 1000, (w.lists or 0) * 1000))
-        w.since, w.looks, w.steps, w.drags, w.detours, w.cpu, w.lists = t, 0, 0, 0, 0, 0, 0
+        print(string.format('[bots] aggro watch: %d looks, %d steps away, %d fights dragged, %d detours on the way, %d pulls walked around kin in %d s, %.0f ms spent (%.0f ms of it on monster lists)',
+            w.looks, w.steps, w.drags, w.detours or 0, w.linkDetours or 0, t - w.since, w.cpu * 1000, (w.lists or 0) * 1000))
+        w.since, w.looks, w.steps, w.drags, w.detours, w.linkDetours, w.cpu, w.lists = t, 0, 0, 0, 0, 0, 0, 0
     end
 
     local c0 = os.clock()
