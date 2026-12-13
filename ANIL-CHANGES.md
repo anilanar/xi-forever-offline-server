@@ -55,6 +55,13 @@ Bot coach (2026-12-13)
   Needs `claude-bridge\coach.py` on the PC (not in this repo; the Claude bridge starts it). Delete the two Lua files
   and the late file to undo.
 - `modules/custom/.gitignore`: the coach's request, answer and state files stay out of git.
+- Coach v2 (2026-12-13, role recipes): Claude no longer writes rules. It gives each bot a role (MAIN_TANK, OFF_TANK,
+  HEALER, BACKUP_HEALER, NUKER, DEBUFFER, MELEE, RANGED), tunes that role's numbers and may add two extra rules.
+  `modules/custom/lua/bots_coach_recipes.lua` (new) builds the Rule Set from Anil's hand-tuned squad sets 5-9 plus the
+  job's Stock rules, and checks the house rules (healers cure everyone, only tanks provoke, Cure II only below 50 HP, no
+  WHM weapon skills) and the party (one main tank, a WHM heals, a backup healer has a main healer). The role is also set
+  as the bot's party role (`SQUAD_PROLE_<bot id>` / `SQUAD_ROLE`) so TANK and IN_ROLE_* mean the right bot. Roles only
+  change after a join, death, near wipe, zone change or an ask; `!coach role <Name> <role>` pins one.
 
 Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
 - `trackid`: track mobs by id (`#NNN` = last 3 digits).
