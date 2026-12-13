@@ -3,6 +3,10 @@
 -- Claude, at the moments a real player would: when they join, after a death or a near wipe, in a new zone, every ~20
 -- minutes of play, and when you ask them in party chat ("Gandalf, save MP for cures"). The gambit engine still runs
 -- every action; Claude only edits each bot's rules between fights and says in party chat what it changed.
+-- v2 (2026-12-13, Anil: "we rather need recipes"): Claude no longer writes rules. It gives each bot a ROLE (main tank,
+-- off tank, healer, backup healer, nuker, debuffer, melee, ranged), tunes that role's few numbers and may add at most two
+-- extra rules; bots_coach_recipes.lua builds the Rule Set from Anil's hand-tuned sets and checks the house rules and the
+-- party as a whole. The role is also set as the bot's party role, so TANK / IN_ROLE_HEALER targets mean the right bot.
 --
 -- Pieces: this file (the logic, no globals), modules/custom/late/zz_bots_coach.lua (the !coach command, the per-player
 -- tick, party chat), bots_coach_config.lua (settings, re-read every 10 s), and claude-bridge/coach.py on the PC, which
@@ -32,7 +36,6 @@ C.DEFAULTS =
     REVIEW_EVERY = 1200,     -- a calm review after this many seconds of play ...
     REVIEW_MIN_FIGHTS = 3,   -- ... when at least this many fights happened since the last rethink
     NEAR_WIPE_HPP = 25,      -- the lowest party member's HP (in percent) that counts as a near wipe
-    MAX_CHANGES = 6,         -- rule changes per bot per rethink
     KEEP_DAYS = 7,           -- a coach set is deleted this many days after its bot was last in your party
     MAX_SETS = 12,           -- coach sets at most (the one unused longest is deleted first)
     NUM_BASE = 900,          -- coach sets take numbers from here ...
@@ -75,6 +78,16 @@ end
 function C.setup(d)
     for k, v in pairs(d) do
         deps[k] = v
+    end
+
+    -- (v2) the role recipes: the coach gives each bot a role and tunes its numbers; the rules come from there
+    if deps.K == nil then
+        local ok, K = pcall(require, 'modules/custom/lua/bots_coach_recipes')
+        if ok and type(K) == 'table' then
+            deps.K = K
+        else
+            print(string.format('[coach] the role recipes did not load: %s', string.gsub(tostring(K), '%%', ' pct')))
+        end
     end
 end
 
@@ -630,117 +643,6 @@ function C.describe(r)
         tostring(a[1]), a[2] ~= nil and tostring(a[2]) or '')
 end
 
--- applies ops to rules (a copy). Returns newRules, notes (for you), problems
-function C.applyOps(rules, ops, maxChanges)
-    local out = copy(rules)
-    local notes, problems = {}, {}
-    local function find(id)
-        for i, r in ipairs(out) do
-            if r.id == id then
-                return i
-            end
-        end
-    end
-
-    local function newId()
-        local n = #out
-        local id
-        repeat
-            n = n + 1
-            id = 'c' .. n
-        until not find(id)
-        return id
-    end
-
-    local function place(rule, after)
-        if after == 'TOP' or after == 'top' then
-            table.insert(out, 1, rule)
-            return true
-        elseif after == nil or after == '' then
-            out[#out + 1] = rule
-            return true
-        end
-
-        local at = find(after)
-        if not at then
-            return false
-        end
-
-        table.insert(out, at + 1, rule)
-        return true
-    end
-
-    if type(ops) ~= 'table' then
-        return out, notes, problems
-    end
-
-    for i, op in ipairs(ops) do
-        if i > maxChanges then
-            problems[#problems + 1] = string.format('more than %d changes; the rest were left out', maxChanges)
-            break
-        end
-
-        local kind = op.op
-        if op.bad then
-            problems[#problems + 1] = string.format('change %d: %s', i, tostring(op.bad))
-        elseif kind == 'add' or kind == 'replace' then
-            local rule = copy(op.rule)
-            if type(rule) ~= 'table' then
-                problems[#problems + 1] = string.format('change %d: the rule is missing', i)
-            elseif kind == 'add' then
-                if rule.on == nil then
-                    rule.on = true
-                end
-
-                rule.id = (type(rule.id) == 'string' and rule.id ~= '' and not find(rule.id)) and rule.id or newId()
-                if place(rule, op.after) then
-                    notes[#notes + 1] = '+ ' .. C.describe(rule)
-                else
-                    problems[#problems + 1] = string.format('change %d: no rule %s to add after', i, tostring(op.after))
-                end
-            else
-                local at = find(op.id)
-                if not at then
-                    problems[#problems + 1] = string.format('change %d: no rule %s to replace', i, tostring(op.id))
-                else
-                    if rule.on == nil then
-                        rule.on = true
-                    end
-
-                    rule.id = op.id
-                    out[at] = rule
-                    notes[#notes + 1] = '~ ' .. C.describe(rule)
-                end
-            end
-        elseif kind == 'remove' then
-            local at = find(op.id)
-            if not at then
-                problems[#problems + 1] = string.format('change %d: no rule %s to remove', i, tostring(op.id))
-            else
-                notes[#notes + 1] = '- ' .. C.describe(out[at])
-                table.remove(out, at)
-            end
-        elseif kind == 'move' then
-            local at = find(op.id)
-            if not at or op.after == op.id then
-                problems[#problems + 1] = string.format('change %d: no rule %s to move', i, tostring(op.id))
-            else
-                local rule = table.remove(out, at)
-                if place(rule, op.after) then
-                    notes[#notes + 1] = '^ ' .. C.describe(rule) .. ' (moved)'
-                else
-                    table.insert(out, at, rule)
-                    problems[#problems + 1] = string.format('change %d: no rule %s to move after', i, tostring(op.after))
-                end
-            end
-        else
-            problems[#problems + 1] = string.format('change %d: unknown op %s', i, tostring(kind))
-        end
-    end
-
-    return out, notes, problems
-end
-
 -- every problem a coach set made of rules would have for this bot now (empty = fine)
 function C.check(bot, job, rules)
     local R = deps.R
@@ -760,6 +662,103 @@ function C.check(bot, job, rules)
     end
 
     return problems
+end
+
+-- ---------------------------------------------------------------- roles (v2)
+-- the party role the Gambits targets (TANK, IN_ROLE_HEALER ...) read for a bot in your party, as squad_jobs.lua J.setRole
+-- keeps it for a bot: your SQUAD_PROLE_<bot id> and the bot's SQUAD_ROLE. The value it had before is kept for !coach off.
+function C.setPartyRole(player, bot, e)
+    local value = deps.K and deps.K.PARTY_ROLE[e.role or ''] or nil
+    if value == nil then
+        return
+    end
+
+    local var = string.format('SQUAD_PROLE_%d', bot:getID())
+    if e.origRole == nil then
+        e.origRole = tonumber(player:getCharVar(var)) or 0
+    end
+
+    player:setCharVar(var, value)
+    bot:setLocalVar('SQUAD_ROLE', value)
+end
+
+-- the party role the bot had before the coach (!coach off, clean, undo to the start)
+function C.restoreRole(player, bot, e)
+    if e == nil or e.origRole == nil then
+        return
+    end
+
+    player:setCharVar(string.format('SQUAD_PROLE_%d', bot:getID()), e.origRole)
+    try(function()
+        bot:setLocalVar('SQUAD_ROLE', e.origRole)
+    end)
+    e.origRole = nil
+end
+
+-- "HEALER: CURE_AT 75, CURE2_AT 35 ..." (only the numbers that differ from the role's defaults) + extra rules
+function C.roleNotes(role, params, extras)
+    local parts = {}
+    for _, p in ipairs(deps.K.PARAMS[role] or {}) do
+        local v = params and params[p[1]]
+        if v ~= nil and v ~= p[2] then
+            parts[#parts + 1] = string.format('%s %d', p[1], v)
+        end
+    end
+
+    local text = string.format('%s%s', role, #parts > 0 and (': ' .. table.concat(parts, ', ')) or '')
+    for _, x in ipairs(extras or {}) do
+        text = string.format('%s | + %s', text, C.describe(x.rule))
+    end
+
+    return text
+end
+
+-- the rules of a role for this bot: the recipe + up to two extra rules ({ place = 'top'|'bottom', rule }), and every
+-- problem they have (the game's checks and the house rules)
+function C.buildFor(bot, job, role, params, extras)
+    local K = deps.K
+    local rules = K.build(deps.R, role, mOf(bot), params)
+    local top = 0
+    for i, x in ipairs(extras or {}) do
+        local r = copy(x.rule)
+        r.id, r.on = string.format('x%d', i), true
+        if x.place == 'top' then
+            top = top + 1
+            table.insert(rules, top, r)
+        else
+            rules[#rules + 1] = r
+        end
+    end
+
+    local problems = C.check(bot, job, rules)
+    for _, p in ipairs(K.ruleProblems(role, job, rules)) do
+        problems[#problems + 1] = p
+    end
+
+    return rules, problems
+end
+
+-- a bot's level changed (or it came back): its role's rules again, no Claude call (new spells and abilities come in)
+function C.rebuild(player, bot, e)
+    local job = jobName(bot:getMainJob())
+    e.level = bot:getMainLvl()
+    local rules, problems = C.buildFor(bot, job, e.role, e.params, e.extras)
+    if #problems > 0 then
+        log(string.format('%s: rebuild at level %d refused: %s', prettyName(bot), e.level, problems[1]))
+        return false
+    end
+
+    local set, why = C.writeSet(e, rules)
+    if set == nil then
+        log(string.format('%s: rebuild not written: %s', prettyName(bot), tostring(why)))
+        return false
+    end
+
+    C.use(player, bot, e)
+    C.setPartyRole(player, bot, e)
+    C.saveState()
+    log(string.format('%s (%s%d) coach set %d rebuilt for its level: %s', prettyName(bot), job, e.level, set.num, e.role))
+    return true
 end
 
 -- ---------------------------------------------------------------- per-party state
@@ -940,7 +939,12 @@ function C.send(player, ls, members, bots, kind, extra)
     local id = (now() % 100000) * 100 + (nextId % 100)
     local party, coached = {}, {}
     for _, m in ipairs(members) do
+        -- (v2) a member that is not a bot of yours counts as a tank when its party role says so (you, a squad mate)
+        local r = tonumber(try(function()
+            return m:getLocalVar('SQUAD_ROLE')
+        end)) or 0
         party[#party + 1] = {
+            tank = (r == 1 or (r > 16 and r <= 47 and (r - 16) % 2 == 1)) or nil,
             name = prettyName(m), bot = m:getID() ~= player:getID() and isBot(m), you = m:getID() == player:getID(),
             job = jobName(m:getMainJob()), lvl = m:getMainLvl(),
             sub = (m:getSubJob() or 0) ~= 0 and jobName(m:getSubJob()) or '', subLvl = m:getSubLvl() or 0,
@@ -953,23 +957,41 @@ function C.send(player, ls, members, bots, kind, extra)
         }
     end
 
+    -- (v2) each bot: its role now, its numbers, its extra rules and the roles its jobs can take; the roles' numbers once
+    local K = deps.K
     local ctx = { bots = {} }
+    local catalog, inCatalog = {}, {}
     for _, b in ipairs(bots) do
         local only = extra and extra.only
         if only == nil or only[prettyName(b)] then
             local job = jobName(b:getMainJob())
-            local rules, source = C.baseRules(player, b)
-            local texts = {}
-            for _, r in ipairs(rules) do
-                texts[#texts + 1] = ruleText(r)
+            local sub = (b:getSubJob() or 0) ~= 0 and jobName(b:getSubJob()) or ''
+            local e = C.entry(b:getID(), job)
+            local role = e and e.role or ''
+            local source = role ~= '' and string.format('its coach set %d (role %s)', e.num, role) or select(2, C.baseRules(player, b))
+            local extras = {}
+            for _, x in ipairs(e and e.extras or {}) do
+                extras[#extras + 1] = { place = x.place, rule = ruleText(x.rule) }
             end
 
-            local e = C.entry(b:getID(), job)
-            coached[#coached + 1] = { name = prettyName(b), job = job, lvl = b:getMainLvl(),
-                                      sub = (b:getSubJob() or 0) ~= 0 and jobName(b:getSubJob()) or '', subLvl = b:getSubLvl() or 0,
-                                      source = source, rules = texts, lastWhy = e and e.lastWhy or '',
-                                      locked = e and e.locked or false }
-            ctx.bots[prettyName(b)] = { id = b:getID(), job = job, rules = rules, source = source }
+            local roles = K.rolesFor(job, sub ~= '' and sub or nil)
+            for _, rn in ipairs(roles) do
+                if not inCatalog[rn] then
+                    inCatalog[rn] = true
+                    local params = {}
+                    for _, pp in ipairs(K.PARAMS[rn]) do
+                        params[#params + 1] = { key = pp[1], default = pp[2], low = pp[3], high = pp[4], what = pp[5] }
+                    end
+
+                    catalog[#catalog + 1] = { role = rn, text = K.ROLE_TEXT[rn], params = params }
+                end
+            end
+
+            coached[#coached + 1] = { name = prettyName(b), job = job, lvl = b:getMainLvl(), sub = sub, subLvl = b:getSubLvl() or 0,
+                                      source = source, role = role, params = e and e.role and e.params or nil, extras = extras,
+                                      roles = roles, roleByYou = e and e.roleByYou or false,
+                                      lastWhy = e and e.lastWhy or '', locked = e and e.locked or false }
+            ctx.bots[prettyName(b)] = { id = b:getID(), job = job, role = role }
         end
     end
 
@@ -981,9 +1003,17 @@ function C.send(player, ls, members, bots, kind, extra)
     local zone = try(function()
         return player:getZoneName()
     end) or ''
+    -- (v2) a bot's role changes only when something happened that a real party would rethink roles for
+    local allowRole = kind == 'fix'
+    for _, ev in ipairs(ls.events) do
+        if ev.type ~= 'review' then
+            allowRole = true
+        end
+    end
+
     local req = { id = id, t = now(), kind = kind, model = C.modelOf(player), dry = C.mode(player) ~= 2,
-                  maxChanges = c.MAX_CHANGES, you = prettyName(player), zone = zone, party = party, bots = coached,
-                  fights = fights, events = ls.events, chat = ls.chat }
+                  maxExtras = 2, you = prettyName(player), zone = zone, party = party, bots = coached, roles = catalog,
+                  allowRole = allowRole, fights = fights, events = ls.events, chat = ls.chat }
     if extra then
         req.problems, req.previous = extra.problems, extra.previous
     end
@@ -997,7 +1027,7 @@ function C.send(player, ls, members, bots, kind, extra)
     f:write(json(req) .. '\n')
     f:close()
     pending[id] = { leaderId = player:getID(), kind = kind, round = extra and extra.round or 0, deadline = now() + c.ANSWER_WAIT,
-                    ctx = ctx, ask = false }
+                    ctx = ctx, ask = false, allowRole = allowRole }
     for _, ev in ipairs(ls.events) do
         if ev.type == 'ask' then
             pending[id].ask = true
@@ -1099,12 +1129,88 @@ local function chatLine(bot, text)
     end
 end
 
--- puts one answer to work. Returns problems for a fix round: { [bot name] = { problems, previous ops } } or nil
+-- (v2) a bot's answer -> { role, params, extras } or nil and why (nothing about the bot's rules yet)
+local function readPick(entry, e, ctx, req, K)
+    local role = string.upper(tostring(entry.role or ''))
+    if role == '' or role == 'KEEP' then
+        role = e and e.role or ''
+    end
+
+    if K.PARAMS[role] == nil then
+        return nil, string.format('unknown role %s', tostring(entry.role))
+    end
+
+    local notes = {}
+    local current = e and e.role or nil
+    if e and e.roleByYou and role ~= current then
+        notes[#notes + 1] = string.format('kept %s (you set it)', current)
+        role = current
+    elseif current and role ~= current and not req.allowRole then
+        notes[#notes + 1] = string.format('kept %s (roles change only after a join, death, near wipe, zone or your ask)', current)
+        role = current
+    end
+
+    local given = {}
+    if current == role and e and type(e.params) == 'table' then
+        for k, v in pairs(e.params) do
+            given[k] = v
+        end
+    end
+
+    local changedParams = false
+    for k, v in pairs(type(entry.params) == 'table' and entry.params or {}) do
+        if given[k] ~= v then
+            changedParams = true
+        end
+
+        given[k] = v
+    end
+
+    -- (no flip-flopping: the same role's numbers change at most every 10 minutes, unless something happened)
+    if changedParams and current == role and not req.allowRole and e and e.paramsAt and now() - e.paramsAt < 600 then
+        notes[#notes + 1] = 'kept its numbers (changed less than 10 minutes ago)'
+        given = copy(e.params)
+    end
+
+    local params, clamped = K.params(role, given)
+    for _, n in ipairs(clamped) do
+        notes[#notes + 1] = n
+    end
+
+    local extras, bad = {}, {}
+    local list = entry.extras
+    if list == nil or list == 'keep' then
+        list = e and current == role and e.extras or {}
+    end
+
+    for i, x in ipairs(type(list) == 'table' and list or {}) do
+        if i > (req.maxExtras or 2) then
+            bad[#bad + 1] = string.format('at most %d extra rules', req.maxExtras or 2)
+            break
+        elseif x.bad then
+            bad[#bad + 1] = string.format('extra %d: %s', i, tostring(x.bad))
+        elseif type(x.rule) ~= 'table' then
+            bad[#bad + 1] = string.format('extra %d: the rule is missing', i)
+        else
+            extras[#extras + 1] = { place = x.place == 'top' and 'top' or 'bottom', rule = copy(x.rule) }
+        end
+    end
+
+    return { role = role, params = params, extras = extras, notes = notes, bad = bad }
+end
+
+-- puts one answer to work. Returns problems for a fix round: { [bot name] = { problems, previous } } or nil
 function C.apply(player, ls, members, bots, item)
     local answer, req = item.answer, item.req
     local c = C.config()
+    local K = deps.K
     if answer.err then
         say(player, 'no rethink this time: ' .. tostring(answer.err))
+        return nil
+    end
+
+    if K == nil then
+        say(player, 'the role recipes (bots_coach_recipes.lua) are missing; nothing changed.')
         return nil
     end
 
@@ -1125,81 +1231,175 @@ function C.apply(player, ls, members, bots, item)
         end
     end
 
-    local fixes = nil
-    local delay = 0
+    -- 1. every bot's pick, its rules and their problems
+    local picks, fixes = {}, nil
+    local function refuse(bot, problems, raw)
+        if (req.round or 0) < c.FIX_ROUNDS then
+            fixes = fixes or {}
+            fixes[prettyName(bot)] = { problems = problems, previous = raw or '' }
+        else
+            say(player, string.format('%s keeps its rules: the change did not pass the checks (%s).', prettyName(bot), problems[1]))
+            log(string.format('%s: change refused: %s', prettyName(bot), table.concat(problems, '; ')))
+        end
+    end
+
     for _, entry in ipairs(type(answer.bots) == 'table' and answer.bots or {}) do
         local bot = byName[lower(entry.name)]
         local ctx = bot and req.ctx.bots[prettyName(bot)]
         if bot and ctx and ctx.id == bot:getID() then
             local job = jobName(bot:getMainJob())
             local e = C.entry(bot:getID(), job)
-            local ops = type(entry.changes) == 'table' and entry.changes or {}
-            local changed = false
-            if #ops > 0 and e and e.locked then
-                say(player, prettyName(bot) .. ' is locked (!coach unlock ' .. prettyName(bot) .. '): its rules stay.')
-            elseif #ops > 0 and job ~= ctx.job then
-                say(player, prettyName(bot) .. ' changed jobs meanwhile; its rules stay.')
-            elseif #ops > 0 then
-                local rules, notes, problems = C.applyOps(ctx.rules, ops, c.MAX_CHANGES)
-                for _, p in ipairs(C.check(bot, job, rules)) do
-                    problems[#problems + 1] = p
-                end
-
-                if #problems > 0 then
-                    if (req.round or 0) < c.FIX_ROUNDS then
-                        fixes = fixes or {}
-                        fixes[prettyName(bot)] = { problems = problems, previous = entry.raw or '' }
-                    else
-                        say(player, string.format('%s keeps its rules: the change did not pass the checks (%s).', prettyName(bot),
-                            problems[1]))
-                        log(string.format('%s: change refused: %s', prettyName(bot), table.concat(problems, '; ')))
-                    end
-                elseif not live then
-                    say(player, string.format('(dry run) %s would change %d rule(s): %s', prettyName(bot), #notes,
-                        table.concat(notes, ' | ')))
-                    if entry.say and entry.say ~= '' then
-                        say(player, string.format('(dry run) %s would say: %s', prettyName(bot), entry.say))
-                    end
-
-                    if entry.why and entry.why ~= '' then
-                        say(player, '(dry run) why: ' .. entry.why)
-                    end
+            local pick = { bot = bot, job = job, entry = entry, e = e }
+            picks[#picks + 1] = pick
+            if e and e.locked then
+                pick.skip = string.format('%s is locked (!coach unlock %s): its rules stay.', prettyName(bot), prettyName(bot))
+            elseif job ~= ctx.job then
+                pick.skip = prettyName(bot) .. ' changed jobs meanwhile; its rules stay.'
+            else
+                local p, why = readPick(entry, e, ctx, req, K)
+                if p == nil then
+                    refuse(bot, { why }, entry.raw)
+                    pick.skip = ''
                 else
-                    e = C.entry(bot:getID(), job, true, player:getID(), prettyName(bot))
-                    e.owner, e.bot = player:getID(), prettyName(bot)
-                    local old = C.currentSet(e)
-                    local set, why = C.writeSet(e, rules)
-                    if set == nil then
-                        say(player, prettyName(bot) .. ' keeps its rules: ' .. tostring(why))
-                        log(prettyName(bot) .. ': not written: ' .. tostring(why))
-                    else
-                        if old then
-                            table.insert(e.history, 1, { at = now(), rules = old.rules, why = e.lastWhy or '' })
-                            while #e.history > c.HISTORY do
-                                table.remove(e.history)
-                            end
-                        end
+                    pick.p = p
+                    local sub = (bot:getSubJob() or 0) ~= 0 and jobName(bot:getSubJob()) or nil
+                    local problems = {}
+                    for _, b in ipairs(p.bad) do
+                        problems[#problems + 1] = b
+                    end
 
-                        e.lastWhy, e.lastUsed = entry.why or '', now()
-                        e.lastNotes = table.concat(notes, ' | ')
-                        C.use(player, bot, e)
-                        C.saveState()
-                        changed = true
-                        log(string.format('%s (%s) coach set %d: %s', prettyName(bot), job, set.num, e.lastNotes))
+                    if not K.fits(p.role, job, sub) then
+                        problems[#problems + 1] = string.format('%s (%s%s) cannot be %s; it can be %s', prettyName(bot), job,
+                            sub and ('/' .. sub) or '', p.role, table.concat(K.rolesFor(job, sub), ', '))
+                    end
+
+                    local rules, rp = C.buildFor(bot, job, p.role, p.params, p.extras)
+                    for _, x in ipairs(rp) do
+                        problems[#problems + 1] = x
+                    end
+
+                    pick.rules = rules
+                    if #problems > 0 then
+                        refuse(bot, problems, entry.raw)
+                        pick.skip = ''
                     end
                 end
             end
+        end
+    end
 
-            if not live and #ops == 0 and entry.say and entry.say ~= '' then
-                say(player, string.format('(dry run) %s would say: %s', prettyName(bot), entry.say))
+    -- 2. the party as a whole (one main tank, a White Mage heals, a backup healer has a main healer ...)
+    local list = {}
+    for _, m in ipairs(members) do
+        local mine = nil
+        for _, pick in ipairs(picks) do
+            if pick.bot:getID() == m:getID() then
+                mine = pick
+            end
+        end
+
+        local job = jobName(m:getMainJob())
+        local role = nil
+        if mine and mine.p and not mine.skip then
+            role = mine.p.role
+        elseif m:getID() ~= player:getID() and isBot(m) then
+            local e = C.entry(m:getID(), job)
+            role = e and e.role or nil
+        else
+            local r = tonumber(try(function()
+                return m:getLocalVar('SQUAD_ROLE')
+            end)) or 0
+            role = (r == 1 or (r > 16 and r <= 47 and (r - 16) % 2 == 1)) and 'MAIN_TANK' or (job == 'WHM' and 'HEALER' or nil)
+        end
+
+        list[#list + 1] = { name = prettyName(m), job = job, bot = m:getID() ~= player:getID() and isBot(m),
+                            sub = (m:getSubJob() or 0) ~= 0 and jobName(m:getSubJob()) or nil, role = role }
+    end
+
+    local partyProblems = K.partyProblems(list)
+    if #partyProblems > 0 and #picks > 0 then
+        if (req.round or 0) < c.FIX_ROUNDS then
+            fixes = fixes or {}
+            for _, pick in ipairs(picks) do
+                if not pick.skip then
+                    fixes[prettyName(pick.bot)] = { problems = partyProblems, previous = pick.entry.raw or '' }
+                end
+            end
+        else
+            say(player, string.format('the bots keep their roles: %s.', partyProblems[1]))
+            log('party roles refused: ' .. table.concat(partyProblems, '; '))
+        end
+
+        for _, pick in ipairs(picks) do
+            pick.skip = pick.skip or ''
+        end
+    end
+
+    -- 3. write what passed (nothing at all while a fix round is pending for the party)
+    local delay = 0
+    for _, pick in ipairs(picks) do
+        local bot, entry, p = pick.bot, pick.entry, pick.p
+        local changed = false
+        if pick.skip and pick.skip ~= '' then
+            say(player, pick.skip)
+        elseif not pick.skip and p then
+            local e = pick.e
+            local same = e and e.role == p.role and e.num and e.num > 0 and deps.St.valueText(e.params or {}) == deps.St.valueText(p.params)
+                and deps.St.valueText(e.extras or {}) == deps.St.valueText(p.extras)
+            local notes = C.roleNotes(p.role, p.params, p.extras)
+            for _, n in ipairs(p.notes) do
+                log(string.format('%s: %s', prettyName(bot), n))
             end
 
-            if live and entry.say and entry.say ~= '' and (changed or #ops == 0) then
-                bot:timer(1500 + delay, function(b)
-                    chatLine(b, entry.say)
-                end)
-                delay = delay + 3000
+            if same then
+                -- nothing to change
+            elseif not live then
+                say(player, string.format('(dry run) %s would be %s (%d rules)', prettyName(bot), notes, #pick.rules))
+                if entry.why and entry.why ~= '' then
+                    say(player, '(dry run) why: ' .. entry.why)
+                end
+            else
+                e = C.entry(bot:getID(), pick.job, true, player:getID(), prettyName(bot))
+                e.owner, e.bot = player:getID(), prettyName(bot)
+                local old = C.currentSet(e)
+                local set, why = C.writeSet(e, pick.rules)
+                if set == nil then
+                    say(player, prettyName(bot) .. ' keeps its rules: ' .. tostring(why))
+                    log(prettyName(bot) .. ': not written: ' .. tostring(why))
+                else
+                    if old then
+                        table.insert(e.history, 1, { at = now(), rules = old.rules, why = e.lastWhy or '', role = e.role,
+                                                     params = e.params, extras = e.extras })
+                        while #e.history > c.HISTORY do
+                            table.remove(e.history)
+                        end
+                    end
+
+                    if e.role ~= p.role or deps.St.valueText(e.params or {}) ~= deps.St.valueText(p.params) then
+                        e.paramsAt = now()
+                    end
+
+                    e.role, e.params, e.extras, e.level = p.role, p.params, p.extras, bot:getMainLvl()
+                    e.lastWhy, e.lastUsed, e.lastNotes = entry.why or '', now(), notes
+                    C.use(player, bot, e)
+                    C.setPartyRole(player, bot, e)
+                    C.saveState()
+                    changed = true
+                    log(string.format('%s (%s) coach set %d: %s', prettyName(bot), pick.job, set.num, notes))
+                    say(player, string.format('%s plays %s (set %d).', prettyName(bot), notes, set.num))
+                end
             end
+        end
+
+        if not live and entry.say and entry.say ~= '' and not (pick.skip and pick.skip ~= '') then
+            say(player, string.format('(dry run) %s would say: %s', prettyName(bot), entry.say))
+        end
+
+        if live and entry.say and entry.say ~= '' and (changed or not pick.skip) then
+            bot:timer(1500 + delay, function(b)
+                chatLine(b, entry.say)
+            end)
+            delay = delay + 3000
         end
     end
 
@@ -1254,8 +1454,21 @@ function C.tick(player)
                            text = string.format('%s %s %s%d', prettyName(b), ls.bots[id] and 'is now a' or 'joined the party as',
                                job, b:getMainLvl()) })
             ls.bots[id] = job
+            -- (v2) a bot that already has a role with you takes its coach set and role again at once (after a restart
+            -- the game no longer remembers either)
+            local back = C.entry(id, job)
+            if back and back.role and back.num > 0 and back.owner == player:getID() and C.mode(player) == 2 then
+                if back.level ~= b:getMainLvl() and not back.locked then
+                    C.rebuild(player, b, back)
+                else
+                    C.use(player, b, back)
+                    C.setPartyRole(player, b, back)
+                end
+            end
         end
 
+        ls.ents = ls.ents or {}
+        ls.ents[id] = b
         local e = C.entry(id, job)
         if e and t - (e.lastUsed or 0) > 300 then
             e.lastUsed = t
@@ -1266,6 +1479,14 @@ function C.tick(player)
     for id in pairs(ls.bots) do
         if not here[id] then
             ls.bots[id] = nil
+            -- (v2) a bot that left plays by its job again (the role it had with you stays saved for next time)
+            local gone = ls.ents and ls.ents[id]
+            if gone then
+                try(function()
+                    gone:setLocalVar('SQUAD_ROLE', 0)
+                end)
+                ls.ents[id] = nil
+            end
         end
     end
 
@@ -1316,6 +1537,16 @@ function C.tick(player)
 
                 C.send(player, ls, members, bots, 'fix', { only = only, problems = problems, previous = previous,
                                                            round = (item.req.round or 0) + 1 })
+            end
+        end
+    end
+
+    -- (v2) a bot that levelled up gets its role's rules again (new spells and abilities), no Claude call
+    if C.mode(player) == 2 and not engaged then
+        for _, b in ipairs(bots) do
+            local e = C.entry(b:getID(), jobName(b:getMainJob()))
+            if e and e.role and not e.locked and e.owner == player:getID() and e.level ~= b:getMainLvl() then
+                C.rebuild(player, b, e)
             end
         end
     end
@@ -1466,7 +1697,7 @@ local function botNamed(player, name)
     end
 end
 
-function C.command(player, word, arg)
+function C.command(player, word, arg, arg2)
     word = lower(word)
     local mode = C.mode(player)
     local function setMode(n)
@@ -1490,9 +1721,12 @@ function C.command(player, word, arg)
                 b:setLocalVar('GAMBIT_REBUILD', (b:getLocalVar('GAMBIT_REBUILD') or 0) + 1)
                 back = back + 1
             end
+
+            C.restoreRole(player, b, e)
         end
 
-        say(player, string.format('Off. %d bot(s) went back to the rules they had before. Their coach sets are kept (!coach clean deletes them).', back))
+        C.saveState()
+        say(player, string.format('Off. %d bot(s) went back to the rules and party roles they had before. Their coach sets are kept (!coach clean deletes them).', back))
     elseif word == 'model' then
         for i, m in ipairs(MODELS) do
             if lower(arg) == m then
@@ -1539,6 +1773,8 @@ function C.command(player, word, arg)
                 -- (the first coach version: undo = the rules it had before the coach)
                 deps.P.setTemp(player, bot, (e.orig or 0) > 0 and e.orig or nil)
                 bot:setLocalVar('GAMBIT_REBUILD', (bot:getLocalVar('GAMBIT_REBUILD') or 0) + 1)
+                C.restoreRole(player, bot, e)
+                C.saveState()
                 say(player, prettyName(bot) .. ' is back on the rules it had before the coach. (!coach lock ' .. prettyName(bot) ..
                     ' keeps the coach away from it.)')
                 return
@@ -1551,7 +1787,12 @@ function C.command(player, word, arg)
             local set, why = C.writeSet(e, prev.rules)
             if set then
                 e.lastNotes, e.lastWhy = 'undone: back to the version before', prev.why or ''
+                e.role, e.params, e.extras, e.paramsAt = prev.role, prev.params, prev.extras, now()
                 C.use(player, bot, e)
+                if e.role then
+                    C.setPartyRole(player, bot, e)
+                end
+
                 C.saveState()
                 say(player, string.format('%s is back on its previous coach rules (set %d).', prettyName(bot), set.num))
             else
@@ -1559,6 +1800,46 @@ function C.command(player, word, arg)
                 say(player, 'Undo failed: ' .. tostring(why))
             end
         end
+    elseif word == 'role' then
+        local words = { tank = 'MAIN_TANK', main = 'MAIN_TANK', maintank = 'MAIN_TANK', offtank = 'OFF_TANK', off = 'OFF_TANK',
+                        healer = 'HEALER', heal = 'HEALER', backup = 'BACKUP_HEALER', backuphealer = 'BACKUP_HEALER',
+                        nuker = 'NUKER', nuke = 'NUKER', debuffer = 'DEBUFFER', debuff = 'DEBUFFER', melee = 'MELEE', dd = 'MELEE',
+                        ranged = 'RANGED', auto = 'auto' }
+        local bot = arg and botNamed(player, arg)
+        local role = words[string.gsub(lower(arg2), '[^%a]', '')]
+        if not bot or not role or not deps.K then
+            say(player, 'Usage: !coach role <Name> tank|offtank|healer|backup|nuker|debuffer|melee|ranged|auto')
+            return
+        end
+
+        local job = jobName(bot:getMainJob())
+        local sub = (bot:getSubJob() or 0) ~= 0 and jobName(bot:getSubJob()) or nil
+        local e = C.entry(bot:getID(), job, true, player:getID(), prettyName(bot))
+        e.owner, e.bot = player:getID(), prettyName(bot)
+        if role == 'auto' then
+            e.roleByYou = false
+            C.saveState()
+            say(player, prettyName(bot) .. ': the coach picks its role again.')
+            return
+        elseif not deps.K.fits(role, job, sub) then
+            say(player, string.format('%s (%s) cannot be %s; it can be %s.', prettyName(bot), job, role,
+                table.concat(deps.K.rolesFor(job, sub), ', ')))
+            return
+        end
+
+        if e.role ~= role then
+            e.params, e.extras = deps.K.params(role, nil), {}
+        end
+
+        e.role, e.roleByYou, e.paramsAt = role, true, now()
+        e.level = -1
+        if mode == 2 then
+            C.rebuild(player, bot, e)
+        end
+
+        C.saveState()
+        say(player, string.format('%s is your %s now%s; the coach keeps that role and only tunes its numbers. (!coach role %s auto undoes it)',
+            prettyName(bot), role, mode == 2 and '' or ' (applied once the coach is live)', prettyName(bot)))
     elseif word == 'clean' then
         local st = C.loadState()
         local keys = {}
@@ -1570,6 +1851,10 @@ function C.command(player, word, arg)
                     if b:getID() == e.botId and deps.P.tempOf(b) == e.num then
                         deps.P.setTemp(player, b, (e.orig or 0) > 0 and e.orig or nil)
                         b:setLocalVar('GAMBIT_REBUILD', (b:getLocalVar('GAMBIT_REBUILD') or 0) + 1)
+                    end
+
+                    if b:getID() == e.botId then
+                        C.restoreRole(player, b, e)
                     end
                 end
             end
@@ -1586,7 +1871,7 @@ function C.command(player, word, arg)
             end
         end
 
-        say(player, string.format('Coach is %s, model %s, %d coach set(s). !coach on|live|dry|off|now|model <m>|why|undo|lock|unlock <Name>|clean',
+        say(player, string.format('Coach is %s, model %s, %d coach set(s). !coach on|live|dry|off|now|model <m>|why|undo|lock|unlock <Name>|role <Name> <role>|clean',
             mode == 2 and 'live' or (mode == 1 and 'on (dry run)' or 'off'), C.modelOf(player), count))
     end
 end

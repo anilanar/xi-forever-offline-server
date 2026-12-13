@@ -6,6 +6,7 @@
 --   !coach live     apply the changes        !coach dry   back to dry run        !coach off   off, bots back to their old rules
 --   !coach now      rethink now              !coach model sonnet|opus|haiku
 --   !coach why|undo|lock|unlock <Name>       !coach clean   delete all your coach sets
+--   !coach role <Name> tank|offtank|healer|backup|nuker|debuffer|melee|ranged|auto   (v2: you pick the bot's role)
 -- Needs claude-bridge\coach.py running on the PC (the Claude bridge starts it). Delete this file (and restart) to remove it.
 -----------------------------------
 require('modules/module_utils')
@@ -66,9 +67,9 @@ m:addOverride('xi.bots.partyOrder', function(player, text)
 end)
 
 local command = {}
-command.cmdprops = { permission = 0, parameters = 'ss' }
-command.onTrigger = function(player, word, arg)
-    local ok, err = pcall(C.command, player, word, arg)
+command.cmdprops = { permission = 0, parameters = 'sss' }
+command.onTrigger = function(player, word, arg, arg2)
+    local ok, err = pcall(C.command, player, word, arg, arg2)
     if not ok then
         print('[coach] ' .. string.gsub(tostring(err), '%%', ' pct'))
         player:printToPlayer('[Coach] something went wrong; see the server log.', xi.msg.channel.SYSTEM_3)
