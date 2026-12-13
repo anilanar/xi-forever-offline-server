@@ -46,6 +46,16 @@ Squad gambits
 Experience
 - `modules/custom/late/zz_exp_2010_table.lua` (new): the 2010 exp table (from AirSkyBoat). Delete the file to undo.
 
+Bot coach (2026-12-13)
+- `modules/custom/lua/bots_coach.lua` (new): bots in your party rethink their own Rule Sets with Claude (join, death,
+  near wipe, zone change, routine review, party chat asks) and say their plan in party chat. Writes only its own
+  "Coach: <Bot> <JOB>" sets (numbers 900+) in `squad_rulesets_data.lua`; every other set is compared before each write.
+- `modules/custom/lua/bots_coach_config.lua` (new, re-read every 10 s): model, cooldowns, limits.
+- `modules/custom/late/zz_bots_coach.lua` (new): the `!coach` command, the per-player tick and the party chat hook.
+  Needs `claude-bridge\coach.py` on the PC (not in this repo; the Claude bridge starts it). Delete the two Lua files
+  and the late file to undo.
+- `modules/custom/.gitignore`: the coach's request, answer and state files stay out of git.
+
 Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
 - `trackid`: track mobs by id (`#NNN` = last 3 digits).
 - `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
