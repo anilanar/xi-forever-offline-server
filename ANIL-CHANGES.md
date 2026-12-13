@@ -1,6 +1,6 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.4.20** (commit `8fbef56`, the version the launcher installed)
+This branch is upstream XI: Forever Offline server **v0.4.24** (commit `b9b3698`, the version the launcher installed; merged 2026-12-13)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
 
