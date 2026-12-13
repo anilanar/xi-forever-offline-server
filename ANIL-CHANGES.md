@@ -71,6 +71,14 @@ Not included on purpose: launcher-written config files (`*_config.lua`, `kit_pat
 `settings/*.lua`, logs, the database, bot state files (`bots_story.txt`, ...), and the World monitor add-on in
 `custom/late/world_monitor` (the launcher installs it).
 
+### Shared spawn slots undone (2026-12-13)
+
+LandSandBoat added shared spawn slots in Jan 2026 (one of several mobs per spawn, e.g. Valkurm oasis crabs paired with
+Thread Leeches). `modules/custom/tools/unslot.ps1` removes the plain slots from `server/data/zones/<zone>/mobs.yaml`
+for the zones it lists (Valkurm Dunes so far; `-All` for every zone) and keeps the lottery-NM slots (any member with a
+chance or cooldown). Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. Data files are not in this
+branch, so the script has to run again after each launcher update.
+
 ## After an upstream server update
 
 1. Update the server with the launcher as usual (it overwrites `bots_hunt.lua`, `bots_craft.lua`, `squad_rulesets.lua`).
@@ -85,6 +93,9 @@ Not included on purpose: launcher-written config files (`*_config.lua`, `kit_pat
    Or on GitHub: open the fork, "Sync fork" updates `dev`; then open a pull request from `dev` into `anil-custom`.
 3. Copy the files listed above from the branch back into `C:\XIForeverOffline\server\modules\custom\...`
    (the new files survive updates; the three modified ones need copying), then restart the server.
+4. Undo the shared spawn slots again (the update overwrites `server\data\zones`):
+   `powershell -ExecutionPolicy Bypass -File C:\XIForeverOffline\server\modules\custom\tools\unslot.ps1`
+   (the zones are listed in the script; Valkurm Dunes so far). Then restart the server.
 
 ## Saving later changes
 
