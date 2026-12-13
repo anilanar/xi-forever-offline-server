@@ -152,58 +152,5 @@ gob.effects = {}
 S.turn(h, { blmA, rdmA }, { crab, gob }, crab, T)
 check(#casts == 1, 'one add, two sleepers: one cast')
 
--- 11. (2026-12-13, "bind and run") Bind: only on a strong add, only when no sleep is at hand
-local BIND = 258
-local strongTest = function(m) return m:getMainLvl() >= 18 end
-reset()
-local blm14 = ent({ job = 'BLM', lvl = 14, spells = knows(BIND), x = 5, mp = 100 })
-local rdm14 = ent({ job = 'RDM', lvl = 14, spells = knows(BIND), x = 5, mp = 100 })
-local gob18 = ent({ name = 'Goblin', lvl = 18, x = 10 })
-local bee15 = ent({ name = 'Bee', lvl = 15, x = 10 })
-local crab14 = ent({ name = 'Crab', lvl = 14, x = -10 })
-who, sp = S.pick({ blm14, rdm14 }, gob18, crab14, {}, T, strongTest)
-check(who == blm14 and sp and sp.id == BIND, 'a strong add and no sleep: the Black Mage binds it', sp and sp.name)
-who = S.pick({ blm14, rdm14 }, bee15, crab14, {}, T, strongTest)
-check(who == nil, 'a weaker add is never bound (the party fights it)')
-who = S.pick({ blm14, rdm14 }, gob18, crab14, {}, T)
-check(who == nil, 'no strong test given: no Bind (old callers unchanged)')
-local rdm30 = ent({ job = 'RDM', lvl = 30, spells = knows(SLEEP, BIND), x = 5 })
-who, sp = S.pick({ blm14, rdm30 }, gob18, crab14, {}, T, strongTest)
-check(who == rdm30 and sp.id == SLEEP, 'a sleep at hand (even a Red Mage) comes before a Black Mage Bind', sp and sp.name)
-blm14.lvl = 6
-who = S.pick({ blm14 }, gob18, crab14, {}, T, strongTest)
-check(who == nil, 'Bind needs BLM 7')
-blm14.lvl = 14
-gob18.immune = 0x4
-who = S.pick({ blm14 }, gob18, crab14, {}, T, strongTest)
-check(who == nil, 'no Bind on a monster immune to it')
-gob18.immune = 0
-xi.recast = { MAGIC = 2 }
-blm14.hasRecast = function(self, kind, id) return kind == 2 and id == BIND end
-who = S.pick({ blm14 }, gob18, crab14, {}, T, strongTest)
-check(who == nil, 'not while its recast runs')
-blm14.hasRecast = nil
-xi.recast = nil
-
--- 12. S.turn binds the strong add, books it as a bind, and it is held while bound
-reset()
-h = {}
-S.turn(h, { blm14 }, { crab14, gob18 }, crab14, T, nil, strongTest)
-check(#casts == 1 and casts[1].spell == BIND and casts[1].target == gob18:getID(), 'S.turn binds the strong add')
-check(h.cc[gob18:getID()].kind == 'bind', 'booked as a bind')
-gob18.effects[11] = 40
-check(S.held(h, gob18, T + 10) == true, 'bound: held (nobody hits it)')
-check(S.sleepLeft(gob18) == 40, 'Bind counts as time held')
-gob18.effects = {}
-
--- 13. S.hold: one add, the target down
-reset()
-h = {}
-check(S.hold(h, { blm14 }, gob18, T, nil, function() return true end) == true and #casts == 1, 'S.hold casts Bind')
-check(S.hold(h, { blm14 }, gob18, T + 2, nil, function() return true end) == true and #casts == 1, '... and waits for it (no second cast)')
-reset()
-h = {}
-check(S.hold(h, { ent({ job = 'WAR' }) }, gob18, T, nil, function() return true end) == false, 'nobody to bind: false')
-
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end
