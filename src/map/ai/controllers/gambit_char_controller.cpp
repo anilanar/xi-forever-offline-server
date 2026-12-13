@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <ctime>
+#include <string_view>
 
 #include "ability.h"
 #include "ai/ai_container.h"
@@ -32,6 +33,7 @@
 #include "ai/helpers/gambits_host.h"
 #include "ai/helpers/gambits_reach.h"
 #include "ai/helpers/gambits_stepin.h"
+#include "ai/helpers/squad_fallen_target.h"
 #include "ai/helpers/squad_threat.h"
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
@@ -81,7 +83,7 @@ public:
     {
     }
 
-    auto Cast(const EntityId target, const SpellID spellid) -> bool override
+    auto Cast(const EntityId target, const xi::Spell spellid) -> bool override
     {
         // (refused here, quietly: the player's controller would tell the player "unable to cast")
         CSpell*     PSpell = spell::GetSpell(spellid);
@@ -312,12 +314,27 @@ public:
         }
 
         StandUpIfWaking();
+        // XI: Forever Offline (Squadmates V2, 2026-12-11, Gambits on bot bodies B) a squad mate's body puts on its card's WS
+        // gear set right before the weapon skill, from what it carries (modules/custom/v2/wsset.lua); the outfit goes back on
+        // once the damage is done (its WEAPONSKILL_USE listener), at once when the weapon skill is refused here, or a few
+        // seconds later at the latest. Any other bot has no set: nothing changes. Never the player's own character.
+        const bool wsSet = IsBot();
+        if (wsSet)
+        {
+            luautils::callGlobal<void>("xi.v2.wsset.before", m_PChar, wsid);
+        }
+
         const bool ok = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        if (wsSet && !ok)
+        {
+            luautils::callGlobal<void>("xi.v2.wsset.after", m_PChar);
+        }
+
         gambits::Trace(m_PChar, "ws", wsid, target, ok);
         return ok;
     }
 
-    auto MobSkill(EntityId /* target */, uint16 /* skillid */, std::optional<timer::duration> /* castTime */) -> bool override
+    auto MobSkill(EntityId /* target */, xi::MobSkill /* skillid */, std::optional<timer::duration> /* castTime */) -> bool override
     {
         return false; // (a character has no mob skills)
     }
@@ -441,6 +458,56 @@ public:
         return StepInReach;
     }
 
+    // XI: Forever Offline (2026-12-13) a bot with a leader walks to a fallen member for its Raise rule, in a fight too
+    auto FallenWalkReach() const -> float override
+    {
+        if (!IsBot() || m_PMaster == nullptr || m_PMaster == m_PChar)
+        {
+            return 0.0f;
+        }
+
+        return squad::fallen::WalkReach;
+    }
+
+    // bots.lua (xi.bots.raiseWalk) moves it while GAMBIT_RAISE_AT is fresh; GAMBIT_FALLEN_* on the fallen member keeps the other
+    // casters from walking there too. Only for a cast that would start there: everything but the reach is fine now.
+    auto WalkToFallen(CBattleEntity* PTarget, const xi::Spell spellid) -> bool override
+    {
+        namespace sf   = squad::fallen;
+        CSpell* PSpell = spell::GetSpell(spellid);
+        if (FallenWalkReach() <= 0.0f || PTarget == nullptr || PSpell == nullptr || !MayAct() || !m_PChar->PAI->CanChangeState() ||
+            !m_PChar->CanUseSpell(PSpell) || m_PChar->PRecastContainer->HasRecast(xi::RecastType::Magic, static_cast<xi::Recast>(spellid), 0s))
+        {
+            return false;
+        }
+
+        if (const char* cannot = SpellCannotStart(PSpell, PTarget); cannot != nullptr && std::string_view(cannot) != "out of reach")
+        {
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), cannot);
+            return false;
+        }
+
+        const auto now   = static_cast<uint32>(std::time(nullptr));
+        const auto since = sf::WalkSince(m_PChar->GetLocalVar("GAMBIT_RAISE_TO") == PTarget->id, m_PChar->GetLocalVar("GAMBIT_RAISE_AT"),
+                                         m_PChar->GetLocalVar("GAMBIT_RAISE_SINCE"), now);
+        if (sf::WalkTooLong(since, now))
+        {
+            m_PChar->SetLocalVar("GAMBIT_RAISE_TO", 0);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP", PTarget->id);
+            m_PChar->SetLocalVar("GAMBIT_RAISE_SKIP_UNTIL", now + sf::LeaveSeconds);
+            gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "no way to the fallen member");
+            return false;
+        }
+
+        m_PChar->SetLocalVar("GAMBIT_RAISE_TO", PTarget->id);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_AT", now);
+        m_PChar->SetLocalVar("GAMBIT_RAISE_SINCE", since);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_BY", m_PChar->id);
+        PTarget->SetLocalVar("GAMBIT_FALLEN_UNTIL", now + sf::WalkClaim);
+        gambits::TraceRefusal(m_PChar, "ma", static_cast<uint32>(spellid), PTarget->entityId(), "walking to the fallen member");
+        return true;
+    }
+
 private:
     auto IsBot() const -> bool
     {
@@ -457,7 +524,7 @@ private:
     // spells; not songs) waits while the leader is out of its reach, or out of a fight a party member near the leader. Meanwhile
     // the bot walks to the leader (bots.lua reads GAMBIT_STEPIN) and, out of a fight, the party closes up (the leader's
     // SQUAD_GATHER, as for squad mates). Cast anyway after a few seconds, so a bot that cannot get there still casts.
-    auto StepInHolds(const CSpell* PSpell, const CBattleEntity* PTarget, const SpellID spellid) -> bool
+    auto StepInHolds(const CSpell* PSpell, const CBattleEntity* PTarget, const xi::Spell spellid) -> bool
     {
         if (m_StepInCasting)
         {
@@ -487,7 +554,7 @@ private:
         // (2026-12-06) the first area spell that asks is the one it walks in for (Protectra and Shellra take turns: the other
         // one waits); StepInTick keeps the walk going and casts it once it stands right, or after the wait, as a squad mate's
         // controller does (CTrustController::StepInTick): a rule with a timer (TIMER 10) does not ask again in time for that
-        if (m_StepInSpell == SpellID::None)
+        if (m_StepInSpell == xi::Spell::None)
         {
             m_StepInSpell = spellid;
             m_StepInSince = timer::now();
@@ -498,11 +565,16 @@ private:
     }
 
 public:
+    void DropStepIn()
+    {
+        ClearStepIn();
+    }
+
     // every controller tick: the walk in goes on (bots.lua reads GAMBIT_STEPIN); once it stands right, after the wait (7 s, as a
     // squad mate), or as soon as a fight begins, the spell it waited for is cast from where it stands
     void StepInTick()
     {
-        if (m_StepInSpell == SpellID::None)
+        if (m_StepInSpell == xi::Spell::None)
         {
             return;
         }
@@ -534,7 +606,7 @@ public:
             return;
         }
 
-        const SpellID spellid = m_StepInSpell;
+        const xi::Spell spellid = m_StepInSpell;
         ClearStepIn();
         m_StepInCasting = true;
         Cast(EntityId(m_PChar), spellid);
@@ -567,9 +639,9 @@ private:
 
     void ClearStepIn()
     {
-        if (m_StepInSpell != SpellID::None)
+        if (m_StepInSpell != xi::Spell::None)
         {
-            m_StepInSpell = SpellID::None;
+            m_StepInSpell = xi::Spell::None;
             m_PChar->SetLocalVar("GAMBIT_STEPIN", 0);
         }
     }
@@ -646,7 +718,7 @@ private:
         }
 
         // (ninjutsu without a tool in the bag: CMagicState would refuse it, and tell a real player)
-        if (PSpell->getSpellGroup() == SPELLGROUP_NINJUTSU && !battleutils::HasNinjaTool(m_PChar, PSpell, false))
+        if (PSpell->getSpellGroup() == xi::SpellGroup::Ninjutsu && !battleutils::HasNinjaTool(m_PChar, PSpell, false))
         {
             return "no ninja tool";
         }
@@ -668,7 +740,7 @@ private:
         // (Entrust: an Indi spell reaches 25 yalms, CMagicState::CanCastSpell)
         const auto family = PSpell->getSpellFamily();
         if (m_PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Entrust) &&
-            (family == SPELLFAMILY_INDI_BUFF || family == SPELLFAMILY_INDI_DEBUFF))
+            (family == xi::SpellFamily::IndiBuff || family == xi::SpellFamily::IndiDebuff))
         {
             if (distance(m_PChar->loc.p, PTarget->loc.p) > 25.0f)
             {
@@ -726,10 +798,10 @@ private:
         m_Spells.ClearSpells();
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
-            CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(id));
+            CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
             if (PSpell != nullptr && m_PChar->CanUseSpell(PSpell))
             {
-                m_Spells.AddSpell(static_cast<SpellID>(id));
+                m_Spells.AddSpell(static_cast<xi::Spell>(id));
             }
         }
     }
@@ -789,7 +861,7 @@ private:
     CMobSpellContainer                                                 m_Spells;
     CCharEntity*                                                       m_PMaster{ nullptr }; // (found again at each tick: a pointer is never kept across ticks)
     bool                                                               m_Waking{ false };
-    SpellID                                                            m_StepInSpell{ SpellID::None }; // (the area spell waiting for the bot to step in, StepInHolds)
+    xi::Spell                                                            m_StepInSpell{ xi::Spell::None }; // (the area spell waiting for the bot to step in, StepInHolds)
     timer::time_point                                                  m_StepInSince{};
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
@@ -813,6 +885,20 @@ auto CGambitCharController::Tick(const timer::time_point tick) -> Task<void>
     auto* PChar = static_cast<CCharEntity*>(POwner);
     if (!m_Enabled || PChar->isDead() || PChar->loc.zone == nullptr || tick < m_PausedUntil)
     {
+        co_return;
+    }
+
+    // XI: Forever Offline (2026-12-12, Discord blitz; the owner: what you ask for in party chat always goes before the Gambits) a
+    // bot working on a request (bots.lua, custom/v2/requests.lua) runs none of its own rules, the wake pass and a walk-in cast
+    // included. Cast() below refused only spells: a weapon skill, an ability or a shot still got in between
+    // (2026-12-12, Discord Robbie) and the same while it is out on a camp pull (bots.lua xi.bots.holdForPull): a song or a cure
+    // of its own made it stand still with the monster on its tail
+    if (const auto now = static_cast<uint32>(std::time(nullptr)); PChar->GetLocalVar("GAMBIT_REQUEST_UNTIL") > now || PChar->GetLocalVar("GAMBIT_PULLING") > now)
+    {
+        // a walk-in for an area spell of its own is off (it cast that spell again right after the one you asked for), and the
+        // pause of its swings for a Sneak / Trick Attack ends in time
+        static_cast<CharHost*>(m_Host)->DropStepIn();
+        m_Gambits->HeldTick(tick);
         co_return;
     }
 
@@ -925,7 +1011,7 @@ void CGambitCharController::PauseUntil(const timer::time_point until)
 
 // A command from the client (or a bot module's packet): the engine waits a moment, so the player's own choice goes first. The
 // engine's own actions call the CPlayerController versions directly (CharHost) and do not pause it.
-auto CGambitCharController::Cast(const EntityId target, const SpellID spellid) -> bool
+auto CGambitCharController::Cast(const EntityId target, const xi::Spell spellid) -> bool
 {
     PauseUntil(timer::now() + ManualPause);
     return CPlayerController::Cast(target, spellid);

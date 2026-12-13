@@ -50,6 +50,7 @@ constexpr uint16_t TargetRanged         = 6;
 constexpr uint16_t TargetCaster         = 7;
 constexpr uint16_t TargetPartyLowestHpp = 14;
 constexpr uint16_t TargetHealer         = 16; // XI: Forever Offline (2026-12-03): G_TARGET::HEALER
+constexpr uint16_t TargetPartyFallen    = 17; // XI: Forever Offline (2026-12-13): G_TARGET::PARTY_FALLEN
 
 constexpr uint16_t ConditionStatus     = 9;
 constexpr uint16_t ConditionStatusFlag = 11;
@@ -96,6 +97,13 @@ constexpr auto IsOutOfCombatRule(const uint16_t target, const bool outOfCombat, 
                                  const int abilityActions) -> bool
 {
     return IsPartyTarget(target) && outOfCombat && actions > 0 && actions == magicActions + abilityActions;
+}
+
+// XI: Forever Offline (2026-12-13) a rule for a fallen party member (a Raise) runs in every pass: in a fight, between fights and
+// while resting (it stands up for the cast) - most of them fall in a fight and are raised after it. Spells only.
+constexpr auto IsFallenRule(const uint16_t target, const int actions, const int magicActions) -> bool
+{
+    return target == TargetPartyFallen && actions > 0 && actions == magicActions;
 }
 
 } // namespace gambits::support

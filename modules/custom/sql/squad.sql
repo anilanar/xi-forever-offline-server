@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS `squad_mate` (
   `mjob`     tinyint(3) unsigned NOT NULL DEFAULT 1,
   `sjob`     tinyint(3) unsigned NOT NULL DEFAULT 0,
   `template` smallint(5) unsigned NOT NULL DEFAULT 0,
+  `call_order` tinyint(3) unsigned NOT NULL DEFAULT 0, -- (2026-12-11) "call all" order, 0 = not listed, 1 = first
+  `uid`      char(32) NOT NULL DEFAULT '',             -- (2026-12-11) permanent id, made once (squad_body.cpp), travels with the row
   PRIMARY KEY (`id`),
   UNIQUE KEY `charid_slot` (`charid`, `slot`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

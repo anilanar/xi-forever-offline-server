@@ -231,6 +231,11 @@ function J.analyse(mob, rules)
         return
     end
 
+    local okR, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okR and type(R) == 'table' and type(R.expandRules) == 'function' then
+        rules = R.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+    end
+
     local uses, songs, songIds, limited = {}, { fam = {}, spell = {} }, familyIds(), false
     local rolls, rollsLimited = {}, false
     local managed, hold = false, false

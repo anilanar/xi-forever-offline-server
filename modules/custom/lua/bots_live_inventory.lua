@@ -289,6 +289,10 @@ local function fieldTick()
                     if withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
                         if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
                             lastShop[id] = os.time()
+                            if type(L.buyEssentials) == 'function' then
+                                pcall(L.buyEssentials, bot)
+                            end
+
                             pcall(GR.check, bot, true)
                         elseif
                             (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and

@@ -54,7 +54,7 @@ public:
     auto Tick(timer::time_point) -> Task<void> override;
     void Despawn() override;
     auto Ability(EntityId target, uint16 abilityid) -> bool override;
-    auto Cast(EntityId target, SpellID spellid) -> bool override;
+    auto Cast(EntityId target, xi::Spell spellid) -> bool override;
     auto RangedAttack(EntityId target) -> bool override;
     // XI: Forever Offline (F12): every squad weapon skill (TryTrustSkill and the SA/TA closer) starts here: a squad mate's
     // WS gear set goes on first, and comes off again at once when the start is refused
@@ -144,7 +144,7 @@ private:
 
     // FFXI Offline squad (2026-11-22): an area spell cast on oneself (Protectra, Shellra, the Bar spells) is held back
     // until its caster has stepped within reach of the player; see Cast and StepInTick
-    SpellID           m_StepInSpell   = SpellID::None; // the spell that is waiting
+    xi::Spell           m_StepInSpell   = xi::Spell::None; // the spell that is waiting
     timer::time_point m_StepInSince;                   // ...since when (it is cast anyway after a few seconds)
     bool              m_StepInCasting = false;         // StepInTick is casting it now: do not hold it back again
     auto StepInRadius(const CSpell* PSpell, const CBattleEntity* PTarget) const -> float;
@@ -153,7 +153,7 @@ private:
 
     // XI: Forever Offline (B9, 2026-11-27): a single-target spell asked for in party chat on someone out of its reach (a Raise
     // on a body), out of a fight: the mate walks in and casts (squad_cast_approach.h). One at a time.
-    SpellID           m_ApproachSpell = SpellID::None;
+    xi::Spell           m_ApproachSpell = xi::Spell::None;
     EntityId          m_ApproachTarget{};
     timer::time_point m_ApproachSince;
     auto ApproachTick() -> bool;
@@ -162,16 +162,16 @@ public:
     // true while an area spell waits for its caster to step in (a spell asked for in party chat counts as started)
     auto IsSteppingIn() const -> bool
     {
-        return m_StepInSpell != SpellID::None;
+        return m_StepInSpell != xi::Spell::None;
     }
 
     // (B9) start walking toward `target` to cast `spellid` on it; false when another one is under way
-    auto StartApproach(const EntityId& target, SpellID spellid) -> bool;
+    auto StartApproach(const EntityId& target, xi::Spell spellid) -> bool;
     auto IsApproaching() const -> bool
     {
-        return m_ApproachSpell != SpellID::None;
+        return m_ApproachSpell != xi::Spell::None;
     }
 
     // (B9 / B11) the outcome of a deferred chat cast, on this mate's local vars (squad_cast_approach.h Var*)
-    void DeferResult(SpellID spellid, uint8 state, uint8 why);
+    void DeferResult(xi::Spell spellid, uint8 state, uint8 why);
 };

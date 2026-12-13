@@ -141,6 +141,7 @@ custom/lua/squad_sandbox.lua
 # (2026-11-30, Tetsu) squad mates wait while you ride a mount and come back when you get off (!squad mount on | off)
 custom/lua/squad_mount.lua
 custom/lua/squad_idle.lua
+custom/lua/squad_town.lua
 custom/lua/squad_actions.lua
 custom/lua/squad_bard_walk.lua
 # (2026-12-03, from Levi Masterson's squad_puppet.lua) a squad Puppetmaster's own automaton: frame, head, attachments,
@@ -196,6 +197,8 @@ custom/lua/no_voidwatch.lua
 
 # Crystal Boy: Gobbiebag quests give the Crystal Boy and cartridges (+ GM !cbfame)
 custom/lua/crystalboy_quests.lua
+# Duel Recollection (8110): a one-time thank-you copy in the delivery box of every character that already exists
+custom/lua/duel_recollection_gift.lua
 
 # Tetra Master: card matches against the computer (!tm; the tetramaster addon draws the board). Art: Nalfey
 custom/lua/tetramaster.lua
@@ -248,6 +251,9 @@ custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
+custom/sql/weapon_added_effects.sql
+custom/lua/weapon_added_effects.lua
 
 # Ambient crowds: player-like adventurers in towns (switch and size: launcher, CONFIG > Rates)
 custom/lua/crowds.lua
@@ -264,6 +270,9 @@ custom/lua/xitrove.lua
 # Bot players (step 4): real characters with no game window (bots.cpp needs a rebuild)
 custom/cpp/bots.cpp
 
+# Squadmates V2 (2026-12-11, step 2): V2's own folder is custom/v2. Bot code reaches the squad's shared party services
+# only through xi.v2.party (custom/v2/party.lua, loaded by the bot files with require, so it is not listed here);
+# V1's closed parts are listed in custom/v1_closed.txt
 custom/lua/bots.lua
 custom/lua/bots_caskets.lua
 # Bot players, "Live" (bot-live handoff): these extend the bot modules above through their public tables (L.extend in
@@ -279,6 +288,27 @@ custom/lua/bots_live_loot.lua
 custom/lua/bots_live_market.lua
 custom/lua/bots_live_quests.lua
 custom/lua/bots_live_turnins.lua
+# Recruits (stage 1): a bot player you own, in the Squads menu while it is away too (!recruit). Needs custom/lua/bots.lua above;
+# bots_life.lua asks it who is a recruit
+# Squadmates V2 (2026-12-11): who is whose is kept in the database (table squad_body), not in a file; squad_recruits.lua
+# reads the old file once. The .cpp needs a rebuilt map server (an older one: the file is used, as before)
+custom/cpp/squad_body.cpp
+custom/sql/squad_body.sql
+custom/lua/squad_recruits.lua
+custom/lua/squad_recruit_merits.lua
+custom/lua/squad_recruit_kit.lua
+# Squadmates V2 step 3 (2026-12-11): the body. Its exp is paid into its squad row by the squad's rules (custom/v2/body.lua,
+# after custom/lua/squad.lua above); what a perk gives is laid over in memory, never written (v2_body.cpp: a rebuilt map
+# server; an older one writes as before)
+custom/cpp/v2_body.cpp
+custom/v2/body.lua
+# Squadmates V2 step 5b (2026-12-11): the perk "Resting: fast" (after the era's healing tick, which it calls first)
+custom/v2/rest.lua
+# Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
+custom/v2/wsset.lua
+# Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
+# bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
+custom/v2/items.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.
@@ -286,6 +316,9 @@ custom/lua/squad_reload.lua
 
 # Weddings (2009 wedding service, out of era on purpose; ported from KiplingFFXI). Dev launcher: Era > Out-of-era content
 wedding
+
+# Pankration (Sept 2007, in era): The Colosseum's Pit (modules/pankration/README.md). Launcher: Rules > Expansions
+pankration
 
 # Loaded LAST: overrides here win over the era/phoenix folders above (fast travel, always on)
 custom/late

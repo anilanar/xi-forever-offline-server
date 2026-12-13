@@ -108,6 +108,7 @@
 #include "utils/battleutils.h"
 #include "utils/charutils.h"
 #include "utils/gardenutils.h"
+#include "utils/hardcoreutils.h"
 #include "utils/messageutils.h"
 #include "utils/moduleutils.h"
 #include "utils/petutils.h"
@@ -1537,6 +1538,14 @@ auto CCharEntity::CanAttack(CBattleEntity* PTarget, std::unique_ptr<CBasicPacket
         errMsg = std::make_unique<GP_SERV_COMMAND_BATTLE_MESSAGE>(this, PTarget, 0, 0, xi::MsgBasic::TargetOutOfRange);
         return false;
     }
+
+    // XI: Forever Offline (2026-12-12, Discord blitz) the Auto-attack setting of a squad mate that is a character (bots.cpp
+    // BotAutoAttack), and the pause while it holds Sneak or Trick Attack for a weapon skill. Never asked for a real player.
+    if (hardcoreutils::isBotPlayer(this) && !PAI->GetController()->IsAutoAttackEnabled())
+    {
+        return false;
+    }
+
     return true;
 }
 
@@ -1563,7 +1572,7 @@ void CCharEntity::OnCastFinished(CMagicState& state, action_t& action)
     CBattleEntity* taChar = nullptr;
 
     if (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::TrickAttack) &&
-        PSpell->getSpellGroup() == SPELLGROUP_BLUE &&
+        PSpell->getSpellGroup() == xi::SpellGroup::Blue &&
         PSpell->dealsDamage())
     {
         taChar = battleutils::getAvailableTrickAttackChar(this, PTarget);
@@ -1580,8 +1589,8 @@ void CCharEntity::OnCastFinished(CMagicState& state, action_t& action)
         {
             if (actionResult.param > 0 &&
                 PSpell->dealsDamage() &&
-                PSpell->getSpellGroup() == SPELLGROUP_BLUE &&
-                (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::ChainAffinity) || StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AzureLore)) &&
+                PSpell->getSpellGroup() == xi::SpellGroup::Blue &&
+                (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::ChainAffinity) || getMod(xi::Mod::AZURE_LORE_CHAIN_BURST) > 0) &&
                 static_cast<CBlueSpell*>(PSpell)->getPrimarySkillchain() != 0)
             {
                 auto*      PBlueSpell = static_cast<CBlueSpell*>(PSpell);
@@ -1611,7 +1620,7 @@ void CCharEntity::OnCastFinished(CMagicState& state, action_t& action)
             if (PTarget->health.hp > 0 &&
                 actionResult.param >= 0 &&
                 PSpell->dealsDamage() &&
-                PSpell->getSpellGroup() == SPELLGROUP_BLACK &&
+                PSpell->getSpellGroup() == xi::SpellGroup::Black &&
                 (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Immanence)))
             {
                 auto immanenceApplies = true;
@@ -1619,47 +1628,47 @@ void CCharEntity::OnCastFinished(CMagicState& state, action_t& action)
                 auto effect           = ActionProcSkillChain::None;
                 switch (PSpell->getSpellFamily())
                 {
-                    case SPELLFAMILY_GEOHELIX:
+                    case xi::SpellFamily::Geohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_STONE:
+                    case xi::SpellFamily::Stone:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Scission), 0, 0);
                         break;
-                    case SPELLFAMILY_HYDROHELIX:
+                    case xi::SpellFamily::Hydrohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_WATER:
+                    case xi::SpellFamily::Water:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Reverberation), 0, 0);
                         break;
-                    case SPELLFAMILY_ANEMOHELIX:
+                    case xi::SpellFamily::Anemohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_AERO:
+                    case xi::SpellFamily::Aero:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Detonation), 0, 0);
                         break;
-                    case SPELLFAMILY_PYROHELIX:
+                    case xi::SpellFamily::Pyrohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_FIRE:
+                    case xi::SpellFamily::Fire:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Liquefaction), 0, 0);
                         break;
-                    case SPELLFAMILY_CRYOHELIX:
+                    case xi::SpellFamily::Cryohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_BLIZZARD:
+                    case xi::SpellFamily::Blizzard:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Induration), 0, 0);
                         break;
-                    case SPELLFAMILY_IONOHELIX:
+                    case xi::SpellFamily::Ionohelix:
                         isHelix = true;
                         [[fallthrough]];
-                    case SPELLFAMILY_THUNDER:
+                    case xi::SpellFamily::Thunder:
                         effect = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Impaction), 0, 0);
                         break;
-                    case SPELLFAMILY_NOCTOHELIX:
+                    case xi::SpellFamily::Noctohelix:
                         isHelix = true;
                         effect  = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Compression), 0, 0);
                         break;
-                    case SPELLFAMILY_LUMINOHELIX:
+                    case xi::SpellFamily::Luminohelix:
                         isHelix = true;
                         effect  = battleutils::GetSkillChainEffect(PTarget, std::to_underlying(xi::SkillchainType::Transfixion), 0, 0);
                         break;

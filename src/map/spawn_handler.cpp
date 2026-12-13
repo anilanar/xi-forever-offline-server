@@ -136,6 +136,22 @@ void SpawnHandler::registerForRespawn(CMobEntity* PMob, const Maybe<timer::durat
         }
     }
 
+    // (XI: Forever Offline, 2026-12-12, Sethy: Adaman Quadav kept its 20 minutes at "Timed NM wait" 0.05) A notorious
+    // monster whose wait comes from the zone data, with no script setting it, was reached by neither setting: the one
+    // above skips notorious monsters, and "Timed NM wait" (main.NM_TIMED_RESPAWN) was only applied where a script
+    // calls setRespawnTime. It is applied here for those: never under a minute, never to a lottery slot (the lottery
+    // settings cover those), never twice (m_RespawnSetByScript), and not to a wait the game set on purpose.
+    else if (!respawnTime.has_value() && (PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal &&
+             !PMob->m_RespawnSetByScript && PMob->GetSpawnSlot() == nullptr && PMob->m_RespawnTime > 0s)
+    {
+        const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
+        if (rate > 0.0f && rate != 1.0f)
+        {
+            const auto scaled = std::chrono::duration_cast<timer::duration>(std::chrono::duration<double>(timer::count_seconds(duration) * rate));
+            duration          = std::max<timer::duration>(scaled, std::chrono::seconds(60));
+        }
+    }
+
     const timer::time_point respawnAt = timer::now() + duration;
 
     if (auto slot = PMob->GetSpawnSlot())

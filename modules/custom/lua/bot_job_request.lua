@@ -388,7 +388,8 @@ end
 
 -- ---- shopping (2026-12-01): its town gear check, on demand -------------------------------------------------------
 -- Upstream's gear check is abstract (no walk to a shop): in town it can run at once. Under Live the market rules apply
--- (bots_live_market.lua). Returns the number of equipment slots that changed and the gil spent.
+-- (bots_live_market.lua). Returns the number of equipment slots that changed, the gil spent and how many spells or rolls
+-- it bought.
 function api.shop(bot, why)
     if not (gear and type(gear.check) == 'function') then
         return 0, 0
@@ -401,6 +402,12 @@ function api.shop(bot, why)
         end)
 
         before[slot] = ok and e or 0
+    end
+
+    local learned = 0
+    if xi.botsLive and type(xi.botsLive.buyEssentials) == 'function' then
+        local okE, n = pcall(xi.botsLive.buyEssentials, bot)
+        learned = okE and tonumber(n) or 0
     end
 
     pcall(gear.check, bot, true)
@@ -418,7 +425,7 @@ function api.shop(bot, why)
     local spent = math.max(0, gil - bot:getGil())
     print(string.format('[BotJob] %s: gear check for %s (%s): %d slot%s changed, %d gil spent', bot:getName(),
         NAMES[bot:getMainJob()] or '?', why or 'asked', changed, changed == 1 and '' or 's', spent))
-    return changed, spent
+    return changed, spent, learned
 end
 
 -- why it can't change at all right now ('busy' / 'battlefield' / 'cooldown'), or nil
@@ -459,7 +466,7 @@ local function busyNow(bot, own)
     return nil
 end
 
--- player asks bot to shop for gear. Returns ok, code ('done' | 'trip' | 'busy' | 'battlefield' | 'field'), changed, spent
+-- player asks bot to shop. Returns ok, code ('done' | 'trip' | 'busy' | 'battlefield' | 'field'), changed, spent, learned
 function api.requestShop(player, bot)
     local code = busyNow(bot)
     if code == 'busy' or code == 'battlefield' then
@@ -467,8 +474,8 @@ function api.requestShop(player, bot)
     end
 
     if api.canChangeHere(bot) then
-        local n, spent = api.shop(bot, string.format('asked by %s', player:getName()))
-        return true, 'done', n, spent
+        local n, spent, learned = api.shop(bot, string.format('asked by %s', player:getName()))
+        return true, 'done', n, spent, learned
     elseif api.needsTrip(player, bot) then
         pending[bot:getID()] = { kind = 'shop', playerId = player:getID(), playerName = player:getName(), at = os.time(), trip = true }
         print(string.format('[BotJob] %s: going to town to shop for gear for %s (back in %d s)', bot:getName(), player:getName(), api.tripSeconds()))
@@ -811,8 +818,8 @@ local function sweep()
 
             local want
             if p.kind == 'shop' then
-                local n, spent = api.shop(bot, string.format('trip for %s', tostring(p.playerName)))
-                want = { changed = n, spent = spent }
+                local n, spent, learned = api.shop(bot, string.format('trip for %s', tostring(p.playerName)))
+                want = { changed = n, spent = spent, learned = learned }
             elseif p.kind == 'sell' then
                 local free, task = api.sell(bot)
                 want = { free = free or 0, task = task or {} }

@@ -70,6 +70,14 @@ public:
     auto GetMeritValueFor(xi::Merit merit, const CBattleEntity* PHolder) -> int32;
     auto GetMeritCountInSameCategory(xi::Merit merit) const -> uint16;
 
+    // XI: Forever Offline (2026-12-11, Squadmates V2 step 5b, design 3.4 "yours replace its own"): the merits that COUNT
+    // for this character. Its own, or, for a squad mate's body while the perk "Merits" is on (meritoverlay::Set, from
+    // modules/custom/cpp/v2_body.cpp), its owner's while both are in one area. GetMeritValue and the four places that read
+    // an upgrade count for an effect (Ambush, merit traits, merit abilities) ask these. Its own merits are never
+    // changed: raising, lowering, saving, the merit menu and !recruit merit see and change its own as before.
+    auto Counting() -> CMeritPoints*;
+    auto GetMeritCountCounting(xi::Merit merit) -> uint8;
+
     auto AddLimitPoints(uint16 points) -> bool;
     auto IsMeritExist(xi::Merit merit) const -> bool;
 
@@ -97,6 +105,16 @@ private:
 
     auto GetMeritPointer(xi::Merit merit) -> Merit_t*;
 };
+
+// XI: Forever Offline (2026-12-11, Squadmates V2 step 5b): whose merits count for a squad mate's body (in memory only;
+// cleared when the perk goes off, the body is dismissed, released or logs out, and empty after a restart)
+namespace meritoverlay
+{
+
+void Set(uint32 bodyId, uint32 ownerId); // ownerId 0: its own again
+auto OwnerOf(uint32 bodyId) -> uint32;   // 0: its own
+
+}; // namespace meritoverlay
 
 namespace meritNameSpace
 {

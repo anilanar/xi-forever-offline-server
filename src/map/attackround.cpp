@@ -291,7 +291,7 @@ void CAttackRound::CreateAttacks(CItemWeapon* PWeapon, PHYSICAL_ATTACK_DIRECTION
         if (charutils::hasTrait(PChar, xi::Trait::Ambush) && PChar->getMod(xi::Mod::AUGMENTS_AMBUSH) > 0 &&
             abs(m_defender->loc.p.rotation - m_attacker->loc.p.rotation) < 23)
         {
-            tripleAttack += PChar->PMeritPoints->GetMerit(xi::Merit::Ambush)->count;
+            tripleAttack += PChar->PMeritPoints->GetMeritCountCounting(xi::Merit::Ambush); // (XI: Forever Offline, Squadmates V2 step 5b: the merits that count, merit.h)
         }
 
         if (charutils::hasTrait(PChar, xi::Trait::DoubleAttack))

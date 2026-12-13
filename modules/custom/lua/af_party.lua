@@ -22,7 +22,7 @@ if not listOk or type(questList) ~= 'table' then
     questList = {}
 end
 
--- The summoned mates in the player's party (not the player)
+-- The summoned mates in the player's party (not the player): Trusts, and (Squadmates V2) your squad mates' character bodies
 local function matesOf(player)
     local mates = {}
     local party = player:getPartyWithTrusts()
@@ -33,11 +33,19 @@ local function matesOf(player)
     local selfId = player:getID()
     for _, member in ipairs(party) do
         if member:getID() ~= selfId then
-            local ok, isTrust = pcall(function()
-                return member:getObjType() == xi.objType.TRUST
+            -- (2026-12-11, Squadmates V2) a squad mate out as a Trust, or the character body of one of YOUR squad mates
+            -- (xi.v2.member.heldBy: whose it is). An invited bot does its own artifact quests (bots_jobs.lua).
+            local ok, isMate = pcall(function()
+                if member:getObjType() == xi.objType.TRUST then
+                    return true
+                end
+
+                local v2 = rawget(xi, 'v2')
+                return type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' and
+                    v2.member.heldBy(member) == selfId
             end)
 
-            if not ok or isTrust then
+            if not ok or isMate then
                 mates[#mates + 1] = member
             end
         end
@@ -163,6 +171,9 @@ local EXTRA_QUESTS =
     { 'scripts/quests/jeuno/The_Circle_of_Time',             J.BRD }, -- BRD AF3
     { 'scripts/quests/outlands/Ill_Take_the_Big_Box',        J.NIN }, -- NIN AF2
     { 'scripts/quests/sandoria/Chasing_Quotas',              J.DRG }, -- DRG AF2
+    -- (2026-12-12, tealeah_: Oggbi would not start Ghosts of the Past with a MNK mate out) the only listed quest whose
+    -- job rule sits in the NPC's trigger and not in a section check, so the check alone never passed for a mate's job
+    { 'scripts/quests/bastok/MNK_AF1_Ghosts_of_the_Past',    J.MNK }, -- MNK AF1
     -- (2026-11-21, Tasou: Guslam would not give Borghertz's Healing Hands with a WHM mate out) the Borghertz hands quests
     -- ask for the job inside Guslam's trigger, and his cutscene's finish asks again, so their event finishes are wrapped too
     { 'scripts/quests/jeuno/Borghertzs_Warring_Hands', J.WAR, true },

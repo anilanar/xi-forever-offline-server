@@ -21,6 +21,8 @@
 
 #include "mob_controller.h"
 
+#include <unordered_set>
+
 #include "ai/ai_container.h"
 #include "ai/helpers/squad_wyvern.h" // XI: Forever Offline (2026-12-03): a squad mate's wyvern follows the player's rules
 #include "ai/helpers/targetfind.h"
@@ -244,7 +246,7 @@ void CMobController::Reset()
     lastDirectProbeWasDirect_ = true;
 }
 
-auto CMobController::MobSkill(const EntityId target, uint16 wsid, const Maybe<timer::duration> castTimeOverride) -> bool
+auto CMobController::MobSkill(const EntityId target, const xi::MobSkill wsid, const Maybe<timer::duration> castTimeOverride) -> bool
 {
     TracyZoneScoped;
 
@@ -297,13 +299,13 @@ auto CMobController::MobSkill(int listId) -> bool
 
     auto skillList = battleutils::GetMobSkillList(resolvedListId);
     std::erase_if(skillList,
-                  [&](const uint16 skillId)
+                  [&](const xi::MobSkill skillId)
                   {
                       if (battleutils::GetMobSkill(skillId) != nullptr)
                       {
                           return false;
                       }
-                      ShowError("Mobskill with ID (%i) [called from skill-list ID (%i)] isn't properly defined in mob_skills.sql", skillId, resolvedListId);
+                      ShowError("Mobskill with ID (%i) [called from skill-list ID (%i)] isn't defined in data/mob_skills.yaml", std::to_underlying(skillId), resolvedListId);
                       return true;
                   });
     if (skillList.empty())
@@ -315,7 +317,7 @@ auto CMobController::MobSkill(int listId) -> bool
     // Lua may override the skill
     // We used that isntead of the shuffled list
     const auto overrideSkill = luautils::OnMobMobskillChoose(PMob, PTarget, skillList.front());
-    if (overrideSkill > 0)
+    if (overrideSkill != xi::MobSkill::None)
     {
         return TryMobSkill(overrideSkill, PTarget);
     }
@@ -333,7 +335,7 @@ auto CMobController::MobSkill(int listId) -> bool
 }
 
 // Try to use the given skill on the target
-auto CMobController::TryMobSkill(const uint16 skillId, CBattleEntity* PTarget) -> bool
+auto CMobController::TryMobSkill(const xi::MobSkill skillId, CBattleEntity* PTarget) -> bool
 {
     auto* PMobSkill = battleutils::GetMobSkill(skillId);
     if (!PMobSkill || PMobSkill->isAstralFlow())
@@ -488,7 +490,7 @@ auto CMobController::TryCastSpell() -> bool
     }
 
     // Initial spell candidate; OnMobSpellChoose may override it below.
-    Maybe<SpellID> chosenSpellId = [&]() -> Maybe<SpellID>
+    Maybe<xi::Spell> chosenSpellId = [&]() -> Maybe<xi::Spell>
     {
         if (!PMob->PAI->IsEngaged())
         {
@@ -607,7 +609,7 @@ auto CMobController::TrySpecialSkill() -> bool
 
     auto* PTarget = target().resolve<CBattleEntity>();
 
-    auto* const PSpecialSkill = battleutils::GetMobSkill(PMob->getMobMod(xi::MobMod::SpecialSkill));
+    auto* const PSpecialSkill = battleutils::GetMobSkill(static_cast<xi::MobSkill>(PMob->getMobMod(xi::MobMod::SpecialSkill)));
     if (PSpecialSkill == nullptr)
     {
         ShowError("CAIMobDummy::ActionSpawn Special skill was set but not found! (%d)", PMob->getMobMod(xi::MobMod::SpecialSkill));
@@ -721,8 +723,41 @@ auto CMobController::CanAggroTarget(CBattleEntity* PTarget) const -> bool
         return false;
     }
 
+    // XI: Forever Offline (Squadmates V2 perk "unseen"): a squad mate's body monsters do not notice (mob_controller.h)
+    if (PTarget->objtype == TYPE_PC && unseen::Has(PTarget->id))
+    {
+        return false;
+    }
+
     return PMob->PMaster == nullptr && PMob->PAI->IsSpawned() && !PMob->PAI->IsEngaged() && CanDetectTarget(PTarget);
 }
+
+namespace unseen
+{
+
+namespace
+{
+std::unordered_set<uint32> ids; // characters monsters do not notice
+} // namespace
+
+void Set(const uint32 charId, const bool on)
+{
+    if (on)
+    {
+        ids.insert(charId);
+    }
+    else
+    {
+        ids.erase(charId);
+    }
+}
+
+auto Has(const uint32 charId) -> bool
+{
+    return !ids.empty() && ids.contains(charId);
+}
+
+} // namespace unseen
 
 void CMobController::TapDeaggroTime()
 {
@@ -734,7 +769,7 @@ void CMobController::TapDeclaimTime()
     m_DeclaimTime = m_Tick;
 }
 
-auto CMobController::Cast(const EntityId target, const SpellID spellid) -> bool
+auto CMobController::Cast(const EntityId target, const xi::Spell spellid) -> bool
 {
     TracyZoneScoped;
 
@@ -1225,7 +1260,7 @@ auto CMobController::CanCastSpells(IgnoreRecastsAndCosts ignoreRecastsAndCosts) 
     return true;
 }
 
-void CMobController::CastSpell(SpellID spellid)
+void CMobController::CastSpell(xi::Spell spellid)
 {
     TracyZoneScoped;
 
@@ -1361,7 +1396,7 @@ void CMobController::Move()
         currentDistance <= 30.0f &&
         m_Tick >= m_LastSpecialTime + std::chrono::seconds(PMob->getMobMod(xi::MobMod::TeleportCd)))
     {
-        if (const CMobSkill* teleportBegin = battleutils::GetMobSkill(PMob->getMobMod(xi::MobMod::TeleportStart)))
+        if (const CMobSkill* teleportBegin = battleutils::GetMobSkill(static_cast<xi::MobSkill>(PMob->getMobMod(xi::MobMod::TeleportStart))))
         {
             m_LastSpecialTime = m_Tick;
             MobSkill(PMob->entityId(), teleportBegin->getID(), std::nullopt);
@@ -1422,7 +1457,7 @@ void CMobController::Move()
     // Teleport type 2: instant warp to target if within the skill's distance.
     if (PMob->getMobMod(xi::MobMod::TeleportType) == 2)
     {
-        if (const CMobSkill* teleportBegin = battleutils::GetMobSkill(PMob->getMobMod(xi::MobMod::TeleportStart)))
+        if (const CMobSkill* teleportBegin = battleutils::GetMobSkill(static_cast<xi::MobSkill>(PMob->getMobMod(xi::MobMod::TeleportStart))))
         {
             if (currentDistance <= teleportBegin->getDistance())
             {
@@ -1784,13 +1819,15 @@ void CMobController::HandleEnmity()
         ChangeTarget(PHighestEnmityTarget->entityId());
     }
 
+    const bool isBound = ((PMob->m_roamFlags & xi::RoamFlag::Worm) != xi::RoamFlag::None) || PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Bind);
+
     // When bound and unable to reach the current target, retarget the closest attackable enmity owner.
     // TODO: do mobs with bind attack players *without* enmity if they are in the same party?
     // TODO: do jug pets do this?
     // TODO: this code assumes charmed mobs can do this -- they DO keep an enmity table, after all.
     const bool isBoundAndAttacking = PMob->objtype == TYPE_MOB &&
                                      PMob->StatusEffectContainer &&
-                                     PMob->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Bind) &&
+                                     isBound &&
                                      PMob->PAI->IsCurrentState<CAttackState>();
     if (!isBoundAndAttacking)
     {
@@ -1843,9 +1880,10 @@ void CMobController::HandleEnmity()
         ChangeTarget(PClosestAttackable->entityId());
     }
 
-    if (PTarget)
+    // Face updated target (set in ChangeTarget)
+    if (PMob->battleTarget().isSet())
     {
-        FaceTarget(PTarget->entityId());
+        FaceTarget(PMob->battleTarget());
     }
 }
 

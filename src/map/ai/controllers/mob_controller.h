@@ -25,6 +25,7 @@
 
 #include "common/types/cached.h"
 #include "common/types/maybe.h"
+#include "data/enums/mob_skill.h"
 
 enum class FollowType : uint8
 {
@@ -47,10 +48,10 @@ public:
     void Despawn() override;
     void Reset() override;
 
-    virtual auto MobSkill(EntityId target, uint16 wsid, Maybe<timer::duration> castTimeOverride) -> bool;
+    virtual auto MobSkill(EntityId target, xi::MobSkill wsid, Maybe<timer::duration> castTimeOverride) -> bool;
     auto         Ability(EntityId target, uint16 abilityid) -> bool override;
     auto         MobSkill(int listId = 0) -> bool;
-    auto         TryMobSkill(uint16 skillId, CBattleEntity* PTarget) -> bool;
+    auto         TryMobSkill(xi::MobSkill skillId, CBattleEntity* PTarget) -> bool;
     auto         TrySquadHealingBreath() -> bool; // XI: Forever Offline (2026-12-04): a squad dragoon finished a spell
     auto         TryCastSpell() -> bool;
     auto         TrySpecialSkill() -> bool;
@@ -58,7 +59,7 @@ public:
     auto         CanAggroTarget(CBattleEntity*) const -> bool;
     void         TapDeaggroTime();
     void         TapDeclaimTime();
-    auto         Cast(EntityId target, SpellID spellid) -> bool override;
+    auto         Cast(EntityId target, xi::Spell spellid) -> bool override;
     void         SetFollowTarget(CBaseEntity* PTarget, FollowType followType);
     auto         HasFollowTarget() const -> bool;
     void         ClearFollowTarget();
@@ -73,7 +74,7 @@ protected:
     auto         CheckLock(CBattleEntity* PTarget) const -> bool;
     auto         CheckDetection(CBattleEntity* PTarget) -> bool;
     virtual auto CanCastSpells(IgnoreRecastsAndCosts ignoreRecastsAndCosts) -> bool;
-    void         CastSpell(SpellID spellid);
+    void         CastSpell(xi::Spell spellid);
     virtual void Move();
     virtual auto DoCombatTick(timer::time_point tick) -> Task<void>;
     virtual auto DoBuffTick() -> bool;
@@ -111,7 +112,7 @@ private:
     struct IdleBuff
     {
         CBattleEntity* PTarget;
-        SpellID        spellId;
+        xi::Spell      spellId;
     };
 
     struct BuffAllies
@@ -168,3 +169,15 @@ private:
     position_t lastDirectProbeTargetPos_{};
     bool       lastDirectProbeWasDirect_{ true };
 };
+
+// XI: Forever Offline (2026-12-11, Squadmates V2 perk "unseen", "Monsters don't notice it"): the characters a monster
+// never aggroes by sight, sound, magic or low HP, as monsters never noticed a trust. Kept by character id in the map
+// server's memory, so a change of area keeps it; set by modules/custom/cpp/v2_body.cpp (V2BodyUnseen) for a squad mate's
+// body while the perk is on. A fight it is in counts it as before: enmity, links and attacks are unchanged.
+namespace unseen
+{
+
+void Set(uint32 charId, bool on);
+auto Has(uint32 charId) -> bool;
+
+} // namespace unseen

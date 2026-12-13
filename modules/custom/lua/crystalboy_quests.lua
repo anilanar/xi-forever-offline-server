@@ -9,14 +9,21 @@
 --     the Crystal Boy is a goblin-found mechanism that plays them, and each cartridge is a Recollection of one adventure,
 --   * the reward is a Crystal Boy item instead of 5 more slots.
 -- Parts without a reward yet stay closed, as they were.
---   Part I  -> Crystal Boy (8100)
---   Part II -> Jueno Recollection I   (8101, plays Legend of Jueno)
---   Part III -> Jueno Recollection II  (8102, Legend of Jueno 2)
---   Part IV  -> Jueno Recollection III (8103, Legend of Jueno 3)
---   Part V   -> Jueno Recollection IV  (8104, Legend of Jueno 4)
+--   Part I   -> Crystal Boy (8100)
+--   Part II  -> Duel Recollection      (8110, plays Forever XI Duel)
+--   Part III -> Jueno Recollection I   (8101, Legend of Jueno)
+--   Part IV  -> Jueno Recollection II  (8102, Legend of Jueno 2)
+--   Part V   -> Jueno Recollection III (8103, Legend of Jueno 3)
+--   Part VI  -> Jueno Recollection IV  (8104, Legend of Jueno 4)
+-- (2026-12-12, the user: "replace bluffnix's first recollection with this one and bump every other one up one";
+-- before, Parts II-V gave Jueno I-IV and Part VI was closed.) Every character that existed then also got a Duel
+-- Recollection in its delivery box (duel_recollection_gift.lua), and older characters hold the Jueno tablets their old
+-- parts gave. So a part whose item the character already has costs nothing: Bluffnix sees it and moves on to the next
+-- part (see owns and 'skip' below). Nobody trades materials for a tablet they have, and nobody is left a part behind.
 -- After each: finish the game in the Crystal Boy (play time, see the addon's rewards.lua), then bring the Recollection
 -- back to Bluffnix: a Memory key item (+1% monster exp under Signet, they add up), Page from the Dragon Chronicles,
--- Anniversary Ring, and 10,000 / 15,000 / 20,000 / 25,000 gil. Once per character.
+-- Anniversary Ring, and 10,000 / 15,000 / 20,000 / 25,000 gil. Once per character. The Duel pays 10,000 gil and its +1%
+-- is kept on the character (the key item file has no free ids, as for the Dragonland parts).
 --
 -- GM test helper: !cbfame <1-9> sets San d'Oria, Bastok and Windurst fame (Jeuno fame follows them).
 -- It needs GM level 1 or more, so normal characters cannot use it.
@@ -135,24 +142,48 @@ local RECOLLECTIONS =
     },
 }
 
+-- Forever XI Duel (2026-12-12): our own fighting game. No Memory key item (none are free): [CB]Done8110 carries its +1%.
+local DUEL = 8110
+RECOLLECTIONS[DUEL] =
+{
+    titles  = { 'FOREVER XI DUEL' },
+    game    = 'Forever XI Duel',
+    memory  = nil,
+    items   = { 4198, 15793 },
+    gil     = 10000,
+    var     = '[CB]Done8110',
+    story   = 'You fought all the way up the tower? Tell Bluffnix everything! ...The storm, the rivals, the last duel... hmm, hmm... Bluffnix has goosebumps.',
+}
+
 local MEMORY_KEY_ITEMS = {}
-for _, r in pairs(RECOLLECTIONS) do table.insert(MEMORY_KEY_ITEMS, r.memory) end
+for _, r in pairs(RECOLLECTIONS) do
+    if r.memory then table.insert(MEMORY_KEY_ITEMS, r.memory) end
+end
+
+-- Does the character have this part's item already? Anywhere counts (bags, Mog House, wardrobes). The Duel also counts
+-- once the thank-you copy was sent ([CB]DuelGift, duel_recollection_gift.lua): one waiting in the delivery box is not
+-- seen by hasItem, and a second one could never be taken out (they are Rare).
+local function owns(player, id)
+    if id == nil then return false end
+    if player:hasItem(id) then return true end
+    return id == DUEL and player:getCharVar('[CB]DuelGift') == 1
+end
 
 -- reward = item id, or nil while that part has no reward yet (the part then stays closed)
 local parts =
 {
     { file = 'The_Gobbiebag_Part_I',    quest = 'THE_GOBBIEBAG_PART_I',    prev = nil,                       size = 30, fame = 3, reward = CRYSTAL_BOY,
       items = { 'SQUARE_OF_DHALMEL_LEATHER', 'STEEL_INGOT', 'SQUARE_OF_LINEN_CLOTH', 'PERIDOT' } },
-    { file = 'The_Gobbiebag_Part_II',   quest = 'THE_GOBBIEBAG_PART_II',   prev = 'THE_GOBBIEBAG_PART_I',    size = 35, fame = 4, reward = 8101,
-      items = { 'SQUARE_OF_RAM_LEATHER', 'MYTHRIL_INGOT', 'SQUARE_OF_WOOL_CLOTH', 'TURQUOISE' }, recollection = 8101 },
-    { file = 'The_Gobbiebag_Part_III',  quest = 'THE_GOBBIEBAG_PART_III',  prev = 'THE_GOBBIEBAG_PART_II',   size = 40, fame = 5, reward = 8102,
-      items = { 'SQUARE_OF_BLACK_TIGER_LEATHER', 'GOLD_INGOT', 'SQUARE_OF_VELVET_CLOTH', 'PAINITE' }, recollection = 8102 },
-    { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5, reward = 8103,
-      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = 8103 },
-    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = 8104,
-      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = 8104 },
-    { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = nil,
-      items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' } },
+    { file = 'The_Gobbiebag_Part_II',   quest = 'THE_GOBBIEBAG_PART_II',   prev = 'THE_GOBBIEBAG_PART_I',    size = 35, fame = 4, reward = DUEL,
+      items = { 'SQUARE_OF_RAM_LEATHER', 'MYTHRIL_INGOT', 'SQUARE_OF_WOOL_CLOTH', 'TURQUOISE' }, recollection = DUEL },
+    { file = 'The_Gobbiebag_Part_III',  quest = 'THE_GOBBIEBAG_PART_III',  prev = 'THE_GOBBIEBAG_PART_II',   size = 40, fame = 5, reward = 8101,
+      items = { 'SQUARE_OF_BLACK_TIGER_LEATHER', 'GOLD_INGOT', 'SQUARE_OF_VELVET_CLOTH', 'PAINITE' }, recollection = 8101 },
+    { file = 'The_Gobbiebag_Part_IV',   quest = 'THE_GOBBIEBAG_PART_IV',   prev = 'THE_GOBBIEBAG_PART_III',  size = 45, fame = 5, reward = 8102,
+      items = { 'CERMET_CHUNK', 'DARKSTEEL_INGOT', 'SQUARE_OF_SILK_CLOTH', 'GOSHENITE' }, recollection = 8102 },
+    { file = 'The_Gobbiebag_Part_V',    quest = 'THE_GOBBIEBAG_PART_V',    prev = 'THE_GOBBIEBAG_PART_IV',   size = 50, fame = 6, reward = 8103,
+      items = { 'RHODONITE', 'PAKTONG_INGOT', 'SQUARE_OF_MOBLINWEAVE', 'SQUARE_OF_BUGARD_LEATHER' }, recollection = 8103 },
+    { file = 'The_Gobbiebag_Part_VI',   quest = 'THE_GOBBIEBAG_PART_VI',   prev = 'THE_GOBBIEBAG_PART_V',    size = 55, fame = 6, reward = 8104,
+      items = { 'SHAKUDO_INGOT', 'SQUARE_OF_BALLON_CLOTH', 'IOLITE', 'HIGH_QUALITY_EFT_SKIN' }, recollection = 8104 },
     { file = 'The_Gobbiebag_Part_VII',  quest = 'THE_GOBBIEBAG_PART_VII',  prev = 'THE_GOBBIEBAG_PART_VI',   size = 60, fame = 7, reward = nil,
       items = { 'SQUARE_OF_LYNX_LEATHER', 'ADAMAN_INGOT', 'SQUARE_OF_RAINBOW_CLOTH', 'DEATHSTONE' } },
     { file = 'The_Gobbiebag_Part_VIII', quest = 'THE_GOBBIEBAG_PART_VIII', prev = 'THE_GOBBIEBAG_PART_VII',  size = 65, fame = 7, reward = nil,
@@ -218,26 +249,6 @@ local talk =
             'Recollections? Little crystal tablets that remember one great adventure each. Bluffnix has none yet... but Bluffnix keeps digging. Come back later!',
         },
     },
-    [2] =
-    {
-        start =
-        {
-            'Crystal Boy friend! Bluffnix found something in a cracked crate from an old Mithra caravan.',
-            'A Recollection! A crystal tablet with a memory inside: a city of stone and lanterns, a young traveler, and a long road that starts at its gates.',
-            'But the crystal is cloudy and the frame is broken. Bluffnix needs a square of ram leather, a mythril ingot, a square of wool cloth and a turquoise to make it clear again.',
-            '...A bowl of Goblin Stew also helps. Thinking is hungry work.',
-        },
-        remind =
-        {
-            'The Recollection is still cloudy! Ram leather, a mythril ingot, wool cloth and a turquoise. Or Goblin Stew, hehe.',
-        },
-        finish =
-        {
-            'Look! Clear as morning water. Bluffnix can almost hear the street cries of that city.',
-            'This is the Recollection of Jueno I. Use it with your Crystal Boy and walk the road yourself.',
-            'People say whoever sees the whole story to its end keeps a little of that city\'s wisdom. Bluffnix wonders what you will find there...',
-        },
-    },
 }
 
 -- A chat line holds at most 150 characters: longer lines are split between words.
@@ -255,56 +266,132 @@ local function chunks(line, max)
     return out
 end
 
-talk[3] =
+-- (2026-12-12) Parts II-VI: what Bluffnix says is put together from two things, because the tablet a part gives changed
+-- (the Duel came first and the Jueno tablets moved up a part): the tablet's own story, and the part's materials.
+talk.story =
 {
-    start =
+    [DUEL] =
     {
-        'Psst! Bluffnix found another Recollection. Do not ask where. ...Fine: at the bottom of a well, under a very angry crab.',
-        'This one is the second part of the legend. Same city behind you, a longer road ahead, and more people who want something from you.',
-        'The tablet is chipped. Bluffnix needs a square of black tiger leather, a gold ingot, a square of velvet cloth and a painite to mend it.',
-        '...Goblin Stew also works. Bluffnix always says so.',
+        found =
+        {
+            'Crystal Boy friend! Bluffnix found something wedged in the wall of an old tower cellar.',
+            'A Recollection! Not a journey, this one: a storm over a sealed tower, and eighteen fighters who each mean to be the last one standing.',
+        },
+        mended =
+        {
+            'Look! Clear as morning water. Bluffnix can hear steel ringing inside it.',
+            'This is the Recollection of the Duel. Use it with your Crystal Boy, pick your fighter, and come and tell Bluffnix who wins!',
+        },
+        have =
+        {
+            'Crystal Boy friend! Bluffnix was going to mend a Recollection of the Duel for you... but you carry one already! All of Jeuno got one, Bluffnix hears.',
+            'Then Bluffnix keeps his for the next adventurer. Come and talk again: there are more tablets in these tunnels.',
+        },
     },
-    remind = { 'The second tablet waits! Black tiger leather, a gold ingot, velvet cloth and a painite. Or Goblin Stew, hehe.' },
-    finish =
+    [8101] =
     {
-        'Leather to hold it, gold to seal the chip, velvet to polish... and the painite makes it shine again. Look!',
-        'The Recollection of Jueno II. Carry on with your Crystal Boy, and tell Bluffnix where the road goes.',
+        found =
+        {
+            'Crystal Boy friend! Bluffnix found something in a cracked crate from an old Mithra caravan.',
+            'A Recollection! A crystal tablet with a memory inside: a city of stone and lanterns, a young traveler, and a long road that starts at its gates.',
+        },
+        mended =
+        {
+            'Look! Clear as morning water. Bluffnix can almost hear the street cries of that city.',
+            'This is the Recollection of Jueno I. Use it with your Crystal Boy and walk the road yourself.',
+            'People say whoever sees the whole story to its end keeps a little of that city\'s wisdom. Bluffnix wonders what you will find there...',
+        },
+    },
+    [8102] =
+    {
+        found =
+        {
+            'Psst! Bluffnix found another Recollection. Do not ask where. ...Fine: at the bottom of a well, under a very angry crab.',
+            'This one is the second part of the legend. Same city behind you, a longer road ahead, and more people who want something from you.',
+        },
+        mended =
+        {
+            'There! Mended, polished, and shining again. Look!',
+            'The Recollection of Jueno II. Carry on with your Crystal Boy, and tell Bluffnix where the road goes.',
+        },
+    },
+    [8103] =
+    {
+        found =
+        {
+            'Crystal Boy friend! This one Bluffnix traded from a Galka who traded it from a Mithra who found it in a Quadav nest. Very old.',
+            'Inside: the third part of the legend. Everything the first two parts promised, and a few things nobody promised at all.',
+        },
+        mended =
+        {
+            'There! Whole again. Listen to it hum!',
+            'The Recollection of Jueno III. Follow the legend on, and tell Bluffnix what happens!',
+        },
+    },
+    [8104] =
+    {
+        found =
+        {
+            'Bluffnix found one more Recollection. Do not ask how. ...Fine: a Galka owed Bluffnix a favour.',
+            'The fourth and last part of the legend. Everything the first three parts set up, and one long road to finish it.',
+        },
+        mended =
+        {
+            'There! Now the memory holds still... mostly. Four parts of a legend are tricky.',
+            'The Recollection of Jueno IV. Walk the last road with your Crystal Boy, and come back and tell Bluffnix how it ends.',
+        },
     },
 }
 
-talk[4] =
+-- the usual line when a part's tablet is already on the character (an older character's Jueno tablet)
+talk.have =
 {
-    start =
+    'Hmm? Bluffnix was going to mend a Recollection for you... but you carry that very one already! Bluffnix remembers mending it.',
+    'Then there is nothing to pay. Come and talk again: Bluffnix has dug up more.',
+}
+
+talk.needs =
+{
+    [2] =
     {
-        'Crystal Boy friend! This one Bluffnix traded from a Galka who traded it from a Mithra who found it in a Quadav nest. Very old.',
-        'Inside: the last part of the legend. Everything the first two parts promised, and a few things nobody promised at all.',
-        'The tablet is cracked in three places. Bring a cermet chunk, a darksteel ingot, a square of silk cloth and a goshenite.',
-        '...Or Goblin Stew. Bluffnix is very consistent about stew.',
+        ask    = 'But the crystal is cloudy and the frame is broken. Bluffnix needs a square of ram leather, a mythril ingot, a square of wool cloth and a turquoise to make it clear again.',
+        stew   = '...A bowl of Goblin Stew also helps. Thinking is hungry work.',
+        remind = 'The Recollection is still cloudy! Ram leather, a mythril ingot, wool cloth and a turquoise. Or Goblin Stew, hehe.',
     },
-    remind = { 'The last tablet is still cracked! A cermet chunk, a darksteel ingot, silk cloth and a goshenite. Or Goblin Stew.' },
-    finish =
+    [3] =
     {
-        'Cermet for the frame, darksteel for the corners, silk to wipe it, goshenite to wake it. Listen to it hum!',
-        'The Recollection of Jueno III. See the legend to its end, and tell Bluffnix how it finishes!',
+        ask    = 'The tablet is chipped. Bluffnix needs a square of black tiger leather, a gold ingot, a square of velvet cloth and a painite to mend it.',
+        stew   = '...Goblin Stew also works. Bluffnix always says so.',
+        remind = 'The tablet is still chipped! Black tiger leather, a gold ingot, velvet cloth and a painite. Or Goblin Stew, hehe.',
+    },
+    [4] =
+    {
+        ask    = 'The tablet is cracked in three places. Bring a cermet chunk, a darksteel ingot, a square of silk cloth and a goshenite.',
+        stew   = '...Or Goblin Stew. Bluffnix is very consistent about stew.',
+        remind = 'The tablet is still cracked! A cermet chunk, a darksteel ingot, silk cloth and a goshenite. Or Goblin Stew.',
+    },
+    [5] =
+    {
+        ask    = 'It flickers too much to play. Bluffnix needs a rhodonite, a paktong ingot, a square of moblinweave and a square of bugard leather.',
+        stew   = '...Goblin Stew helps Bluffnix think. Everything is easier with stew.',
+        remind = 'The tablet still flickers! Rhodonite, a paktong ingot, moblinweave and bugard leather. Or Goblin Stew, hehe.',
+    },
+    [6] =
+    {
+        ask    = 'Its edges are worn smooth and the memory slips. Bluffnix needs a shakudo ingot, a square of ballon cloth, an iolite and a high-quality eft skin to dress it again.',
+        stew   = '...Or Goblin Stew. Bluffnix never changes his mind about stew.',
+        remind = 'The tablet is still worn! A shakudo ingot, ballon cloth, an iolite and a high-quality eft skin. Or Goblin Stew, hehe.',
     },
 }
 
-talk[5] =
-{
-    start =
-    {
-        'Bluffnix found one more Recollection. Do not ask how. ...Fine: a Galka owed Bluffnix a favour.',
-        'The fourth and last part of the legend. Everything the first three parts set up, and one long road to finish it.',
-        'It flickers too much to play. Bluffnix needs a rhodonite, a paktong ingot, a square of moblinweave and a square of bugard leather.',
-        '...Goblin Stew helps Bluffnix think. Everything is easier with stew.',
-    },
-    remind = { 'The last tablet still flickers! Rhodonite, a paktong ingot, moblinweave and bugard leather. Or Goblin Stew, hehe.' },
-    finish =
-    {
-        'There! It stopped flickering. Now the memory holds still... mostly. Four parts of a legend are tricky.',
-        'The Recollection of Jueno IV. Walk the last road with your Crystal Boy, and come back and tell Bluffnix how it ends.',
-    },
-}
+for partNo, need in pairs(talk.needs) do
+    local story = talk.story[parts[partNo].recollection]
+    local start = {}
+    for _, line in ipairs(story.found) do table.insert(start, line) end
+    table.insert(start, need.ask)
+    table.insert(start, need.stew)
+    talk[partNo] = { start = start, remind = { need.remind }, finish = story.mended, have = story.have or talk.have }
+end
 
 -- (2026-11-27, Hasuko) a part that is finished, and its Crystal Boy or Recollection is nowhere on the character: one
 -- that came from another server (character transfer: the quest log comes, the item does not), or one thrown away
@@ -404,7 +491,7 @@ local function rewardRecollection(player, r)
     player:addGil(r.gil)
     local ID = zones[player:getZoneID()]
     if ID and ID.text and ID.text.GIL_OBTAINED then player:messageSpecial(ID.text.GIL_OBTAINED, r.gil) end
-    npcUtil.giveKeyItem(player, r.memory)
+    if r.memory then npcUtil.giveKeyItem(player, r.memory) end
     local lines = { r.story }
     for _, l in ipairs(talk.recollection.finish) do table.insert(lines, l) end
     speak(player, lines)
@@ -422,12 +509,18 @@ end
 
 local function bluffnixPlan(player)
     for k, p in ipairs(parts) do
-        if p.reward and statusOf(player, p) == xi.questStatus.QUEST_ACCEPTED then return k, 'accepted' end
+        if p.reward and statusOf(player, p) == xi.questStatus.QUEST_ACCEPTED then
+            -- (2026-12-12) in progress, and its item is already on the character (the Duel came by delivery box, or an
+            -- older character's Jueno tablet now belongs to this part): no trade, the part is simply done
+            return k, (k > 1 and owns(player, p.reward)) and 'skip' or 'accepted'
+        end
     end
 
+    -- (2026-12-12) a finished game is handed in whatever its part's state: the tablet may have come from the part it
+    -- used to belong to, or from the delivery box, before Bluffnix has caught up
     for k, p in ipairs(parts) do
         local r = p.recollection and RECOLLECTIONS[p.recollection]
-        if r and statusOf(player, p) == xi.questStatus.QUEST_COMPLETED and player:getCharVar(r.var) == 0 and
+        if r and statusOf(player, parts[1]) == xi.questStatus.QUEST_COMPLETED and player:getCharVar(r.var) == 0 and
             player:hasItem(p.recollection, xi.inv.INVENTORY) and finished(player, r)
         then
             return k, 'claim'
@@ -443,6 +536,10 @@ local function bluffnixPlan(player)
     for k, p in ipairs(parts) do
         local prevDone = p.prev == nil or player:hasCompletedQuest(xi.questLog.JEUNO, questId(p.prev))
         if p.reward and statusOf(player, p) == xi.questStatus.QUEST_AVAILABLE and prevDone then
+            if k > 1 and owns(player, p.reward) then
+                return k, 'skip' -- (whatever the fame: the tablet was earned or given already)
+            end
+
             return k, (player:getFameLevel(xi.fameArea.JEUNO) >= p.fame) and 'start' or 'lowFame'
         end
     end
@@ -527,6 +624,15 @@ local function buildSections(quest, p, partNo)
         onSection({ 'lowFame' }, {
             onTrigger = function(player, npc)
                 speak(player, talk.lowFame)
+                return quest:noAction()
+            end,
+        }),
+
+        onSection({ 'skip' }, {
+            onTrigger = function(player, npc)
+                quest:complete(player)
+                speak(player, words.have or talk.have)
+                bags.grow(player) -- (classic bags: the part's +5, as when it is traded for)
                 return quest:noAction()
             end,
         }),
@@ -873,6 +979,8 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         if g.kind == 'exp' and member:getCharVar(g.var) == 1 then percent = percent + 1 end
     end
 
+    if member:getCharVar(RECOLLECTIONS[DUEL].var) == 1 then percent = percent + 1 end -- (no key item: see DUEL)
+
     if percent > 0 then
         result.exp = result.exp + math.floor(result.exp * percent / 100)
     end
@@ -908,7 +1016,7 @@ end
 xi.module.registerCommand('cbfame', fameCommand)
 
 -- GM helper: count a Recollection as finished without playing it (to test Bluffnix's rewards).
--- !cbfinish [8101-8104] counts that Recollection as finished;  !cbfinish [id] reset undoes it and allows the rewards again
+-- !cbfinish [8101-8104 or 8110] counts that Recollection as finished;  !cbfinish [id] reset undoes it and allows the rewards again
 local finishCommand = {}
 
 finishCommand.cmdprops =
@@ -925,14 +1033,14 @@ finishCommand.onTrigger = function(player, arg)
 
     local r = RECOLLECTIONS[id]
     if not r then
-        player:printToPlayer('!cbfinish [8101-8104] [reset]')
+        player:printToPlayer('!cbfinish [8101-8104 or 8110] [reset]')
         return
     end
 
     if mode == 'reset' then
         player:setCharVar(r.var .. 'GM', 0)
         player:setCharVar(r.var, 0)
-        player:delKeyItem(r.memory)
+        if r.memory then player:delKeyItem(r.memory) end
         player:printToPlayer(r.game .. ': test finish and reward record cleared (key item removed).')
     else
         player:setCharVar(r.var .. 'GM', 1)

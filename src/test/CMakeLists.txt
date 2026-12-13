@@ -58,9 +58,12 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/database_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/ecosystems_tree_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/experience_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/job_points_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/merits_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/msg_basic_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/skills_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_skills_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/spells_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/weapon_skills_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/traits_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/mobs_tests.cpp
@@ -95,6 +98,7 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_spell_kind_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_threat_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_wsset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_fallen_target_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/avatar_perpetuation_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_feedback_b7_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/transport_voyage_tests.cpp

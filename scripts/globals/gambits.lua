@@ -24,6 +24,7 @@ ai.target =
     PARTY_LOWEST_HPP           = 14, -- (XI: Forever Offline) like PARTY, tried from the lowest HP% up
     ENEMY_ADD                  = 15, -- (XI: Forever Offline, F21) the nearest awake add fighting the party (not its combat target)
     HEALER                     = 16, -- (XI: Forever Offline, 2026-12-03) the party members with the role Healer (else White Mage)
+    PARTY_FALLEN               = 17, -- (XI: Forever Offline, 2026-12-13) a knocked out party member to Raise
 }
 ai.t = ai.target
 

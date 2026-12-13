@@ -112,10 +112,12 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       k = 'sata', -- (2026-12-12, cap sata1) k = sata: Sneak + Trick Attack, then the weapon skill NAME (BEST or one by name)
+                       x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x', sata = 'k' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -536,7 +538,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t or w'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x or k'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -949,6 +951,19 @@ end
 
 G.sweep = sweep
 
+-- (2026-12-11) a position id ("r" and a number) becomes the rule's row number; returns how many changed
+function G.renumberIds(rules)
+    local changed = 0
+    for i, rule in ipairs(rules) do
+        if type(rule) == 'table' and type(rule.id) == 'string' and string.match(rule.id, '^r%d+$') and rule.id ~= 'r' .. i then
+            rule.id = 'r' .. i
+            changed = changed + 1
+        end
+    end
+
+    return changed
+end
+
 -- Builds the edit from all parts: edit | nil, code, why (stream: the chunks of x, joined without a separator)
 function G.assemble(parts, total, stream)
     for seq = 1, total do
@@ -979,6 +994,11 @@ function G.assemble(parts, total, stream)
     if #rules ~= header.count then
         return nil, 'incomplete', string.format('%d rules arrived, %d were announced', #rules, header.count)
     end
+
+    -- (2026-12-11, Discord Truth / blitz "id r6 used twice") an id like "r6" only says where the rule once stood: a
+    -- shared code carries it, and after a rule is added above it, it clashes with the new row's own number. A rule id
+    -- has no use in a fight, so on a save every such id becomes the rule's row number again; other ids are kept.
+    G.renumberIds(rules)
 
     return { op = 'save', num = header.num, rev = header.rev, job = header.job, name = header.name, rules = rules }
 end
@@ -1118,7 +1138,42 @@ local function mateOut(player, mateId)
         end
     end
 
+    -- (Squadmates V2, 2026-12-11, parity P1) the mate-body playing this card: the card's settings live under the card id
+    -- (xi.v2.member.settingsId), so step 2 never found it and the editor took the mate for "not out". In the player's
+    -- zone, as a called mate is. Callers that act on a trust only ask isTrust.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        for _, member in pairs(player:getParty() or {}) do
+            if
+                member:getID() ~= player:getID() and
+                member:getObjType() ~= xi.objType.TRUST and
+                member:getZoneID() == player:getZoneID() and
+                v2.member.settingsId(member, player) == mateId
+            then
+                return member
+            end
+        end
+    end
+
     return nil
+end
+
+-- (parity P1) a squad-mate trust (true) or a mate-body (false): the trust-only calls (its WS set ledger, its avatar switch)
+local function isTrust(entity)
+    return entity ~= nil and entity:getObjType() == xi.objType.TRUST
+end
+
+-- (parity P6) the Summoner section's avatar choice: a trust takes it at once in squad_summoner.lua; a mate-body calls the
+-- fixed avatar now through bots_pets.lua (Keep, None and Auto it settles itself between pulls and at its next fight)
+local function smnChoose(player, Smn, mate, avatar, out)
+    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
+    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, (avatar ~= Smn.KEEP and isTrust(out)) and out or nil, has, false)
+    if out ~= nil and not isTrust(out) and Smn.AVATARS[avatar] ~= nil then
+        local okP, Pets = pcall(require, 'modules/custom/lua/bots_pets')
+        if okP and type(Pets) == 'table' and type(Pets.swapTo) == 'function' then
+            pcall(Pets.swapTo, out, Smn.AVATARS[avatar])
+        end
+    end
 end
 
 local function visible(set, charId)
@@ -1383,11 +1438,63 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
+-- caps line sent before the hello line (squad_editor.lua, 0.4.13).
+function G.capsMore2()
+    local words = {}
+    -- (owner: "invited bots should have the same Gambits functions as a mate-body") botsec1: the Summoner section and the
+    -- WS gear set are offered for the party's bots too (a bot's avatar choice goes through bots_pets.lua, its set is worn
+    -- from what it carries: modules/custom/v2/wsset.lua). Never for you: your own character.
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(rawget(v2, 'wsset')) == 'table' then
+        words[#words + 1] = 'botsec1'
+    end
+
+    -- (Squadmates V2, 2026-12-12, the owner: every item) items2: "Use item" takes any item unlocked for your squad (request
+    -- itl lists them with the targets each allows: custom/v2/items.lua), on itself, an enemy or a party member
+    if type(v2) == 'table' and type(rawget(v2, 'items')) == 'table' then
+        words[#words + 1] = 'items2'
+    end
+
+    -- (Squadmates V2, 2026-12-12) shot1: the action "Ranged attack with <ammunition>" (kind x; request aml lists the names)
+    if type(v2) == 'table' and type(rawget(v2, 'ammo')) == 'table' and v2.ammo.ready() then
+        words[#words + 1] = 'shot1'
+    end
+
+    -- (2026-12-12) sata1: the action "Sneak + Trick Attack, then weapon skill" (kind k)
+    local R = rulesets()
+    if R and type(R.sataReady) == 'function' and R.sataReady() then
+        words[#words + 1] = 'sata1'
+    end
+
+    -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
+    -- an older editor would offer it without knowing it; the one that knows this word adds it itself
+    if R and type(R.fallenReady) == 'function' and R.fallenReady() then
+        words[#words + 1] = 'fallen1'
+    end
+
+    -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
+    -- enemy's weakness decides, squad_summoner.lua S.rulePact)
+    if R and type(R.pactReady) == 'function' and R.pactReady() then
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        if okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' then
+            words[#words + 1] = 'pact3'
+        end
+    end
+
+    return #words > 0 and table.concat(words, ',') or '-'
+end
+
 requests.hello = function(player, w)
     local R = rulesets()
     local more = G.capsMore()
     if more ~= '-' then
         G.reply(player, w[2], 'caps', more)
+    end
+
+    local more2 = G.capsMore2()
+    if more2 ~= '-' then
+        G.reply(player, w[2], 'caps', more2)
     end
 
     G.reply(player, w[2], 'hello', VERSION, R and R.MAX_RULES or 32, MAX_LINE, MAX_CHUNKS, G.caps())
@@ -1439,6 +1546,12 @@ requests.mates = function(player, w)
         -- (version 10, capability "live") what this mate really runs, by the same rules as the Squads menu's Rules line:
         -- state | why | number of the set running (0 = job rules) | fallback reason | rules left out. Fields 13-17; an
         -- older editor reads fields by position up to 12 and ignores them.
+        -- (2026-12-12, Discord Dragus) field 20, after kind and presence: 1 = this member never leaves for an Apply, it builds its
+        -- rules again where it stands (a squad mate that is a character; gambits_member.lua M.reapplyBodies). 0 = it is called again
+        local okT, character = pcall(function()
+            return trust ~= nil and trust:getObjType() == xi.objType.PC
+        end)
+        local stays = (okT and character) and 1 or 0
         local live = nil
         if R ~= nil and type(R.liveStatus) == 'function' then
             liveStore = liveStore or R.load()
@@ -1449,7 +1562,7 @@ requests.mates = function(player, w)
         if live then
             if w[3] == 'm1' then
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence)
+                    subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped, kind, presence, stays)
             else
                 G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                     subName, chosen, trust and 1 or 0, subLevel, live.state, live.why, live.live, live.fb, live.dropped)
@@ -1457,7 +1570,7 @@ requests.mates = function(player, w)
         elseif w[3] == 'm1' then
             -- (review #68) without the live fields, an editor that asked still gets kind and presence as fields 18-19
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
-                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence)
+                subName, chosen, trust and 1 or 0, subLevel, '-', '-', '-', '-', '-', kind, presence, stays)
         else
             G.reply(player, w[2], 'mate', mate.slot, mate.id, mate.name, jobName(mate.mjob), level,
                 subName, chosen, trust and 1 or 0, subLevel)
@@ -2051,9 +2164,11 @@ local function smnMate(player, w)
         G.reply(player, w[2], 'err', 'server', 'the Summoner file is missing on the server')
     elseif mate == nil then
         G.reply(player, w[2], 'err', 'missing', 'no squad mate in that slot')
-    elseif mate.entity ~= nil or mate.me or mate.bot then
-        -- (unified gambits, review #68 S1) you and engine-run bots are real characters: the section's avatar switch would
-        -- dismiss their real avatar (S.release -> despawnPet) and then fail to summon. Their Blood Pacts are Rule Set rows.
+    elseif mate.me or (mate.bot and not (rawget(xi, 'v2') and rawget(xi.v2, 'wsset'))) then
+        -- (unified gambits, review #68 S1) you are a real character: the section's avatar switch would dismiss your real
+        -- avatar (S.release -> despawnPet). (Squadmates V2, botsec1) a bot of the party has the section as a mate-body has:
+        -- its choice is stored under its character id, read by bots_pets.lua (smnPrefs), and a fixed avatar is called
+        -- through bots_pets.lua (smnChoose), never through the trust switch.
         G.reply(player, w[2], 'err', 'notmate', 'the Summoner section is for squad mates')
     elseif mate.mjob ~= ((xi.job and xi.job.SMN) or 15) then
         G.reply(player, w[2], 'err', 'notsmn', mate.name .. ' is not a Summoner')
@@ -2129,9 +2244,7 @@ requests.sms = function(player, w)
 
     -- the Gambits avatar setting is a setting, not an order: no manual hold (an out mate takes it at once, unless it is
     -- already out; S.setChoice checks eligibility and the cost before it releases anything)
-    local trust = mateOut(player, mate.id)
-    local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-    Smn.setChoice(player, mate.id, mate.name, avatar ~= 0 and avatar or nil, avatar ~= Smn.KEEP and trust or nil, has, false)
+    smnChoose(player, Smn, mate, avatar, mateOut(player, mate.id))
     replySmn(player, w[2], Smn, mate)
 end
 
@@ -2343,9 +2456,7 @@ requests.smbc = function(player, w)
 
     -- (B8) st.avatar nil = "-": the mate's own avatar choice stays as it was
     if st.avatar ~= nil then
-        local trust = mateOut(player, mate.id)
-        local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-        Smn.setChoice(player, mate.id, mate.name, st.avatar ~= 0 and st.avatar or nil, st.avatar ~= Smn.KEEP and trust or nil, has, false)
+        smnChoose(player, Smn, mate, st.avatar, mateOut(player, mate.id))
     end
 
     replySmn(player, w[2], Smn, mate)
@@ -2477,10 +2588,30 @@ local function replyWx(player, id, Wx, mate)
     local outfit = mate.equip and mate.equip[job] or {}
     local liveLevel = trust and trust:getMainLvl() or (okL and level or 1)
     local _, problems = Wx.check(player, job, set, outfit, liveLevel, nil, mate.id) -- (mate.id: its bag at level 3)
+    -- (botsec1) a bot of the party wears its set from what it carries (nothing is issued to it): a piece it does not carry
+    -- is named here as well as in its player's log at its weapon skill
+    if mate.bot and mate.entity ~= nil then
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            local itemId = set[slot]
+            if itemId and problems[slot] == nil then
+                local okC, count = pcall(mate.entity.getItemCount, mate.entity, itemId)
+                if okC and (tonumber(count) or 0) == 0 then
+                    problems[slot] = 'it does not carry this: a bot wears its set from its own bags'
+                end
+            end
+        end
+    end
+
     local active = false
-    if trust and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
+    if isTrust(trust) and type(rawget(_G, 'SquadWsSetInfo')) == 'function' then
         local okI, info = pcall(SquadWsSetInfo, trust)
         active = okI and type(info) == 'table' and info.active == true
+    elseif trust ~= nil then
+        -- (parity P1, B) a mate-body reads its set at each weapon skill (modules/custom/v2/wsset.lua): in effect when a
+        -- piece passes now
+        for slot = Wx.FIRST_SLOT, Wx.LAST_SLOT do
+            active = active or (set[slot] ~= nil and problems[slot] == nil)
+        end
     end
 
     G.reply(player, id, 'wx', mate.slot, jobName(job), Wx.count(set), trust and 1 or 0, Wx.engineReady() and 1 or 0, active and 1 or 0)
@@ -2525,8 +2656,8 @@ requests.wxs = function(player, w)
         return
     end
 
-    if trust then
-        Wx.liveApply(player, mate, trust) -- (in use at once: no new call)
+    if isTrust(trust) then
+        Wx.liveApply(player, mate, trust) -- (in use at once: no new call; a mate-body reads it at its next weapon skill)
     end
 
     replyWx(player, w[2], Wx, mate)
@@ -2540,7 +2671,7 @@ requests.wxc = function(player, w)
 
     local trust = mateOut(player, mate.id)
     Wx.clear(player, mate.id, trust and trust:getMainJob() or mate.mjob)
-    if trust then
+    if isTrust(trust) then
         Wx.liveApply(player, mate, trust)
     end
 
@@ -2585,6 +2716,91 @@ requests.wxl = function(player, w)
     G.reply(player, w[2], 'end', lines, #list)
 end
 
+-- (Squadmates V2, 2026-12-12, cap items2) "itl <id>": the items unlocked for your squad, for the "Use item" picker. Lines
+-- GSQ|id|itl|<item id>:<NAME>:<targets>,... (NAME as a rule names it, xi.item; targets: s = itself, e = an enemy, p = a
+-- party member), then GSQ|id|end|<lines>|<items>
+requests.itl = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local list = {}
+    if type(IT) == 'table' then
+        for _, id in ipairs((IT.editorList or IT.list)(player)) do
+            local name = IT.why(id) == nil and IT.ruleName(id) or nil
+            if name then
+                local t = (IT.targets(id, 'self') and 's' or '') .. (IT.targets(id, 'enemy') and 'e' or '') .. (IT.targets(id, 'party') and 'p' or '')
+                list[#list + 1] = string.format('%d:%s:%s', id, string.sub(name, 1, 40), t ~= '' and t or 's')
+            end
+        end
+    end
+
+    local lines, line, size = 0, {}, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|itl|', w[2])
+    for _, entry in ipairs(list) do
+        local add = #entry + (#line > 0 and 1 or 0)
+        if #line > 0 and size + add > budget then
+            G.reply(player, w[2], 'itl', table.concat(line, ','))
+            lines, line, size = lines + 1, {}, 0
+            add = #entry
+        end
+
+        line[#line + 1] = entry
+        size = size + add
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'itl', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, #list)
+end
+
+-- (Squadmates V2, 2026-12-12, cap shot1) "aml <id> <slot>": the ammunition for the "Ranged attack with" picker. For a member
+-- that is out (a squad mate's body, a bot): what fits its ranged weapon; else everything your squad may wear. Lines
+-- GSQ|id|aml|<item id>:<NAME>,... then GSQ|id|end|<lines>|<items>
+requests.aml = function(player, w)
+    local v2 = rawget(xi, 'v2')
+    local AM = type(v2) == 'table' and rawget(v2, 'ammo') or nil
+    local IT = type(v2) == 'table' and rawget(v2, 'items') or nil
+    local entity, slot = nil, tonumber(w[3] or '')
+    pcall(function()
+        local rec = slot and slot >= xi.squad.MEMBER_SLOT_BOTS and xi.squad.botMember(player, slot) or nil
+        entity = rec and rec.entity or nil
+        if slot and not rec then
+            local mateId = nil
+            for _, m in ipairs(GetSquad(player:getID()) or {}) do
+                mateId = m.slot == slot and m.id or mateId
+            end
+
+            for _, b in ipairs(require('modules/custom/lua/gambits_member').mateBodies(player)) do
+                entity = b.mateId == mateId and b.entity or entity
+            end
+        end
+    end)
+
+    local lines, line, size, n = 0, {}, 0, 0
+    local budget = REPLY_MAX - #string.format('GSQ|%s|aml|', w[2])
+    for _, id in ipairs(type(AM) == 'table' and type(IT) == 'table' and AM.editorList(player, entity) or {}) do
+        local name = IT.ruleName(id)
+        if name then
+            local entry = string.format('%d:%s', id, string.sub(name, 1, 40))
+            if #line > 0 and size + #entry + 1 > budget then
+                G.reply(player, w[2], 'aml', table.concat(line, ','))
+                lines, line, size = lines + 1, {}, 0
+            end
+
+            size = size + #entry + (#line > 0 and 1 or 0)
+            line[#line + 1], n = entry, n + 1
+        end
+    end
+
+    if #line > 0 then
+        G.reply(player, w[2], 'aml', table.concat(line, ','))
+        lines = lines + 1
+    end
+
+    G.reply(player, w[2], 'end', lines, n)
+end
 -- ---------------------------------------------------------------- (version 7) party roles (squad_jobs.lua)
 local function partyRoles()
     local ok, J = pcall(require, 'modules/custom/lua/squad_jobs')

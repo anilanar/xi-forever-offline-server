@@ -2474,34 +2474,34 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
         flags |= FINDFLAGS_DEAD;
     }
 
-    const auto result    = luautils::callGlobal<sol::table>("xi.combat.magicAoE.calculateTypeAndRadius", this, PSpell);
-    SPELLAOE   aoeType   = result.get_or(1, SPELLAOE_NONE);
-    float      aoeRadius = result.get_or(2, 0.0f);
+    const auto   result    = luautils::callGlobal<sol::table>("xi.combat.magicAoE.calculateTypeAndRadius", this, PSpell);
+    xi::SpellAoe aoeType   = result.get_or(1, xi::SpellAoe::None);
+    float        aoeRadius = result.get_or(2, 0.0f);
 
     // XI: Forever Offline (2026-12-05, Discord Art-Machine; the owner: widen the squad's ranges) a squad mate's spell that spreads
     // around itself (Protectra, Shellra, the Bar spells, Cura, Esuna ...) covers SquadAreaRadius (20 yalms) instead of 10, so a mate
     // at Range far covers the party at the monster and no longer walks up to it first (gambits_reach.h SquadAreaSpellRadius)
-    if (aoeType == SPELLAOE_RADIAL && PActionTarget == this && battleutils::PlaysBySquadRules(this)) // (also an engine-run bot)
+    if (aoeType == xi::SpellAoe::Radial && PActionTarget == this && battleutils::PlaysBySquadRules(this)) // (also an engine-run bot)
     {
-        aoeRadius = gambits::reach::SquadAreaSpellRadius(true, true, PSpell->getSpellGroup() == SPELLGROUP_SONG, false,
+        aoeRadius = gambits::reach::SquadAreaSpellRadius(true, true, PSpell->getSpellGroup() == xi::SpellGroup::Song, false,
                                                          static_cast<uint16_t>(PSpell->getValidTarget()), aoeRadius);
     }
 
     // Convergence reduces AoEs to a single target
     // TODO: there isn't a good way to pick out which spells are supposed to be compatible with convergence
     // So you could accidentally use Battle Dance with Convergence and lose AoE for no bonus
-    if (PSpell->getSpellGroup() == SPELLGROUP_BLUE && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Convergence))
+    if (PSpell->getSpellGroup() == xi::SpellGroup::Blue && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Convergence))
     {
-        aoeType   = SPELLAOE_NONE;
+        aoeType   = xi::SpellAoe::None;
         aoeRadius = 0.0f;
     }
 
     switch (aoeType)
     {
-        case SPELLAOE_RADIAL:
+        case xi::SpellAoe::Radial:
             PAI->TargetFind->findWithinArea(PActionTarget, AOE_RADIUS::TARGET, aoeRadius, flags, PSpell->getValidTarget());
             break;
-        case SPELLAOE_CONAL:
+        case xi::SpellAoe::Conal:
             PAI->TargetFind->findWithinCone(PActionTarget, aoeRadius, 45, flags, PSpell->getValidTarget());
             break;
         default:
@@ -2526,9 +2526,9 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     // cast, costs and lasts as always; only who of the party around the Bard receives it changes. The Bard keeps a song
     // that reaches nobody else (an empty song would be no action at all). Player Bards and other trusts never get here.
     // (unified gambits) an engine-run bot Bard too, with the same roles from its Rule Set (battleutils::PlaysBySquadRules)
-    const bool botSongRoles = objtype == TYPE_PC && PSpell->getSpellGroup() == SPELLGROUP_SONG && aoeType == SPELLAOE_RADIAL &&
+    const bool botSongRoles = objtype == TYPE_PC && PSpell->getSpellGroup() == xi::SpellGroup::Song && aoeType == xi::SpellAoe::Radial &&
                               GetLocalVar("SQUAD_SONG_ROLES") != 0 && battleutils::PlaysBySquadRules(this);
-    if ((objtype == TYPE_TRUST && PSpell->getSpellGroup() == SPELLGROUP_SONG && aoeType == SPELLAOE_RADIAL && GetLocalVar("SQUAD_SONG_ROLES") != 0) ||
+    if ((objtype == TYPE_TRUST && PSpell->getSpellGroup() == xi::SpellGroup::Song && aoeType == xi::SpellAoe::Radial && GetLocalVar("SQUAD_SONG_ROLES") != 0) ||
         botSongRoles)
     {
         auto& songTargets = PAI->TargetFind->m_targets;
@@ -2580,7 +2580,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
         int32 damage = 0;
 
         // Take all shadows
-        if (PSpell->canTargetEnemy() && (aoeType > SPELLAOE_NONE || (PSpell->getFlag() & SPELLFLAG_WIPE_SHADOWS)))
+        if (PSpell->canTargetEnemy() && (aoeType > xi::SpellAoe::None || (PSpell->getFlag() & SPELLFLAG_WIPE_SHADOWS)))
         {
             PTarget->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Blink);
             PTarget->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::CopyImage);
@@ -2588,7 +2588,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
 
         // TODO: this is really hacky and should eventually be moved into lua, and spellFlags should probably be in the spells table..
         // Also need to have IsAbsorbByShadow last in conditional because that has side effects including removing a shadow
-        if (PSpell->getSpellGroup() != SPELLGROUP_BLUE && PSpell->canHitShadow() && aoeType == SPELLAOE_NONE && !(PSpell->getFlag() & SPELLFLAG_IGNORE_SHADOWS) && battleutils::IsAbsorbByShadow(PTarget, this))
+        if (PSpell->getSpellGroup() != xi::SpellGroup::Blue && PSpell->canHitShadow() && aoeType == xi::SpellAoe::None && !(PSpell->getFlag() & SPELLFLAG_IGNORE_SHADOWS) && battleutils::IsAbsorbByShadow(PTarget, this))
         {
             // take shadow
             msg                = xi::MsgBasic::ShadowAbsorb;
@@ -2619,7 +2619,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
             PSpell->setModifier(ActionModifier::None); // Reset modifier on use
 
             // BLU physical spells do set certain bits in the action packet
-            if (PSpell->getSpellGroup() == SPELLGROUP_BLUE && PSpell->getElement() == ELEMENT_NONE && msg == xi::MsgBasic::MagicDmg)
+            if (PSpell->getSpellGroup() == xi::SpellGroup::Blue && PSpell->getElement() == xi::Element::None && msg == xi::MsgBasic::MagicDmg)
             {
                 actionResult.recordDamage(attack_outcome_t{
                     .atkType    = xi::AttackType::Physical,
@@ -2641,7 +2641,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
                 actionResult.param      = 0;
                 actionResult.knockback  = Knockback::None;
             }
-            else if (PSpell->getSpellGroup() == SPELLGROUP_BLUE)
+            else if (PSpell->getSpellGroup() == xi::SpellGroup::Blue)
             {
                 actionResult.knockback = luautils::callGlobal<Knockback>("xi.combat.knockback.calculate", PTarget, this, PSpell, &action);
             }
@@ -2783,7 +2783,7 @@ void CBattleEntity::OnCastFinished(CMagicState& state, action_t& action)
     }
 
     // Remove Ebullience effect.
-    if (PSpell->getSpellGroup() == SPELLGROUP_BLACK && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Ebullience))
+    if (PSpell->getSpellGroup() == xi::SpellGroup::Black && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Ebullience))
     {
         StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Ebullience);
     }
@@ -3051,7 +3051,7 @@ void CBattleEntity::OnMobSkillFinished(CMobSkillState& state, action_t& action)
     {
         action.actiontype = ActionCategory::PetSkillFinish;
     }
-    else if (PSkill->getID() < 256)
+    else if (std::to_underlying(PSkill->getID()) < 256)
     {
         action.actiontype = ActionCategory::SkillFinish;
     }
@@ -3059,9 +3059,9 @@ void CBattleEntity::OnMobSkillFinished(CMobSkillState& state, action_t& action)
     {
         action.actiontype = ActionCategory::MobSkillFinish;
     }
-    action.actionid = PSkill->getID();
+    action.actionid = std::to_underlying(PSkill->getID());
 
-    // Self-centered AoEs (mob_skill_aoe = 1) don't have a "primary target" concept
+    // Self-centered AoEs (sphere around the caster) don't have a "primary target" concept
     // They should find targets around the mob regardless of where any specific entity is
     const bool isSelfCenteredAoE = PSkill->getAoe() == static_cast<uint8>(AOE_RADIUS::ATTACKER);
 
@@ -3112,7 +3112,7 @@ void CBattleEntity::OnMobSkillFinished(CMobSkillState& state, action_t& action)
     // No targets, perhaps something like Super Jump or otherwise untargetable
     if (targets == 0)
     {
-        if (PSkill->getFlag() & SKILLFLAG_ALWAYS_ANIMATE)
+        if (PSkill->hasFlag(xi::MobSkillFlag::AlwaysAnimate))
         {
             // Animation completes even if no targets in range
             action_target_t& actionTarget = action.addTarget(id);
@@ -3492,7 +3492,7 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
                 recycleChance += PChar->PMeritPoints->GetMeritValue(xi::Merit::Recycle, PChar);
             }
 
-            recycleChance += PChar->PJobPoints->GetJobPointValue(JP_AMMO_CONSUMPTION);
+            recycleChance += PChar->PJobPoints->GetJobPointValue(xi::JobPoint::AmmoConsumption);
 
             if (StatusEffectContainer->HasStatusEffect(xi::StatusEffect::UnlimitedShot))
             {
@@ -3506,7 +3506,8 @@ void CBattleEntity::OnRangedAttack(CRangeState& state, action_t& action)
             StatusEffectContainer->DelStatusEffect(xi::StatusEffect::FlashyShot);
             StatusEffectContainer->DelStatusEffect(xi::StatusEffect::StealthShot);
 
-            if (PAmmo != nullptr)
+            // XI: Forever Offline (Squadmates V2): free supplies: nothing is used up, and nothing is left to scavenge
+            if (PAmmo != nullptr && !battleutils::HasFreeSupplies(this))
             {
                 const bool recycleProc = xirand::GetRandomNumber(100) < recycleChance;
 
@@ -3986,7 +3987,7 @@ auto CBattleEntity::OnAttack(CBattleEntity* PTarget, action_t& action) -> bool
                         float attBonus = 1.0f;
                         if (auto* PChar = dynamic_cast<CCharEntity*>(PTarget); PChar && PTarget->GetMJob() == xi::Job::MNK && PTarget->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Counterstance))
                         {
-                            float csJpModifier = static_cast<float>(PChar->PJobPoints->GetJobPointValue(JP_COUNTERSTANCE_EFFECT) * 2);
+                            float csJpModifier = static_cast<float>(PChar->PJobPoints->GetJobPointValue(xi::JobPoint::CounterstanceEffect) * 2);
                             float targetDex    = static_cast<float>(PTarget->DEX());
 
                             attBonus += std::max((targetDex / 100.f) * csJpModifier, 0.f);
@@ -4155,7 +4156,7 @@ auto CBattleEntity::OnAttack(CBattleEntity* PTarget, action_t& action) -> bool
             const bool normalZanshinProc = missedOrCountered && xirand::GetRandomNumber(100) < zanshinChance;
 
             const bool isSamWithHasso   = this->getMod(xi::Mod::HASSO_ZANSHIN_BONUS) > 0 && this->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Hasso);
-            const bool hassoZanshinProc = isSamWithHasso && xirand::GetRandomNumber(100) < zanshinChance / 4;
+            const bool hassoZanshinProc = isSamWithHasso && xirand::GetRandomNumber(100) < battleutils::GetCappedZanshinRate(this);
 
             if (normalZanshinProc || hassoZanshinProc)
             {

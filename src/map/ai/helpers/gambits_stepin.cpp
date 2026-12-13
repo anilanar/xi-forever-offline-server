@@ -36,7 +36,7 @@ auto IsAreaSelfSpell(const CSpell* PSpell, const CBattleEntity* PTarget, const C
         return false;
     }
 
-    return PSpell->getAOE() == SPELLAOE_RADIAL && PSpell->getSpellGroup() != SPELLGROUP_SONG && PSpell->getRadius() >= 5.0f &&
+    return PSpell->getAOE() == xi::SpellAoe::Radial && PSpell->getSpellGroup() != xi::SpellGroup::Song && PSpell->getRadius() >= 5.0f &&
            (PSpell->getValidTarget() & xi::TargetType::Enemy) == xi::TargetType::None;
 }
 

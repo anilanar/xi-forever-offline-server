@@ -38,7 +38,32 @@ local function spellContent()
     contentOf = false
     local f = io.open('sql/spell_list.sql', 'r')
     if not f then
-        return nil
+        -- (2026-12-10) LandSandBoat moved the spell list to data/spells.yaml: each spell's "id:" and "content:" lines
+        local y = io.open('data/spells.yaml', 'r')
+        if not y then
+            return nil
+        end
+
+        local map, id = {}, nil
+        for line in y:lines() do
+            if line:match('^  %S') then
+                id = nil
+            end
+
+            local n = line:match('^    id:%s+(%d+)')
+            if n then
+                id = tonumber(n)
+            end
+
+            local tag = line:match('^    content:%s+(%w+)')
+            if tag and id then
+                map[id] = string.lower(tag)
+            end
+        end
+
+        y:close()
+        contentOf = map
+        return map
     end
 
     local map = {}

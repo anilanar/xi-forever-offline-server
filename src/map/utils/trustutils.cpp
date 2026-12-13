@@ -63,14 +63,14 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust);
 void BuildSquadSkillsImpl(CTrustEntity* PTrust);
 
 // List of trusts that are essentially walking GEO bubbles that should not be targetable
-std::unordered_set<SpellID> passiveTrustIDs = {
-    SpellID::Sakura,
-    SpellID::Moogle,
-    SpellID::Star_Sibyl,
-    SpellID::Kuyin_Hathdenna,
-    SpellID::Brygid,
-    SpellID::Kupofried,
-    SpellID::Cornelia,
+std::unordered_set<xi::Spell> passiveTrustIDs = {
+    xi::Spell::Sakura,
+    xi::Spell::Moogle,
+    xi::Spell::StarSibyl,
+    xi::Spell::KuyinHathdenna,
+    xi::Spell::Brygid,
+    xi::Spell::Kupofried,
+    xi::Spell::Cornelia,
 };
 
 struct TrustData
@@ -161,17 +161,12 @@ HashMap<uint16, std::unique_ptr<TrustData>> g_PTrustData;
 
 void trustutils::LoadTrustList()
 {
-    const auto rset = db::preparedStmt("SELECT "
-                                       "spell_list.spellid, mob_pools.poolid "
-                                       "FROM spell_list, mob_pools "
-                                       "WHERE spell_list.spellid >= 896 AND mob_pools.poolid = (spell_list.spellid + 5000) ORDER BY spell_list.spellid");
-
-    if (rset && rset->rowsCount())
+    for (uint16 spellId = 0; spellId < MAX_SPELL_ID; ++spellId)
     {
-        while (rset->next())
+        const auto* PSpell = spell::GetSpell(static_cast<xi::Spell>(spellId));
+        if (PSpell != nullptr && PSpell->getSpellGroup() == xi::SpellGroup::Trust)
         {
-            const auto trustSpellId = rset->get<uint32>(0);
-            BuildTrustData(trustSpellId);
+            BuildTrustData(spellId);
         }
     }
 }
@@ -238,7 +233,6 @@ void BuildTrustData(uint32 TrustID)
                                        "mob_pools.skill_list_id, "
                                        "mob_pools.modelSize, "
                                        "mob_pools.modelHitboxSize, "
-                                       "spell_list.spellid, "
                                        "mob_resistances.slash_sdt, mob_resistances.pierce_sdt, "
                                        "mob_resistances.h2h_sdt, mob_resistances.impact_sdt, "
                                        "mob_resistances.magical_sdt, "
@@ -255,12 +249,10 @@ void BuildTrustData(uint32 TrustID)
                                        "mob_resistances.poison_res_rank, mob_resistances.light_sleep_res_rank, "
                                        "mob_resistances.dark_sleep_res_rank, mob_resistances.blind_res_rank, "
                                        "mob_resistances.stun_res_rank, mob_resistances.gravity_res_rank "
-                                       "FROM spell_list, mob_pools, mob_resistances "
-                                       "WHERE spell_list.spellid = ? "
-                                       "AND (spell_list.spellid + 5000) = mob_pools.poolid "
-                                       "AND mob_pools.resist_id = mob_resistances.resist_id "
-                                       "ORDER BY spell_list.spellid",
-                                       TrustID);
+                                       "FROM mob_pools, mob_resistances "
+                                       "WHERE mob_pools.poolid = ? "
+                                       "AND mob_pools.resist_id = mob_resistances.resist_id",
+                                       TrustID + 5000);
 
     if (rset && rset->rowsCount())
     {
@@ -270,7 +262,7 @@ void BuildTrustData(uint32 TrustID)
 
             data->trustID = TrustID;
 
-            if (passiveTrustIDs.contains(static_cast<SpellID>(data->trustID)))
+            if (passiveTrustIDs.contains(static_cast<xi::Spell>(data->trustID)))
             {
                 data->isPassiveTrust = true;
             }
@@ -643,7 +635,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 }
                 // (a job spell with no scroll is a monster's copy, e.g. Diaga II; blue magic and summons have none)
                 const auto  group    = PListed->getSpellGroup();
-                const bool  noScroll = group != SPELLGROUP_BLUE && group != SPELLGROUP_SUMMONING &&
+                const bool  noScroll = group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning &&
                                       xi::items::lookup(static_cast<uint16>(0x1200 + static_cast<uint16>(entry.spellId))) == nullptr;
                 if ((jobOk && !noScroll) || noJob)
                 {
@@ -669,7 +661,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
 
         for (uint16 id = 1; id < MAX_SPELL_ID; ++id)
         {
-            CSpell* PSpell = spell::GetSpell(static_cast<SpellID>(id));
+            CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
             if (PSpell == nullptr)
             {
                 continue;
@@ -677,13 +669,13 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
 
             const auto group = PSpell->getSpellGroup();
             // (geomancy is in: Indi and Geo spells are learned from the job's own levels, only a GEO has them)
-            if (group == SPELLGROUP_TRUST || group == SPELLGROUP_SUMMONING)
+            if (group == xi::SpellGroup::Trust || group == xi::SpellGroup::Summoning)
             {
                 continue;
             }
 
             // FFXI Offline: blue magic only for a squad Blue Mage (main or sub job)
-            if (group == SPELLGROUP_BLUE && mainJob != xi::Job::BLU && subJob != xi::Job::BLU)
+            if (group == xi::SpellGroup::Blue && mainJob != xi::Job::BLU && subJob != xi::Job::BLU)
             {
                 continue;
             }
@@ -691,7 +683,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
             // (2026-11-18) a spell players learn comes on a scroll (item 4608 + spell id). One with no scroll item is a
             // monster's version that only shares the job levels in the data (wildthing: a RDM mate knew Diaga II).
             // Blue magic is learned from monsters, so it has no scrolls and is left alone.
-            if (group != SPELLGROUP_BLUE && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
+            if (group != xi::SpellGroup::Blue && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
             {
                 continue;
             }
@@ -704,10 +696,10 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
             }
 
             const bool alreadyListed = std::ranges::any_of(known->m_spellList, [&](const MobSpell_t& listed)
-                                                           { return listed.spellId == static_cast<SpellID>(id) && mainLevel >= listed.min_level && mainLevel <= listed.max_level; });
+                                                           { return listed.spellId == static_cast<xi::Spell>(id) && mainLevel >= listed.min_level && mainLevel <= listed.max_level; });
             if (!alreadyListed)
             {
-                known->AddSpell(static_cast<SpellID>(id), 0, 255);
+                known->AddSpell(static_cast<xi::Spell>(id), 0, 255);
             }
         }
 
@@ -739,7 +731,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
 
                 // (geomancy cannot be learned from a scroll in the squad window: a GEO keeps her Indi and Geo spells)
                 const auto* PKept   = spell::GetSpell(entry.spellId);
-                const bool  geomancy = PKept != nullptr && PKept->getSpellGroup() == SPELLGROUP_GEOMANCY;
+                const bool  geomancy = PKept != nullptr && PKept->getSpellGroup() == xi::SpellGroup::Geomancy;
                 const bool learned = std::ranges::find(spec->learnedSpells, static_cast<uint16>(entry.spellId)) != spec->learnedSpells.end();
                 if (at < 18 || at == 255 || learned || geomancy)
                 {
@@ -800,7 +792,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                     break;
                 }
 
-                auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<SpellID>(id)));
+                auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(static_cast<xi::Spell>(id)));
                 if (!PBlue || !knows(id) || PBlue->getJob(xi::Job::BLU) > bluLevel || std::ranges::find(set, PBlue) != set.end())
                 {
                     continue;
@@ -886,7 +878,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         if (PTrust->SpellContainer != nullptr)
         {
             PTrust->SpellContainer->ClearSpells();
-            std::set<SpellID> castable;
+            std::set<xi::Spell> castable;
             for (const auto& entry : known->m_spellList)
             {
                 if (mainLevel < entry.min_level || mainLevel > entry.max_level)
@@ -1314,38 +1306,39 @@ void LoadTrustStatsAndSkills(CTrustEntity* PTrust)
     controller->m_GambitsContainer->tp_select  = G_SELECT::RANDOM;
 
     auto skillList = battleutils::GetMobSkillList(PTrust->m_MobSkillList);
-    for (uint16 skill_id : skillList)
+    for (const auto mobSkill : skillList)
     {
+        const auto   skillId = std::to_underlying(mobSkill);
         TrustSkill_t skill;
-        if (skill_id <= 255) // Player WSs
+        if (skillId <= 255) // Player WSs
         {
-            CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skill_id);
+            CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(skillId);
             if (!PWeaponSkill)
             {
-                ShowWarning("LoadTrustStatsAndSkills: Error loading WeaponSkill id %d for trust %s", skill_id, PTrust->name);
+                ShowWarning("LoadTrustStatsAndSkills: Error loading WeaponSkill id %d for trust %s", skillId, PTrust->name);
                 break;
             }
 
             skill = TrustSkill_t{
                 G_REACTION::WS,
-                skill_id,
+                skillId,
                 PWeaponSkill->getPrimarySkillchain(),
                 PWeaponSkill->getSecondarySkillchain(),
                 PWeaponSkill->getTertiarySkillchain(),
-                battleutils::isValidSelfTargetWeaponskill(skill_id) ? xi::TargetType::Self : xi::TargetType::Enemy,
+                battleutils::isValidSelfTargetWeaponskill(skillId) ? xi::TargetType::Self : xi::TargetType::Enemy,
             };
         }
         else // MobSkills
         {
-            CMobSkill* PMobSkill = battleutils::GetMobSkill(skill_id);
+            CMobSkill* PMobSkill = battleutils::GetMobSkill(mobSkill);
             if (!PMobSkill)
             {
-                ShowWarning("LoadTrustStatsAndSkills: Error loading MobSkill id %d for trust %s", skill_id, PTrust->name);
+                ShowWarning("LoadTrustStatsAndSkills: Error loading MobSkill id %d for trust %s", skillId, PTrust->name);
                 break;
             }
             skill = {
                 G_REACTION::MS,
-                skill_id,
+                skillId,
                 PMobSkill->getPrimarySkillchain(),
                 PMobSkill->getSecondarySkillchain(),
                 PMobSkill->getTertiarySkillchain(),

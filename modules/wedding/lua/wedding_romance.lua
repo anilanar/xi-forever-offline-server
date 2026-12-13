@@ -218,6 +218,21 @@ end
 -----------------------------------
 -- partners: a squad mate of yours, out with you, or a bot player in your party
 -----------------------------------
+-- (2026-12-10, recruits) the partner record of a bot character that is this player's enlisted squad mate, or nil
+R.recruitMate = function(player, entity)
+    local rec = xi.recruits
+    if type(rec) ~= 'table' or type(rec.mateOf) ~= 'function' or type(rec.ownerOf) ~= 'function' then
+        return nil
+    end
+
+    local ok, mateId = pcall(rec.mateOf, entity:getID())
+    if not ok or not mateId or rec.ownerOf(entity:getID()) ~= player:getID() then
+        return nil
+    end
+
+    return { kind = 'mate', id = mateId, name = entity:getName(), key = 'M' .. mateId, entity = entity }
+end
+
 -- { kind = 'mate'|'bot', id, name, key, entity }
 local function partnerOf(player, entity)
     if entity == nil or entity:getID() == player:getID() then
@@ -235,6 +250,13 @@ local function partnerOf(player, entity)
     end
 
     if entity:isPC() and isBot(entity) then
+        -- (2026-12-10, recruits) an enlisted squad mate is out as a character, and is still that squad mate to you:
+        -- its affection, dates and marriage are the mate's (squad_recruits.lua)
+        local asMate = R.recruitMate(player, entity)
+        if asMate ~= nil then
+            return asMate
+        end
+
         return { kind = 'bot', id = entity:getID(), name = entity:getName(), key = 'B' .. entity:getID(), entity = entity }
     end
 
@@ -1005,7 +1027,8 @@ m:addOverride('xi.bots.onGift', function(bot, t)
         return
     end
 
-    local p = { kind = 'bot', id = bot:getID(), name = bot:getName(), key = 'B' .. bot:getID(), entity = bot }
+    -- (2026-12-10, recruits) a gift to an enlisted squad mate is a gift to that mate
+    local p = R.recruitMate(player, bot) or { kind = 'bot', id = bot:getID(), name = bot:getName(), key = 'B' .. bot:getID(), entity = bot }
     for _, row in ipairs(t.items) do
         if R.giftable(p, row.id) then
             R.gift(player, p, row.id)

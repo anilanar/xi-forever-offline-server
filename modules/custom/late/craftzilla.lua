@@ -103,20 +103,22 @@ CZ.worldOf = function(player)
 end
 
 -- (2026-12-04) and the crafting gear worn in the game, as the game counts it: WOOD..COOK (mods 128-135) on the skill a
--- recipe is measured against, the guild rings (SYNTH_ANTI_HQ_*, mods 144-151): +1% success and no HQ
-local MOD_CRAFT, MOD_RING = 128, 144
+-- recipe is measured against, the guild rings (SYNTH_ANTI_HQ_*, mods 144-151): +1% success and no HQ, and (2026-12-12)
+-- the Pankration skill rings (WOODWORKING_SKILLUP_RATE..COOKING_SKILLUP_RATE, mods 1223-1230): more skill-up chance
+local MOD_CRAFT, MOD_RING, MOD_SKILLUP = 128, 144, 1223
 local function modOf(player, id)
     local ok, v = pcall(function() return player:getMod(id) end)
     return ok and tonumber(v) or 0
 end
 
 CZ.skillsOf = function(player)
-    local s = { skill = {}, rank = {}, bonus = {}, ring = {} }
+    local s = { skill = {}, rank = {}, bonus = {}, ring = {}, up = {} }
     for c = 0, 7 do
         s.skill[c] = player:getCharSkillLevel(SKILL0 + c)
         s.rank[c] = player:getSkillRank(SKILL0 + c)
         s.bonus[c] = modOf(player, MOD_CRAFT + c)
         s.ring[c] = modOf(player, MOD_RING + c) ~= 0
+        s.up[c] = modOf(player, MOD_SKILLUP + c)
     end
 
     return s

@@ -2013,6 +2013,9 @@ void FishingSkillup(CCharEntity* PChar, uint8 catchLevel, uint8 successType)
     // Configuration multiplier.
     maxChance = maxChance * hardcoreutils::rate(PChar, "map.FISHING_SKILL_MULTIPLIER");
 
+    // (XI: Forever Offline, 2026-12-12, Pankration) the fishing skill ring: a percent more chance (+50 on the ring)
+    maxChance = maxChance * (100 + PChar->getMod(xi::Mod::FISHING_SKILLUP_RATE)) / 100;
+
     // Not in City bonus
     CZone* PZone = zoneutils::GetZone(PChar->getZone());
     if (!(PZone && (PZone->GetTypeMask() & xi::ZoneType::City) != xi::ZoneType::Unknown))

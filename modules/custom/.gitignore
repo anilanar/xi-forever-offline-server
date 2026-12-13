@@ -19,6 +19,7 @@ lua/squad_rulesets_data.lua.old
 lua/bots_config.lua
 lua/crowds_config.lua
 lua/squad_config.lua
+lua/perks_config.lua
 lua/storage_config.lua
 lua/quest_waits_config.lua
 lua/wyvern_colours_config.lua
@@ -49,3 +50,7 @@ lua/bots_coach_out.txt
 lua/bots_coach_state.lua
 lua/bots_coach_state.lua.tmp
 lua/bots_coach_state.lua.bad
+# the recruits of this world: which bot player belongs to which character (squad_recruits.lua writes it; personal)
+lua/squad_recruits_state.lua
+lua/squad_recruit_merits_sheet.txt
+lua/squad_recruit_merits_wishes.txt

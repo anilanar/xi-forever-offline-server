@@ -43,6 +43,7 @@
 #include <set>
 #include <utility>
 
+class CSpell;
 class CWeaponSkill;
 
 namespace gambits
@@ -70,6 +71,9 @@ enum class G_TARGET : uint16
     ENEMY_ADD                  = 15,
     // XI: Forever Offline (2026-12-03, Discord Zariyah): the party members with the role Healer (!squad partyrole, else White Mage)
     HEALER                     = 16,
+    // XI: Forever Offline (2026-12-13, Discord krazy): a knocked out party member to Raise (squad_fallen_target.h). PARTY_DEAD
+    // above stays as it is for the two trusts that use it
+    PARTY_FALLEN               = 17,
 };
 
 enum class G_LOGIC : uint16
@@ -469,6 +473,12 @@ public:
         m_Host->BeginTick(*this);
     }
 
+    // XI: Forever Offline (2026-12-12): a tick in which the owner's rules wait (it works on what its player asked for)
+    void HeldTick(const timer::time_point tick)
+    {
+        ResumeAttacksAfterSata(tick);
+    }
+
     // XI: Forever Offline (unified gambits): the real player the owner answers to (a trust's master)
     auto Master() const -> CCharEntity*
     {
@@ -521,6 +531,7 @@ private:
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
     // XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row (G_REACTION::WS)
     auto TryRuleWeaponSkill(const Action_t& action, bool dryRun = false, bool ignoreHold = false) -> bool;
+    auto RequestRuleAmmo(uint32 itemId) -> bool; // (Squadmates V2) the ammunition a ranged attack rule names is on (0 = the usual one)
     // XI: Forever Offline (owner, 2026-12-07: a squad Thief's Sneak / Trick Attack with a rule weapon skill) the squad SA/TA
     // pairing (gambits_sata.h) for a member whose weapon skills come by rules:
     //   GambitConditionsHold  the conditions of one rule hold now for its own target (Self, or the member's enemy)
@@ -546,19 +557,20 @@ private:
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
     // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
-    auto HigherAreaBuffElsewhere(SpellID spellId) const -> bool;
+    auto HigherAreaBuffElsewhere(xi::Spell spellId) const -> bool;
     // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)
     auto InCampOrRoaming(const CBattleEntity* PEntity) const -> bool;
     auto PartyHasTank() -> bool;
-    auto BestBurstSpell(CBattleEntity* target, uint32 maxTier = 0) -> Maybe<SpellID>; // XI: Forever Offline (job expansion): MB_ELEMENT; (F10) tier cap
-    auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<SpellID>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
+    auto BestBurstSpell(CBattleEntity* target, uint32 maxTier = 0) -> Maybe<xi::Spell>; // XI: Forever Offline (job expansion): MB_ELEMENT; (F10) tier cap
+    auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<xi::Spell>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
     // XI: Forever Offline (F21, 2026-11-27): the add for an ENEMY_ADD rule (squad_add_target.h), or nullptr
+    auto PickFallen(const CSpell* PSpell) -> std::vector<CBattleEntity*>; // (2026-12-13) the fallen members this spell can go on now
     auto PickAdds(float reach, bool allowAsleep = false, bool ignoreHolds = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
     // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
     // squad_smart.lua) for the candidates in order and returns the first one this member can cast now, or nothing
-    auto SquadPickSpell(CBattleEntity* target, uint32 arg) -> Maybe<SpellID>;
+    auto SquadPickSpell(CBattleEntity* target, uint32 arg) -> Maybe<xi::Spell>;
     auto HoldWeaponSkill(CBattleEntity* target) -> bool; // XI: Forever Offline (job expansion): squad SA/TA before a WS
     // XI: Forever Offline (2026-11-23, final batch, gambits_sata.h)
     auto SataOpeningStart(const CBattleEntity* target) const -> std::optional<timer::time_point>; // a tier-0 opening's start

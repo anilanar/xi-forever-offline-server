@@ -35,7 +35,7 @@
 // can go on its singer), so a spell this header calls "party" for its area is one the cast path already knows how to cast.
 //
 // Free of engine types so it can be unit tested on its own (src/test/tests/squad_spell_kind_tests.cpp); squad.cpp asserts that the
-// numbers below are the engine's (TARGETTYPE in battle_entity.h, SPELLAOE in spell.h).
+// numbers below are the engine's (TARGETTYPE in battle_entity.h, xi::SpellAoe in spell.h).
 namespace squad::spellkind
 {
 

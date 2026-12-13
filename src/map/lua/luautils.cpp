@@ -942,42 +942,42 @@ auto getSpellCachedFunction(CSpell* PSpell, std::string funcName) -> sol::functi
     std::string switchKey = "";
     switch (PSpell->getSpellGroup())
     {
-        case SPELLGROUP_WHITE:
+        case xi::SpellGroup::White:
         {
             switchKey = "white";
         }
         break;
-        case SPELLGROUP_BLACK:
+        case xi::SpellGroup::Black:
         {
             switchKey = "black";
         }
         break;
-        case SPELLGROUP_SONG:
+        case xi::SpellGroup::Song:
         {
             switchKey = "songs";
         }
         break;
-        case SPELLGROUP_NINJUTSU:
+        case xi::SpellGroup::Ninjutsu:
         {
             switchKey = "ninjutsu";
         }
         break;
-        case SPELLGROUP_SUMMONING:
+        case xi::SpellGroup::Summoning:
         {
             switchKey = "summoning";
         }
         break;
-        case SPELLGROUP_BLUE:
+        case xi::SpellGroup::Blue:
         {
             switchKey = "blue";
         }
         break;
-        case SPELLGROUP_GEOMANCY:
+        case xi::SpellGroup::Geomancy:
         {
             switchKey = "geomancy";
         }
         break;
-        case SPELLGROUP_TRUST:
+        case xi::SpellGroup::Trust:
         {
             switchKey = "trust";
         }
@@ -2563,8 +2563,9 @@ auto SpawnMob(uint32 mobid, const sol::object& arg2, const sol::object& arg3) ->
 
         if (arg3.is<uint32>())
         {
-            PMob->m_RespawnTime  = std::chrono::seconds(arg3.as<uint32>());
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(arg3.as<uint32>());
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {
@@ -3797,7 +3798,7 @@ void OnSpellInterrupted(CBattleEntity* PCaster, CSpell* PSpell)
     }
 }
 
-auto OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, Maybe<SpellID> startingSpellId) -> std::tuple<Maybe<SpellID>, Maybe<CBattleEntity*>>
+auto OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, Maybe<xi::Spell> startingSpellId) -> std::tuple<Maybe<xi::Spell>, Maybe<CBattleEntity*>>
 {
     TracyZoneScoped;
 
@@ -3841,7 +3842,7 @@ auto OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, Maybe<Spel
         }
     }
 
-    std::tuple<Maybe<SpellID>, Maybe<CBattleEntity*>> retVal = {};
+    std::tuple<Maybe<xi::Spell>, Maybe<CBattleEntity*>> retVal = {};
 
     if (result.get_type(0) == sol::type::number)
     {
@@ -3849,7 +3850,7 @@ auto OnMobSpellChoose(CBattleEntity* PCaster, CBattleEntity* PTarget, Maybe<Spel
 
         if (newSpellId >= 0)
         {
-            std::get<0>(retVal) = static_cast<SpellID>(newSpellId);
+            std::get<0>(retVal) = static_cast<xi::Spell>(newSpellId);
         }
     }
 
@@ -4738,36 +4739,35 @@ auto OnUseWeaponSkill(CBattleEntity* PChar, CBaseEntity* PMob, CWeaponSkill* wsk
     return std::make_tuple(dmg, tpHitsLanded, extraHitsLanded);
 }
 
-auto OnMobMobskillChoose(CBattleEntity* PMob, CBattleEntity* PTarget, uint16 chosenSkillId) -> uint16
+auto OnMobMobskillChoose(CBattleEntity* PMob, CBattleEntity* PTarget, const xi::MobSkill chosenSkill) -> xi::MobSkill
 {
     TracyZoneScoped;
 
     if (PMob == nullptr || PTarget == nullptr)
     {
-        return 0;
+        return xi::MobSkill::None;
     }
 
     sol::function onMobMobskillChoose = getEntityCachedFunction(PMob, "onMobMobskillChoose");
     if (!onMobMobskillChoose.valid())
     {
-        return 0;
+        return xi::MobSkill::None;
     }
 
-    auto result = onMobMobskillChoose(PMob, PTarget, chosenSkillId);
+    auto result = onMobMobskillChoose(PMob, PTarget, chosenSkill);
     if (!result.valid())
     {
         sol::error err = result;
         ShowError("luautils::onMobMobskillChoose: %s", err.what());
-        return 0;
+        return xi::MobSkill::None;
     }
 
-    uint16 retVal = result.get_type(0) == sol::type::number ? result.template get<uint16>(0) : 0;
-    if (retVal > 0)
+    if (result.get_type(0) != sol::type::number)
     {
-        return retVal;
+        return xi::MobSkill::None;
     }
 
-    return 0;
+    return static_cast<xi::MobSkill>(result.template get<uint16>(0));
 }
 
 auto OnMobWeaponSkill(CBaseEntity* PMob, CBaseEntity* PTarget, CMobSkill* PMobSkill, action_t* action) -> int32
@@ -6050,11 +6050,11 @@ auto GetAbility(uint16 id) -> CAbility*
     return ability::GetAbility(id);
 }
 
-auto GetSpell(uint16 id) -> CSpell*
+auto GetSpell(xi::Spell id) -> CSpell*
 {
     TracyZoneScoped;
 
-    return spell::GetSpell(static_cast<SpellID>(id));
+    return spell::GetSpell(id);
 }
 
 auto NearLocation(const sol::table& table, float radius, float theta) -> sol::table
@@ -6701,8 +6701,9 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
                             PZone->getName().c_str());
             }
 
-            PMob->m_RespawnTime  = std::chrono::seconds(respawn);
-            PMob->m_AllowRespawn = true;
+            PMob->m_RespawnTime        = std::chrono::seconds(respawn);
+            PMob->m_AllowRespawn       = true;
+            PMob->m_RespawnSetByScript = true; // (XI: Forever Offline) a script's own wait: left as it is (spawn_handler.cpp)
         }
         else
         {

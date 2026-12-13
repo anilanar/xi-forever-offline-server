@@ -1,0 +1,443 @@
+-- Squadmates V2 (2026-12-12): what you ask for in party chat. The real words and reading (squad_requests.lua, its data), the real
+-- custom/v2/requests.lua and the real request runner of bots.lua, against a small stand-in server: a clock, cast times, the 2.5 s
+-- pause after a spell, recasts, MP, interrupts. Its Gambits start a long song whenever GAMBIT_REQUEST_UNTIL lets them, as
+-- gambit_char_controller.cpp does.
+--   luajit test_v2_requests.lua <server root>
+local ROOT = assert(arg[1], 'usage: test_v2_requests.lua <server root>')
+local passed, failed = 0, 0
+local function check(c, l) if c then passed = passed + 1 else failed = failed + 1; io.write('FAIL: ', l, '\n') end end
+local realPrint = print
+print = function() end
+
+local now = 1000 -- seconds, with decimals
+os.time = function() return math.floor(now) end
+math.random = function(a) return a or 0 end
+
+local IDS = { CURE = 1, CURE_II = 2, CURE_III = 3, SNEAK = 137, INVISIBLE = 136, HASTE = 57, BLINK = 53, RAISE = 12, STONE = 159, REPOSE = 98,
+    PROTECTRA = 125, DISPEL = 260, SLEEP = 253, SLEEP_II = 259, SLOW = 56, STONESKIN = 54, PRISHE = 900 }
+local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
+local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
+xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = {}, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
+    animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
+    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46 }, effectFlag = { ERASABLE = 1 } }
+package.preload['modules/module_utils'] = function() return true end
+package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
+package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 } } }
+end
+
+local COST = { [1] = 8, [2] = 24, [3] = 46 }
+GetSpell = function(id)
+    return { getCastTime = function() return 1000 end, getMPCost = function() return COST[id] or 10 end, getLevel = function() return 1 end,
+        getRadius = function() return 10 end, getAoE = function() return 1 end,
+        getSpellFamily = function() return id == 57 and 13 or id end }
+end
+GetAbility = function(id) return { getRecastID = function() return id end } end
+SquadSpellIdByName = function(name) return IDS[name:upper()] end
+SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98 or id == 260 or id == 253 or id == 259 or id == 56) and 'enemy' or id == 53 and 'self' or 'party' end
+SquadSpellOnCaster = function(id) return id == 125 end
+
+local all, timers, casts, said = {}, {}, {}, {}
+local function entity(id, name, objType, job)
+    local e = { id = id, name = name, effects = {}, vars = {}, hpp = 50, mp = 500, spells = {}, recast = {}, pause = 0, dist = 5, job = job or 1, used = {} }
+    all[id] = e
+    function e:getID() return self.id end
+    function e:getName() return self.name end
+    function e:getPacketName() return self.name end
+    function e:getObjType() return objType end
+    function e:getMainJob() return self.job end
+    function e:getSubJob() return 0 end
+    function e:getMainLvl() return 75 end
+    function e:getSubLvl() return 37 end
+    function e:getMP() return self.mp end
+    function e:getHPP() return self.hpp end
+    function e:getZoneID() return 1 end
+    function e:isAlive() return not self.dead end
+    function e:isDead() return self.dead == true end
+    function e:isEngaged() return false end
+    function e:getAnimation() return 0 end
+    function e:checkDistance() return self.dist end
+    function e:hasSpell(s) return self.spells[s] == true end
+    function e:hasStatusEffect(x) return self.effects[x] == true end
+    function e:hasStatusEffectByFlag() return false end
+    function e:getLocalVar(k) return self.vars[k] or 0 end
+    function e:setLocalVar(k, v) self.vars[k] = v end
+    function e:getCharVar(k) return self.vars[k] or 0 end
+    function e:hasRecast(kind, r) return (self.recast[kind .. ':' .. r] or 0) > now end
+    function e:timer(ms, fn) timers[#timers + 1] = { at = now + ms / 1000, fn = fn, who = self } end
+    function e:getParty() return self.party end
+    function e:getPartyWithTrusts() return self.party end
+    function e:getCursorTarget() return self.target end
+    function e:getTarget() return self.fights end
+    function e:getNotorietyList() return self.foes or {} end
+    function e:getZone() return { getMobs = function() return self.near or {} end } end
+    function e:getCurrentAction() return self.casting and 30 or (self.ability or 0) > now and 6 or 16 end
+    return e
+end
+
+GetPlayerByID = function(id) return all[id] end
+GetMobByID = GetPlayerByID
+BotIsBot = function(id) return all[id].bot == true end
+BotStop, BotFollow, BotHeal, BotAttackOff = function() end, function() end, function() end, function() end
+local attacks = {}
+BotAttack = function(id, mob) attacks[#attacks + 1] = all[id].name .. '>' .. mob.name end
+local function startCast(e, id, target, seconds, own)
+    e.casting = { id = id, target = target, done = now + seconds }
+    casts[#casts + 1] = { who = e.name, id = id, target = target.name, at = now, own = own }
+end
+BotCast = function(id, spellId, target)
+    local e = all[id]
+    if not e.silenced and not e.casting and (e.ability or 0) <= now and now >= e.pause and not e:hasRecast(1, spellId) then
+        startCast(e, spellId, target, 2)
+    end
+
+    return true -- (the packet was valid: that is all the real one says)
+end
+BotAbilityNeedsEnemy = function(id) return id == 35 end
+BotAbility = function(id, ability, target)
+    local e = all[id]
+    if e.amnesia and not e.casting and now >= e.pause then
+        e.tries, e.ability = (e.tries or 0) + 1, now + 0.4 -- (the state begins, and is left at the next tick)
+        return true
+    end
+
+    if not e.casting and now >= e.pause and not e:hasRecast(2, ability) then
+        e.used[#e.used + 1] = { id = ability, at = now, on = target and target.name }
+        e.ability, e.recast['2:' .. ability] = now + 1, now + 60
+    end
+
+    return true
+end
+
+-- 0.1 s at a time
+local function run(seconds)
+    for _ = 1, seconds * 10 do
+        now = now + 0.1
+        for _, e in pairs(all) do
+            local c = e.casting
+            if c and now >= c.done then
+                e.casting, e.pause, e.recast['1:' .. c.id], e.mp = nil, now + 2.5, now + (c.id == 137 and 10 or 3), e.mp - 10
+                if e.fizzles and e.fizzles > 0 then
+                    e.fizzles = e.fizzles - 1
+                elseif LEAVES[c.id] then
+                    c.target.effects[LEAVES[c.id]] = true
+                end
+            elseif e.song and not c and now >= e.pause and e:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() then
+                startCast(e, 999, e, 8, true)
+            end
+        end
+
+        local due = {}
+        for i = #timers, 1, -1 do
+            if timers[i].at <= now then table.insert(due, 1, table.remove(timers, i)) end
+        end
+        for _, t in ipairs(due) do t.fn(t.who) end
+    end
+end
+
+-- ---------------------------------------------------------------- the real code
+local function load(rel) return assert(loadfile(ROOT .. '/modules/custom/' .. rel))() end
+load('lua/squad_requests.lua')
+load('v2/party.lua')
+local Q = load('v2/requests.lua')
+load('v2/words.lua')
+local file = assert(io.open(ROOT .. '/modules/custom/lua/bots.lua', 'rb'))
+local source = file:read('*a'):gsub('\r\n', '\n')
+file:close()
+local from = assert(source:find('local function requestCanCast', 1, true))
+local order = assert(source:find('xi.bots.partyOrder = function', from, true))
+local to = select(2, source:find('\nend\n', order, true))
+local state, talked = {}, 0
+xi.bots.isCasting = function(b) return b.casting ~= nil end
+xi.bots.partyMember = function(_, id) return all[id] end
+assert(loadstring('local state, chat, talk, MELEE_STOP, tele, teleOk = ...\n' .. source:sub(from, to)))(state, function(b, _, text)
+    said[#said + 1] = b.name .. ': ' .. text
+end, { onParty = function() talked = talked + 1 end }, 3, nil, false)
+
+local you, mira, lina, sten
+local function world()
+    all, timers, casts, said, talked = {}, {}, {}, {}, 0
+    now = now + 1000
+    for k in pairs(state) do state[k] = nil end
+    Q.pending, Q.waiting, Q.open, SQUAD_REQ.claims, SQUAD_REQ.lines = {}, {}, {}, {}, {}
+    you = entity(1, 'Tester', 1)
+    mira, lina, sten = entity(2, 'Mira', 1, 3), entity(3, 'Lina', 1, 5), entity(4, 'Sten', 1, 1)
+    for _, b in ipairs({ mira, lina, sten }) do
+        b.bot, state[b.id] = true, {}
+    end
+    for _, b in ipairs({ mira, lina }) do
+        for _, id in pairs(IDS) do b.spells[id] = true end
+    end
+    you.party = { you, mira, lina, sten }
+    for _, b in ipairs({ mira, lina, sten }) do b.party = you.party end
+end
+local function say(text) xi.bots.partyOrder(you, text) end
+local function asked() local out = {} for _, c in ipairs(casts) do if not c.own then out[#out + 1] = c end end return out end
+local function heard(part) for _, l in ipairs(said) do if l:find(part, 1, true) then return true end end return false end
+
+-- ---------------------------------------------------------------- words
+for _, line in ipairs({ 'invis', 'inv please', 'can you give me invis', 'Invisible' }) do
+    world() say(line) run(6)
+    check(#asked() == 1 and asked()[1].id == 136 and asked()[1].target == 'Tester', '"' .. line .. '": one Invisible on you')
+end
+for _, line in ipairs({ 'sneak and invis', 'sneak invis', 'stealth', 'invis and sneak me pls' }) do
+    world() say(line) run(15)
+    local c = asked()
+    check(#c == 2 and c[1].who == c[2].who and c[1].id ~= c[2].id and you.effects[71] and you.effects[69], '"' .. line .. '": both, one caster')
+    check(c[2] and c[2].at - c[1].at < 6, '"' .. line .. '": the second follows the pause, not the first one\'s recast')
+end
+world() say('we should sneak past the undead') run(5)
+check(#casts == 0 and talked == 1, 'conversation stays conversation')
+world() say('cure') run(5)
+check(asked()[1] and asked()[1].id == 3 and asked()[1].who == 'Mira', '"cure": the best tier, from the White Mage')
+world() say('cure 2') run(5)
+check(asked()[1] and asked()[1].id == 2, '"cure 2": that tier')
+world() mira.mp, lina.mp = 30, 30 say('cure') run(5)
+check(asked()[1] and asked()[1].id == 2, 'too little MP for the best tier: the next one')
+world() you.hpp = 100 say('cure') run(5)
+check(#casts == 0 and heard("you don't need cure"), 'not hurt: says so')
+world() you.effects[33] = true say('haste') run(5)
+check(#casts == 0 and heard('you already have haste'), 'already on: says so')
+world() say('raise') run(5)
+check(#casts == 0 and heard('nobody is down'), 'nobody down: says so')
+world() sten.dead = true say('rez') run(5)
+check(#asked() >= 1 and asked()[1].id == 12 and asked()[1].target == 'Sten', '"rez": the one who is down')
+world() say('blink') run(6)
+check(mira.effects[36] and lina.effects[36] and not you.effects[36] and #asked() == 2, '"blink": each on itself')
+world() say('Lina sneak') run(5)
+check(asked()[1] and asked()[1].who == 'Lina', 'a named one is the one asked')
+world() say('Sten sneak') run(5)
+check(#casts == 0 and heard("Sten: don't have sneak"), 'a named one that cannot: says so')
+world() you.vars.SQREQ_MORE_OFF = 1 say('invis') run(5)
+check(#casts == 0, '!sqreq more off: the old words only')
+world() you.vars.SQREQ_MORE_OFF = 1 say('sneak') run(5)
+check(#asked() == 1, '... and those still work')
+world() you.target = entity(9, 'Crab', 3) say('stone') run(5)
+check(#asked() == 1 and asked()[1].target == 'Crab', 'an attack spell goes on your target')
+world() say('Mira stone') run(5)
+check(#casts == 0 and heard('no enemy targeted'), 'no target: says so')
+
+-- ---------------------------------------------------------------- before the Gambits
+world() mira.song, lina.song = true, true
+say('sneak and invis') run(0.5)
+check(#asked() == 1 and asked()[1].at - now < 0.5, 'the cast starts at once')
+run(8)
+local who = asked()[1].who
+local between = 0
+for _, c in ipairs(casts) do between = between + (c.own and c.who == who and 1 or 0) end
+check(#asked() == 2 and between <= 1, 'no song of its own between the two')
+for i, c in ipairs(casts) do if c.own and c.who == who then check(c.at > asked()[2].at, 'its song comes after both') end end
+run(12)
+check(all[who == 'Mira' and 2 or 3]:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'then its own rules go on')
+
+world() mira.song = true lina.spells = {} run(1)
+check(mira.casting and mira.casting.id == 999, 'in the middle of a long song')
+local ends = mira.casting.done
+say('sneak') run(13)
+check(asked()[1] and asked()[1].at >= ends and asked()[1].at < ends + 3.1, 'the song is finished, then the request, before the next song')
+check(casts[2] and not casts[2].own and heard('right after this'), 'and it says it comes after this')
+
+world() mira.song = true run(1) say('cure') run(3)
+check(asked()[1] and asked()[1].who == 'Lina', 'a free one goes before a better one that is casting')
+world() mira.song = true run(1) say('Mira cure') run(14)
+check(asked()[1] and asked()[1].who == 'Mira', 'but the one you name is the one asked')
+
+world() say('sneak') say('sneak') run(1) say('snk') run(10)
+check(#asked() == 1, 'the same thing asked three times: one cast')
+world() mira.fizzles, lina.spells = 1, {} say('haste') run(12)
+check(#asked() == 2 and you.effects[33], 'an interrupted one is cast again')
+world() mira.fizzles, lina.spells = 99, {} say('haste') run(40)
+check(#asked() == 3 and heard("couldn't get haste off"), 'three casts that did not land: it gives up and says so')
+check(mira:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0 and state[2].requestBusy == nil, 'and is free again')
+world() mira.recast['1:57'], lina.spells = now + 500, {} say('haste') run(25)
+check(#casts == 0 and heard('not ready yet') and mira:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'a long recast: says so, and does not stand waiting')
+world() mira.song, lina.spells = true, {} say('protectra') run(15)
+check(asked()[1] and asked()[1].id == 125 and not casts[1].own, 'a spell around its caster goes first too')
+
+-- ---------------------------------------------------------------- abilities
+world() mira.song = true run(1)
+ends = mira.casting.done
+say('Mira 2hr') run(1)
+check(#mira.used == 0, 'a two-hour asked in the middle of a cast waits')
+mira.casting.done = now + 2 run(6)
+check(#mira.used == 1 and mira.used[1].id == 18, 'and is used once, right after it')
+check(not heard("can't do that"), 'with no refusal')
+world() mira.song = true run(1) mira.casting.done = now + 15 say('Mira 2hr') run(19)
+check(#mira.used == 1 and heard('right after this'), 'a cast of 15 s is waited out too')
+for i, c in ipairs(casts) do if i > 1 then check(c.at > mira.used[1].at, 'before its next song') end end
+world() mira.song = true say('Mira cure') say('Mira 2hr') run(9)
+local early = false
+for _, c in ipairs(casts) do early = early or (c.own and c.at < math.max(asked()[1].at, mira.used[1] and mira.used[1].at or 1e9)) end
+check(#mira.used == 1 and #asked() == 1 and not early, 'a spell and a two-hour asked together: both before its own rules')
+world() say('2 hour') run(3)
+check(#mira.used == 1, '"2 hour" is the two-hour')
+for _, line in ipairs({ '2hr', '2 hr', '2-hour', '2hour', 'two hour', 'Two Hours', '2 hours', '2hours', '2hrs', '2 hrs', 'two hrs', 'two-hour', 'twohour', '2h',
+                        'two hour ability', '2hr ability', 'Mira two hours', 'use your 2 hour please' }) do
+    world() say(line) run(3)
+    check(#mira.used == (line:find('your') and 0 or 1), '"' .. line .. '" (Discord blitz)')
+end
+for _, line in ipairs({ 'give me 2 hours', 'i need two hours', 'back in 2 hours', '2 hours left', 'two hours ago', 'we have 2hrs' }) do
+    world() say(line) run(3)
+    check(#mira.used == 0, '"' .. line .. '" is a time: talk')
+end
+world() say('all 2hr') run(3)
+check(#mira.used == 1 and #sten.used == 1 and sten.used[1].id == 16, '"all 2hr": everyone who can')
+world() sten.fights = you say('provoke') run(3)
+check(#sten.used == 1, '"provoke"')
+
+-- ---------------------------------------------------------------- the review of 2026-12-12
+world() lina.job, sten.fights = 1, you say('provoke') run(3)
+check(#sten.used == 1 and #lina.used == 0, '"provoke": the one that fights, not the first one')
+world() sten.fights, lina.job, lina.fights, lina.casting = you, 1, you, { id = 999, target = lina, done = now + 30 } say('provoke') run(3)
+check(#sten.used == 1 and #lina.used == 0, 'a free one before one that is busy')
+world() sten.fights, lina.job, lina.fights, lina.amnesia = you, 1, you, true say('provoke') run(14)
+check((lina.tries or 0) > 1 and #sten.used == 1, 'one the server refuses: the next one is asked')
+world() sten.fights, sten.amnesia = you, true say('Sten provoke') run(14)
+check(heard("can't do that right now") and sten:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'refused a tick later (Amnesia, too far): says so and lets go')
+
+local drop = Q.drop
+local function zone(b) -- (bots.lua startBrain: a new object, the old one's timers are gone)
+    for i = #timers, 1, -1 do if timers[i].who == b then table.remove(timers, i) end end
+    b.casting, b.vars, b.ability = nil, {}, 0
+    local st = state[b.id]
+    st.requestBusy, st.requestNext, st.requestUntil = nil, nil, nil
+    drop(b.id)
+end
+world() lina.spells = {} say('sneak and invis') run(1) zone(mira) casts = {} say('sneak and invis') run(15)
+check(#asked() == 2 and you.effects[71] and you.effects[69], 'it changed area in the middle: asked again, it does both at once')
+world() mira.casting = { id = 999, target = mira, done = now + 50 } say('Mira 2hr') run(1) zone(mira)
+say('Mira cure') run(6)
+check(mira:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, 'and nothing that was lost keeps its own rules waiting')
+check(source:find('requestBusy, st.requestNext, st.requestUntil = nil, nil, nil', 1, true) ~= nil and source:find('xi.v2.requests.drop(bot:getID())', 1, true) ~= nil,
+    'bots.lua does so when its brain starts')
+
+world() mira.silenced, lina.spells = true, {} say('protectra') run(12)
+check(#casts == 0 and heard("couldn't get protectra off") and mira:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() and state[2].requestBusy == nil,
+    'Protectra while silenced: says so within 12 s and lets go')
+world() mira.song, lina.spells = true, {} run(1) say('protectra') mira.mp = 5 run(15)
+check(heard('out of mp'), 'out of MP when its turn comes: says so')
+
+world() say('for 1 hour') say('1 hour') run(3)
+check(#mira.used == 0 and #sten.used == 0, '"1 hour" is no two-hour')
+world() say('for 2 hours') run(3)
+check(#mira.used == 0, '"for 2 hours" neither')
+world() lina.job = 6 say('sneak attack') run(4)
+check(#casts == 0 and #lina.used == 1 and lina.used[1].id == 44, '"sneak attack": the ability, not Sneak')
+world() say('sneak me') run(1)
+check(SQUAD_REQ.taken(you, 137, you), 'a Classic mate that waited to cast the same finds it taken')
+run(5)
+check(not SQUAD_REQ.taken(you, 137, you), 'and may be asked again when it is done')
+
+local gave = nil
+local plainMob = GetMobByID
+GetMobByID = function(_, instance) gave = instance end
+Q.mob({ getInstance = function() return 'arena' end }, 5)
+check(gave == 'arena', 'a monster in an instance is looked for there')
+GetMobByID = plainMob
+world() mira.song = true run(1) mira.casting.done = now + 100 say('Mira 2hr') run(62)
+check(#mira.used == 0 and heard("can't do that right now") and mira:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'never free: says so, and lets go')
+
+-- ---------------------------------------------------------------- one reading of a line (custom/v2/words.lua; Discord Crea: "/p dispel <t>")
+local crab, ouryu, rat
+local function fight()
+    world()
+    ouryu, crab, rat = entity(9, 'Ouryu', 3), entity(10, 'Tiny_Crab', 3), entity(11, 'Wild_Rat', 3)
+    you.target, sten.fights, mira.foes, you.near = ouryu, ouryu, { crab, ouryu }, { ouryu, crab, rat }
+    sten.foes, attacks = {}, {}
+end
+local function one(line, id, on, who)
+    fight() say(line) run(6)
+    local c = asked()
+    check(#c == 1 and c[1].id == id and c[1].target == on and (who == nil or c[1].who == who), '"' .. line .. '": one cast, on ' .. on)
+end
+for _, line in ipairs({ 'dispel', 'dispel Ouryu', 'dispel on Ouryu!', 'dispel it', 'Dispel him please', 'can you dispel', 'i need dispel', 'hey dispel that now' }) do
+    one(line, 260, 'Ouryu')
+end
+one('Lina dispel Ouryu', 260, 'Ouryu', 'Lina')
+one('Lina can you dispel it', 260, 'Ouryu', 'Lina')
+one('dispel Tiny Crab', 260, 'Tiny_Crab')
+one('dispel crab', 260, 'Tiny_Crab')
+one('sleep 2', 259, 'Ouryu')
+one('sleep 2 crab', 259, 'Tiny_Crab')
+one('sleep 1', 253, 'Ouryu')
+one('stone', 159, 'Ouryu')
+
+-- short forms (Discord Dexee)
+one('c1', 1, 'Tester')
+one('C2 please', 2, 'Tester')
+one('Lina c3 Sten', 3, 'Sten', 'Lina')
+one('cure2 me', 2, 'Tester')
+one('sleep2', 259, 'Ouryu')
+for _, line in ipairs({ 'sneak/invis', 'Sneak / Invis pls' }) do
+    fight() say(line) run(15)
+    check(#asked() == 2 and you.effects[71] and you.effects[69], '"' .. line .. '": both')
+end
+
+-- talk stays talk: no cast, no order, and the bots may talk back
+for _, line in ipairs({ 'sleep well everyone', 'slow down', 'go slow', 'dispel was late', 'stone is the best spell', 'nice dispel', 'dont dispel yet',
+    'i need to sleep', 'we will sleep now', 'stop using dispel', 'can we stop', 'stay safe', 'attack of the clones', 'follow the quest', 'on stone',
+    'dispel 2 times', 'Prishe', 'provoke is on recast', 'haste was good', 'ready?', 'c u', 'c4 is a bomb', 'vitamin c2' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #attacks == 0 and #said == 0 and talked == 1, '"' .. line .. '": talk')
+end
+
+-- a request that cannot be done is answered
+for line, answer in pairs({ ['haste Stne'] = 'did you mean Sten', ['sneak Ouryu'] = "sneak doesn't go on an enemy", ['cure Ouryu'] = "cure doesn't go on an enemy",
+    ['dispel Sten'] = 'dispel goes on an enemy, not on Sten', ['sleep me'] = 'not on you', ['dispel Wild Rat'] = "wild rat isn't fighting us",
+    ['dispel 2'] = 'there is no dispel 2', ['dispel Ouryuu'] = 'did you mean Ouryu', ['haste it'] = 'haste on who', ['provoke Sten'] = 'provoke goes on an enemy',
+    ['follow Sten'] = 'i only follow you' }) do
+    fight() say(line) run(6)
+    check(#casts == 0 and #sten.used == 0 and #said == 1 and heard(answer) and talked == 0, '"' .. line .. '": says why not, once')
+end
+world() say('dispel') run(3)
+check(#casts == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to dispel: says so, also when nobody was named')
+world() say('attack') run(3)
+check(#said == 1 and heard('no enemy targeted'), '"attack" with no enemy: says so, not "on it"')
+fight() you.target = nil say('dispel') run(6)
+check(asked()[1] and asked()[1].target == 'Ouryu', 'you target nothing: what the bots fight')
+fight() mira.spells, lina.spells = {}, {} say('dispel') run(3)
+check(#said == 1 and heard("don't have dispel"), 'nobody has it: one of them says so')
+fight() sten.job = 3 say('provoke') run(3)
+check(#said == 1 and heard('none of us can do provoke'), 'nobody can provoke: one of them says so')
+
+-- "cure him": the member you target, with the best tier
+fight() you.target = sten say('cure him') run(6)
+check(#asked() == 1 and asked()[1].id == 3 and asked()[1].target == 'Sten', '"cure him": the member you target')
+
+-- all
+fight() say('all stone') run(6)
+check(#asked() == 2 and asked()[1].who ~= asked()[2].who and asked()[1].target == 'Ouryu' and asked()[2].target == 'Ouryu' and #said == 1, '"all stone": both mages, one voice')
+fight() say('all dispel crab') run(6)
+check(#asked() == 2 and asked()[2].target == 'Tiny_Crab', '"all dispel crab"')
+
+-- abilities on a target
+for line, on in pairs({ ['provoke'] = 'Ouryu', ['provoke it'] = 'Ouryu', ['provoke Ouryu'] = 'Ouryu', ['Sten provoke crab please'] = 'Tiny_Crab' }) do
+    fight() say(line) run(4)
+    check(#sten.used == 1 and sten.used[1].id == 35 and sten.used[1].on == on, '"' .. line .. '": Provoke on ' .. on)
+end
+fight() you.target, sten.fights = crab, ouryu say('provoke') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Ouryu', '"provoke": what it fights goes before what you target')
+fight() you.target, sten.fights = crab, ouryu say('provoke it') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Tiny_Crab', '"provoke it": what you target')
+fight() sten.fights = nil say('provoke') run(4)
+check(#sten.used == 1 and sten.used[1].on == 'Ouryu', 'it fights nothing: what you target')
+
+-- orders
+fight() say('attack') run(3)
+check(#attacks == 3 and attacks[1] == 'Mira>Ouryu', '"attack": all, on your target')
+fight() say('Sten attack crab') run(3)
+check(#attacks == 1 and attacks[1] == 'Sten>Tiny_Crab', '"Sten attack crab": only that one, on that monster')
+fight() say('Mira stay here') run(3)
+check(state[2].mode == 'stay' and state[3].mode == nil, '"Mira stay here": only that one')
+fight() say('follow me please') run(3)
+check(state[2].mode == 'follow' and state[4].mode == 'follow', '"follow me please"')
+fight() say('stop attacking') run(3)
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"stop attacking": Defend the party does not send it back at once')
+say('attack')
+check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
+
+for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
+
+print = realPrint
+print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))
+os.exit(failed == 0 and 0 or 1)

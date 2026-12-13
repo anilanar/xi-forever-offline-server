@@ -169,6 +169,58 @@ do
     check(sq:find("squadpanel:cap3|", 1, true) ~= nil, 'the menu is told behindtank / foodforget / perjob on a cap3 line')
 end
 
+-- D10 (Discord Jaymz, "Avatars dismiss between fights on keep"): camp rest counts a Summoner's MP by its Between pulls choice
+section('D10: camp rest and an avatar out')
+do
+    local S = readAll(LUA .. '/squad_summoner.lua')
+    local a = assert(S:find('S.CAMP_REST_KEEP_MPP = 25', 1, true))
+    local b = assert(S:find('\nend\n', S:find('function S.campRestMpLow', a, true), true))
+    local avatar, between, byRules = true, 0, false
+    local Sx = { getSettings = function() return { between = between } end }
+    assert(load('local S, currentAvatar, petByRules = ...\n' .. S:sub(a, b + 4), '=campRestMpLow'))(Sx,
+        function() return avatar end, function() return byRules end)
+    local function smn(mp) return { getMaxMP = function() return 190 end, getMP = function() return mp end, getLocalVar = function() return 1 end } end
+    local master = {}
+    check(not Sx.campRestMpLow(smn(175), master), 'Keep: 175/190 right after a summon does not sit it down (Jaymz log)')
+    check(Sx.campRestMpLow(smn(40), master), 'Keep: below 25 % it rests')
+    between = 2
+    check(not Sx.campRestMpLow(smn(120), master) and Sx.campRestMpLow(smn(90), master), 'Release when MP < 50%: the 50 % line')
+    between = 1
+    check(Sx.campRestMpLow(smn(175), master), 'Release it: any missing MP, as before')
+    between, byRules = 1, true
+    check(not Sx.campRestMpLow(smn(175), master), 'pets in Gambits: kept, the 25 % line')
+    avatar, byRules = false, false
+    check(Sx.campRestMpLow(smn(189), master) and not Sx.campRestMpLow(smn(190), master), 'no avatar out: any missing MP, as before')
+    local sq = readAll(LUA .. '/squad.lua')
+    check(sq:find('pcall(xi.squad.summoner.campRestMpLow, mob, master)', 1, true) ~= nil, 'squad.lua camp rest asks it')
+
+    -- r102: the log line names the rest; sitting with you (/heal) uses the same line
+    local c = assert(S:find('function S.onRest(mob, why)', 1, true))
+    local d = assert(S:find('\nend\n', c, true))
+    local released, cancelled = nil, nil
+    local Sr = { release = function(_, why) released = why end }
+    assert(load('local S, currentAvatar, cancelIntent = ...\n' .. S:sub(c, d + 4), '=onRest'))(Sr,
+        function() return avatar end, function(_, _, why) cancelled = why end)
+    local m = { getMaster = function() return {} end }
+    avatar = true
+    Sr.onRest(m, 'camp')
+    check(released == 'resting: camp' and cancelled == 'resting', 'onRest: "released Carbuncle (resting: camp)"')
+    Sr.onRest(m)
+    check(released == 'resting', 'onRest without a why: "(resting)" as before')
+    released = nil
+    avatar = false
+    Sr.onRest(m, 'you rest')
+    check(released == nil, 'onRest: nothing released without an avatar')
+    local _, calls = sq:gsub('pcall%(xi%.squad%.summoner%.campRestMpLow, mob, master%)', '')
+    check(calls == 2, 'squad.lua asks campRestMpLow for camp rest and for sitting with you (2 calls, got ' .. calls .. ')')
+    check(sq:find("pcall(xi.squad.summoner.onRest, mob, restWhy)", 1, true) ~= nil
+        and sq:find("pcall(xi.squad.summoner.onRest, mob, 'in a fight')", 1, true) ~= nil
+        and sq:find("restWhy = 'camp'", 1, true) ~= nil and sq:find("local restWhy = 'you rest'", 1, true) ~= nil,
+        'squad.lua passes the rest it is: camp / you rest / idle / in a fight')
+    local _, sits = S:gsub("S%.onRest%(mob, 'sitting'%)", '')
+    check(sits == 2, "squad_summoner.lua: an already sitting mate logs 'sitting' (plan and idle tick)")
+end
+
 -- S6 for bots (the owner: "Ja ta med det"): bots.lua xi.bots.behindTankSpot / behindTankTurn, run from bots.lua itself
 do
     local src = readAll(LUA .. '/bots.lua')

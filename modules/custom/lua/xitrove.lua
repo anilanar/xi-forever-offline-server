@@ -34,6 +34,12 @@
 --   stat <scope> <reqid>                stat|reqid|found 0/1|op or -|rowId|slot|qty|left|rev
 --   void <scope> <reqid>                void|reqid|voided 0/1   (1: the request was never carried out and is now
 --                                       refused for good; 0: it was carried out - ask stat)
+--   (2026-12-10, Minx: "allow trove to see other bags") inv, put and bput take an optional LAST word, the container
+--   the stack is in: 0 inventory (the same as leaving it out), 5 Mog Satchel, 6 Mog Sack, 7 Mog Case (the C++ module's
+--   depositSource decides; any other number is err|badreq, a bag that is not open err|closed). An addon only sends it
+--   after "srcs" was answered; a server from before it answers err|badreq to "srcs" (and to a put with the word), so
+--   such an addon offers the inventory only.
+--   srcs                                srcs|<container>|<container>|...   the open bags a deposit may come from
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -193,10 +199,11 @@ local function call(answer, name, ...)
     return r
 end
 
--- the signature and the 24 extra bytes of the item in an inventory slot, as hex (read only; the item is not changed)
-local function slotInstance(player, slot)
+-- the signature and the 24 extra bytes of the item in an inventory slot (or a slot of `container`, a bag the C++
+-- module accepted), as hex (read only; the item is not changed)
+local function slotInstance(player, slot, container)
     local ok, sig, extra = pcall(function()
-        local item = player:getStorageItem(0, slot, 255)
+        local item = player:getStorageItem(container or 0, slot, 255)
         if item == nil then
             return '-', '-'
         end
@@ -405,16 +412,42 @@ ops.item = function(player, w, answer)
     end
 end
 
+-- the optional container word at w[at] (see "srcs" in the header): nil when there is none, false when it is malformed
+local function sourceWord(w, at)
+    if #w < at then
+        return nil
+    end
+
+    return number(w[at], 0, 255) or false
+end
+
 ops.inv = function(player, w, answer)
-    local slot = number(w[4], 1, 80)
-    if #w ~= 4 or slot == nil then
+    local slot, source = number(w[4], 1, 80), sourceWord(w, 5)
+    if (#w ~= 4 and #w ~= 5) or slot == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
-    local r = call(answer, 'XiTroveInvSlot', player, slot)
+    local r = call(answer, 'XiTroveInvSlot', player, slot, source)
     if r then
         answer.add('inv', r.slot, r.itemId, r.qty, r.stackSize, orDash(r.policy), bit01(r.canSplit), r.fp)
-        answer.add('invx', slotInstance(player, slot))
+        answer.add('invx', slotInstance(player, slot, source))
+    end
+end
+
+-- srcs: the open bags a deposit may come from besides the inventory (Mog Satchel 5, Sack 6, Case 7)
+ops.srcs = function(player, w, answer)
+    if #w ~= 3 or backend('XiTroveSources') == nil then
+        return answer.add('err', 'badreq', '-') -- (a C++ module from before it: like a server that does not know "srcs")
+    end
+
+    local r = call(answer, 'XiTroveSources', player)
+    if r then
+        local list = {}
+        for _, c in ipairs(r.sources or {}) do
+            list[#list + 1] = c
+        end
+
+        answer.add('srcs', (unpack or table.unpack)(list))
     end
 end
 
@@ -424,12 +457,12 @@ end
 
 ops.put = function(player, w, answer)
     local scope, id, slot, itemId = scopeWord(w[4]), reqid(w[5]), number(w[6], 1, 80), number(w[7], 1, 65534)
-    local qty, fp = number(w[8], 1, 4294967295), fingerprint(w[9])
-    if #w ~= 9 or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil then
+    local qty, fp, source = number(w[8], 1, 4294967295), fingerprint(w[9]), sourceWord(w, 10)
+    if (#w ~= 9 and #w ~= 10) or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
-    local r = call(answer, 'XiTrovePut', player, scope, id, slot, itemId, qty, fp)
+    local r = call(answer, 'XiTrovePut', player, scope, id, slot, itemId, qty, fp, source)
     if r then
         transferred(answer, 'put', id, r)
     end
@@ -504,7 +537,7 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- Squad bags (2026-12-03): every squad mate of the character has a bag of its own, stored by the C++ module beside the
--- trove (XiTroveBag*). A bag is named by the mate's SLOT in the squad (1-9), which is what the Squads menu shows; this
+-- trove (XiTroveBag*). A bag is named by the mate's SLOT in the squad (1-18), which is what the Squads menu shows; this
 -- file looks the mate up among the character's own mates (GetSquad) and hands its id on. Slot 0 is the trove.
 --   bags                                bag|slot|name|used|capacity  (one per mate), then bags|count|bag mode 0/1
 --   binfo <slot>                        binfo|slot|name|used|capacity|rev|bag mode 0/1
@@ -547,10 +580,41 @@ local function mateIn(player, slot)
     return nil
 end
 
--- the bag word of a request: 0 (the trove) or the id of the mate in that slot; nil = no such mate
+-- ---------------------------------------------------------------------------------------------------------------
+-- (2026-12-11) Recruits' own bags (recruit-bags-s1-plan-2026-12-11.md). At level 3 an enlisted squad mate's things are
+-- its own character's inventory and Mog Wardrobes (squad_recruits.lua R.bagOf names the character; xitrove.cpp
+-- XiTroveRecruit* reads and moves them, only while the character is offline: err|out). The window keeps the mate's
+-- slot: bag word 1-18 is then the recruit's bags. What did not fit in them stays in the mate's squad bag, which the
+-- window shows beside it as 100 + the mate's slot (101-118; listed while it holds anything). Unchanged answers.
+-- (2026-12-11, 18 squad slots) was 10 + the slot (11-19), which slots 10-18 now are; XITrove 0.5.4 knows 100.
+-- ---------------------------------------------------------------------------------------------------------------
+X.OVERFLOW = 100
+
+-- the highest squad slot (squad.lua MAX_SLOTS)
+local function maxSlot()
+    return tonumber(xi and xi.squad and xi.squad.MAX_SLOTS) or 18
+end
+
+-- the recruit character holding this mate's things, or nil (its squad bag does)
+local function recruitOf(player, mateId)
+    local avail = backend('XiTroveRecruitsAvailable')
+    local R = xi and xi.recruits
+    if avail == nil or not avail() or type(R) ~= 'table' or type(R.bagOf) ~= 'function' then
+        return nil
+    end
+
+    local ok, botId = pcall(R.bagOf, player:getID(), mateId)
+    return ok and tonumber(botId) or nil
+end
+X.recruitOf = recruitOf
+
+-- the bag word of a request: 0 (the trove), or the id of the mate in that slot, nil = no such mate.
+--   -> mate id, nil, its name, the slot, the recruit character's id (nil: the mate's squad bag)
+-- 101-118 are the squad bag of the mate in slot 1-18 (its recruit's overflow); 19-100 are no bag.
 local function bagOf(player, word, allowTrove)
-    local slot = number(word, allowTrove and 0 or 1, 9)
-    if slot == nil then
+    local top = maxSlot()
+    local slot = number(word, allowTrove and 0 or 1, X.OVERFLOW + top)
+    if slot == nil or (slot > top and slot <= X.OVERFLOW) then
         return nil, 'badreq'
     end
 
@@ -558,12 +622,13 @@ local function bagOf(player, word, allowTrove)
         return 0
     end
 
-    local id, name = mateIn(player, slot)
+    local overflow = slot > X.OVERFLOW
+    local id, name = mateIn(player, overflow and slot - X.OVERFLOW or slot)
     if id == nil then
         return nil, 'nomate'
     end
 
-    return id, nil, name, slot
+    return id, nil, name, slot, (not overflow) and recruitOf(player, id) or nil
 end
 
 local function bagsKnown(answer)
@@ -607,8 +672,26 @@ ops.bags = function(player, w, answer)
             return -- (refused: the err line is the whole answer)
         end
 
-        lines[#lines + 1] = { mate.slot, mate.name, r.used, r.capacity }
+        -- (2026-12-11) an enlisted mate's recruit: its own bags in its slot, its squad bag beside it while not empty
+        local bot = recruitOf(player, mate.id)
+        local own = bot and call(answer, 'XiTroveRecruitInfo', player, bot) or nil
+        if bot and own == nil then
+            return
+        end
+
+        if own then
+            lines[#lines + 1] = { mate.slot, mate.name, own.used, own.capacity }
+            if (tonumber(r.used) or 0) > 0 then
+                lines[#lines + 1] = { mate.slot + X.OVERFLOW, mate.name, r.used, r.capacity }
+            end
+        else
+            lines[#lines + 1] = { mate.slot, mate.name, r.used, r.capacity }
+        end
     end
+
+    table.sort(lines, function(a, b)
+        return a[1] < b[1]
+    end)
 
     for _, l in ipairs(lines) do
         answer.add('bag', l[1], l[2], l[3], l[4])
@@ -622,12 +705,12 @@ ops.binfo = function(player, w, answer)
         return #w ~= 4 and answer.add('err', 'badreq', '-') or nil
     end
 
-    local id, code, name, slot = bagOf(player, w[4], false)
+    local id, code, name, slot, bot = bagOf(player, w[4], false)
     if id == nil then
         return answer.add('err', code, '-')
     end
 
-    local r = call(answer, 'XiTroveBagInfo', player, id)
+    local r = bot and call(answer, 'XiTroveRecruitInfo', player, bot) or (not bot and call(answer, 'XiTroveBagInfo', player, id)) or nil
     if r then
         answer.add('binfo', slot, name, r.used, r.capacity, r.rev, bit01(bagMode(player)))
     end
@@ -648,12 +731,16 @@ ops.brows = function(player, w, answer)
         return answer.add('err', 'epoch', '-')
     end
 
-    local id, code = bagOf(player, w[5], false)
+    local id, code, _, _, bot = bagOf(player, w[5], false)
     if id == nil then
         return answer.add('err', code, '-')
     end
 
     X.bulk(answer, after, count, function(at, n)
+        if bot then
+            return call(answer, 'XiTroveRecruitPage', player, bot, at, n)
+        end
+
         return call(answer, 'XiTroveBagPage', player, id, at, n)
     end)
 end
@@ -668,12 +755,18 @@ ops.bitem = function(player, w, answer)
         return
     end
 
-    local id, code = bagOf(player, w[4], false)
+    local id, code, _, _, bot = bagOf(player, w[4], false)
     if id == nil then
         return answer.add('err', code, '-')
     end
 
-    local r = call(answer, 'XiTroveBagItem', player, id, row)
+    local r = nil
+    if bot then
+        r = call(answer, 'XiTroveRecruitItem', player, bot, row)
+    else
+        r = call(answer, 'XiTroveBagItem', player, id, row)
+    end
+
     if r then
         local flags = flag(r.rare, 'r') .. flag(r.ex, 'e') .. flag(r.unknown, 'u') .. flag(r.corrupt, 'c')
         answer.add('item', r.id, r.itemId, r.qty, orDash(r.stackSize), orDash(r.policy), orDash(flags), orDash(r.fp))
@@ -684,8 +777,8 @@ end
 
 ops.bput = function(player, w, answer)
     local scope, id, slot, itemId = scopeWord(w[4]), reqid(w[5]), number(w[7], 1, 80), number(w[8], 1, 65534)
-    local qty, fp = number(w[9], 1, 4294967295), fingerprint(w[10])
-    if #w ~= 10 or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil then
+    local qty, fp, source = number(w[9], 1, 4294967295), fingerprint(w[10]), sourceWord(w, 11)
+    if (#w ~= 10 and #w ~= 11) or scope == nil or id == nil or slot == nil or itemId == nil or qty == nil or fp == nil or source == false then
         return answer.add('err', 'badreq', '-')
     end
 
@@ -693,12 +786,18 @@ ops.bput = function(player, w, answer)
         return
     end
 
-    local mate, code = bagOf(player, w[6], false)
+    local mate, code, _, _, bot = bagOf(player, w[6], false)
     if mate == nil then
         return answer.add('err', code, '-')
     end
 
-    local r = call(answer, 'XiTroveBagPut', player, mate, scope, id, slot, itemId, qty, fp)
+    local r = nil
+    if bot then
+        r = call(answer, 'XiTroveRecruitPut', player, bot, scope, id, slot, itemId, qty, fp, source)
+    else
+        r = call(answer, 'XiTroveBagPut', player, mate, scope, id, slot, itemId, qty, fp, source)
+    end
+
     if r then
         transferred(answer, 'bput', id, r)
     end
@@ -751,16 +850,24 @@ ops.btake = function(player, w, answer)
         return
     end
 
-    local mate, code = bagOf(player, w[6], false)
+    local mate, code, _, _, bot = bagOf(player, w[6], false)
     if mate == nil then
         return answer.add('err', code, '-')
     end
 
-    if wornBlocks(player, mate, itemId, qty) then
+    -- (a recruit's own bags: it is offline, and a piece it wears comes off with the take; it is dressed again from what
+    -- it has at its next log in)
+    if not bot and wornBlocks(player, mate, itemId, qty) then
         return answer.add('err', 'worn', '-')
     end
 
-    local r = call(answer, 'XiTroveBagTake', player, mate, scope, id, row, itemId, qty)
+    local r = nil
+    if bot then
+        r = call(answer, 'XiTroveRecruitTake', player, bot, scope, id, row, itemId, qty)
+    else
+        r = call(answer, 'XiTroveBagTake', player, mate, scope, id, row, itemId, qty)
+    end
+
     if r then
         transferred(answer, 'btake', id, r)
     end
@@ -777,10 +884,26 @@ ops.bmove = function(player, w, answer)
         return
     end
 
-    local from, codeFrom = bagOf(player, w[6], true)
-    local to, codeTo = bagOf(player, w[7], true)
+    local from, codeFrom, _, _, botFrom = bagOf(player, w[6], true)
+    local to, codeTo, _, _, botTo = bagOf(player, w[7], true)
     if from == nil or to == nil then
         return answer.add('err', codeFrom or codeTo, '-')
+    end
+
+    -- (2026-12-11) a recruit's own bags and the trove or a squad bag (its own overflow too); never two recruits
+    if botFrom and botTo then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    if botFrom or botTo then
+        -- (dir: 'in' = into the recruit's bags, 'out' = out of them; then the other place: a mate's squad bag, 0 the trove)
+        local r = call(answer, 'XiTroveRecruitMove', player, botFrom or botTo, scope, id, botFrom and 'out' or 'in',
+            botFrom and to or from, row, itemId, qty)
+        if r then
+            transferred(answer, 'bmove', id, r)
+        end
+
+        return
     end
 
     if from == to then

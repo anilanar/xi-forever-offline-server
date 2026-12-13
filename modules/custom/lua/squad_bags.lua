@@ -90,6 +90,36 @@ function B.stock(owner, mateId)
         order[#order + 1] = one.item
     end
 
+    -- (2026-12-11, recruits' bags) an enlisted mate at level 3 carries its things in its character's own bags
+    -- (squad_recruits.lua R.bagOf): those count too, first (what the Gear view offers it, what it wears)
+    local R = xi and xi.recruits
+    local own = backend('XiTroveRecruitStock')
+    if own and type(R) == 'table' and type(R.bagOf) == 'function' then
+        local okB, botId = pcall(R.bagOf, owner:getID(), mateId)
+        local okS, s = false, nil
+        if okB and botId then
+            okS, s = pcall(own, owner, botId)
+        end
+
+        if okS and type(s) == 'table' and s.ok == true then
+            local merged, seen = {}, {}
+            for _, one in ipairs(s.items or {}) do
+                have[one.item] = (have[one.item] or 0) + one.qty
+                if not seen[one.item] then
+                    seen[one.item], merged[#merged + 1] = true, one.item
+                end
+            end
+
+            for _, item in ipairs(order) do
+                if not seen[item] then
+                    seen[item], merged[#merged + 1] = true, item
+                end
+            end
+
+            order = merged
+        end
+    end
+
     return have, order
 end
 

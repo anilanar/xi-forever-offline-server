@@ -182,6 +182,7 @@ values:
   albatross_ring_effect: 153 # adds 30 seconds to mini - game time
   pelican_ring_effect:   154 # adds extra skillup roll for fishing
   fishing_skill_gain:    155 # food for fishing skill ups
+  fishing_skillup_rate:  1231 # % more fishing skill-up chance (XI: Forever Offline, the Pankration skill ring)
   # Chocobo riding, raising and digging
   dig_bypass_fatigue:     1074 # Chocobo digging modifier found in "Blue Race Silks". Modifier works as a direct percent.
   dig_rare_ability:       1133 # Chocobo digging modifier found in "Black Chocobo Suit" and "Denim Pants +1".
@@ -583,6 +584,7 @@ values:
   sengikori_bonus:          1090 # additive % increase to Sengikori
   hasso_zanshin_bonus:      1187 # Enables Hasso to occasionally trigger Zanshin after landing normal attacks
   seigan_counter_bonus:     1188 # Enables Seigan counter bonus based on Zanshin rate
+  zanshin_cap:               378 # Hasso Zanshin and Seigan counters use (25 + this)% of the Zanshin rate
   # Ninja
   utsusemi:               307 # Everyone's favorite --tracks shadows.
   utsusemi_bonus:         900 # Extra shadows from gear
@@ -647,6 +649,7 @@ values:
   enhances_burst_affinity: 1139 # Increases WSC bonus on spells cast with Burst Affinity (percent)
   enhances_chain_affinity: 1140 # TODO: Increases WSC bonus on spells cast with Chain Affinity (base damage +)
   blue_magic_recast:       1147 # Recast time for blue magic spells (percent, usually negative)
+  azure_lore_chain_burst:  1222 # Enables skillchains and magic bursts with blue magic (Azure Lore)
   # Corsair
   exp_bonus:               382
   roll_range:              528 # Additional range for COR roll abilities.
@@ -930,6 +933,7 @@ values:
   ebullience_amount:             569 # Bonus amount added to Ebullience effect
   aquaveil_count:                832 # Modifies the amount of hits that Aquaveil absorbs before being removed
   enh_magic_duration:            890 # Enhancing Magic Duration increase %
+  enh_magic_duration_rcvd:      1221 # Received Enhancing Magic Duration increase %
   enhances_coursers_roll:        891 # Courser's Roll Bonus % chance
   enhances_casters_roll:         892 # Caster's Roll Bonus % chance
   enhances_blitzers_roll:        893 # Blitzer's Roll Bonus % chance
@@ -949,6 +953,14 @@ values:
   synth_success_rate_alchemy:       1104 # Success rate bonus (percent) for Alchemy, specifically.
   synth_success_rate_cooking:       1105 # Success rate bonus (percent) for Cooking, specifically.
   synth_skill_gain:                  852 # Synthesis skill gain rate
+  woodworking_skillup_rate:          1223 # % more Woodworking skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  smithing_skillup_rate:             1224 # % more Smithing skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  goldsmithing_skillup_rate:         1225 # % more Goldsmithing skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  clothcraft_skillup_rate:           1226 # % more Clothcraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  leathercraft_skillup_rate:         1227 # % more Leathercraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  bonecraft_skillup_rate:            1228 # % more Bonecraft skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  alchemy_skillup_rate:              1229 # % more Alchemy skill-up chance (XI: Forever Offline, the Pankration skill ring)
+  cooking_skillup_rate:              1230 # % more Cooking skill-up chance (XI: Forever Offline, the Pankration skill ring)
   synth_speed_woodworking:          1106 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
   synth_speed_smithing:             1107 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
   synth_speed_goldsmithing:         1108 # Escutcheon (Phase 3 & 4). Bonus to synth speed (Makes process faster. Assuming miliseconds)
@@ -1282,4 +1294,4 @@ values:
 
   # The spares take care of finding the next ID to use so long as we don't forget to list IDs that have been freed up by refactoring.
   # 570 through 825 used by WS DMG mods these are not spares.
-  # SPARE IDs: 1221 and onward, 378
+  # SPARE IDs: 1232 and onward

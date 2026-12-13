@@ -31,6 +31,9 @@
 
 enum class ActionReactKind : uint8_t;
 enum class ActionProcSkillChain : uint8_t;
+enum class ActionCategory : uint8_t;
+#include "data/enums/element.h"
+#include "data/enums/mob_skill.h"
 #include "data/enums/weather.h"
 class CMobEntity;
 class CAbility;
@@ -87,19 +90,6 @@ enum SPIKES
     RETALIATION    = 63
 };
 
-enum ELEMENT
-{
-    ELEMENT_NONE    = 0,
-    ELEMENT_FIRE    = 1,
-    ELEMENT_ICE     = 2,
-    ELEMENT_WIND    = 3,
-    ELEMENT_EARTH   = 4,
-    ELEMENT_THUNDER = 5,
-    ELEMENT_WATER   = 6,
-    ELEMENT_LIGHT   = 7,
-    ELEMENT_DARK    = 8
-};
-
 namespace battleutils
 {
 
@@ -110,7 +100,7 @@ void LoadPetSkillsList();
 
 [[nodiscard]] auto GetEcosystemStrongAgainst(xi::Ecosystem ecosystem) -> xi::Ecosystem;
 
-auto CheckMultiHits(CBattleEntity* PEntity, CItemWeapon* PWeapon) -> uint8;
+auto GetCappedZanshinRate(CBattleEntity* PEntity) -> uint16;
 
 auto getHitCount(uint8 hits) -> uint8;
 
@@ -123,11 +113,12 @@ auto GetMaxSkill(xi::SkillType SkillID, xi::Job JobID, uint8 level) -> uint16;
 auto GetMaxSkill(uint8 rank, uint8 level) -> uint16;
 
 auto GetWeaponSkill(uint16 WSkillID) -> CWeaponSkill*;
-auto GetMobSkill(uint16 SkillID) -> CMobSkill*;
+auto GetMobSkill(xi::MobSkill skillId) -> CMobSkill*;
 auto GetPetSkill(uint16 SkillID) -> CPetSkill*;
 
 auto GetWeaponSkills(uint8 skill) -> const std::list<CWeaponSkill*>&;
-auto GetMobSkillList(uint16 ListID) -> const std::vector<uint16>&;
+auto GetMobSkillList(uint16 listId) -> const std::vector<xi::MobSkill>&;
+auto GetAnimationLock(ActionCategory category, uint16 animation) -> Maybe<timer::duration>;
 
 void FreeWeaponSkillsList();
 void FreeMobSkillList();
@@ -137,8 +128,7 @@ auto GetSkillChainEffect(const CBattleEntity* PDefender, uint8 primary, uint8 se
 auto FormSkillchain(const std::list<xi::SkillchainType>& resonance, const std::list<xi::SkillchainType>& skill) -> xi::SkillchainType;
 auto GetSkillchainTier(xi::SkillchainType skillchain) -> uint8;
 auto GetSkillchainSubeffect(xi::SkillchainType skillchain) -> ActionProcSkillChain;
-auto GetSkillchainMinimumResistance(xi::SkillchainType element, CBattleEntity* PDefender, ELEMENT& appliedEle) -> int16;
-auto GetSkillchainMagicElement(xi::SkillchainType skillchain) -> std::vector<ELEMENT>;
+auto GetSkillchainMagicElement(xi::SkillchainType skillchain) -> std::vector<xi::Element>;
 
 auto IsParalyzed(CBattleEntity* PAttacker) -> bool;
 auto IsAbsorbByShadow(CBattleEntity* PDefender, CBattleEntity* PAttacker) -> bool;
@@ -218,7 +208,7 @@ void DirtyExp(CBattleEntity* PDefender, CBattleEntity* PAttacker);
 void RelinquishClaim(CCharEntity* PDefender);
 void ForceDeaggro(CMobEntity* PAttacker, CBattleEntity* PDefender);
 
-auto MagicDmgTaken(CBattleEntity* PDefender, int32 damage, ELEMENT element) -> int32;
+auto MagicDmgTaken(CBattleEntity* PDefender, int32 damage, xi::Element element) -> int32;
 auto PhysicalDmgTaken(CBattleEntity* PDefender, int32 damage, xi::DamageType damageType, bool IsCovered = false) -> int32;
 auto RangedDmgTaken(CBattleEntity* PDefender, int32 damage, xi::DamageType damageType, bool IsCovered = false) -> int32;
 auto CheckAndApplyDamageCap(int32 damage, CBattleEntity* PDefender) -> int32;
@@ -248,10 +238,10 @@ auto HandleTranquilHeart(CBattleEntity* PEntity) -> float;
 
 void assistTarget(CCharEntity* PChar, uint16 TargID);
 
-auto GetDayElement() -> ELEMENT;
+auto GetDayElement() -> xi::Element;
 auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar) -> xi::Weather;
 auto GetWeather(CBattleEntity* PEntity, bool ignoreScholar, xi::Weather zoneWeather) -> xi::Weather;
-auto WeatherMatchesElement(xi::Weather weather, uint8 element) -> bool;
+auto WeatherMatchesElement(xi::Weather weather, xi::Element element) -> bool;
 void DrawIn(CBattleEntity* PTarget, position_t pos, float offset, float degrees);
 // (XI: Forever Offline, 2026-11-30) the caster may be a squad mate too (a squad Corsair); its merits are its owner's
 void DoWildCardToEntity(CBattleEntity* PCaster, CBattleEntity* PTarget, uint8 roll);
@@ -268,6 +258,7 @@ auto CalculateSpellRecastTime(CBattleEntity*, CSpell*) -> timer::duration;
 auto CanAffordSpell(CBattleEntity* PEntity, CSpell* PSpell, uint8 flags = 0) -> bool;
 auto CalculateWeaponSkillTP(CBattleEntity*, CWeaponSkill*, int16) -> int16;
 auto RemoveAmmo(CCharEntity*, int quantity = 1) -> bool;
+auto HasFreeSupplies(const CBattleEntity* PEntity) -> bool;        // XI: Forever Offline (Squadmates V2): a squad mate's body whose ammunition, ninja tools and cards are not used up
 // (XI: Forever Offline, 2026-12-03, squad bags level 3, D4) a squad mate's ammo out of its own bag
 auto SquadAmmoCounted(CBattleEntity* PEntity) -> bool;            // is this a squad mate whose shots use up bag ammo now?
 auto SquadAmmoLeft(CBattleEntity* PEntity) -> uint32;             // how many it has left (only when counted)
@@ -283,7 +274,7 @@ auto GetScaledItemModifier(CBattleEntity*, CItemEquipment*, xi::Mod, bool isDele
 auto GetSpikesDamageType(ActionReactKind spikesType) -> xi::DamageType;
 auto GetEnspellDamageType(ENSPELL enspellType) -> xi::DamageType;
 auto GetRuneEnhancementDamageType(xi::StatusEffect runeEffect) -> xi::DamageType;
-auto GetRuneEnhancementElement(xi::StatusEffect runeEffect) -> ELEMENT;
+auto GetRuneEnhancementElement(xi::StatusEffect runeEffect) -> xi::Element;
 
 auto GetCoverAbilityUser(CBattleEntity* PCoverAbilityTarget, CBattleEntity* PMob) -> CBattleEntity*;
 auto IsMagicCovered(CCharEntity* PCoverAbilityUser) -> bool;

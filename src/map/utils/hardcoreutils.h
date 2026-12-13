@@ -62,10 +62,33 @@ namespace hardcoreutils
         return cleanMode(charutils::FetchCharVar(charId, ModeVar).first);
     }
 
+    // (2026-12-10, Hurami: "for hardcore we will just allow them to party with bots now") A bot player, and so a
+    // recruit, parties with anyone, Steel and Silver included: the callers of canGroup leave bot players out. Bot
+    // ACCOUNTS start at 21000000 and bot CHARACTERS use 16000000-16777215 (modules/custom/cpp/bots.cpp BotAccBase,
+    // BotCharBase, BotCharEnd).
+    inline auto isBotPlayer(const CCharEntity* PChar) -> bool
+    {
+        return PChar != nullptr && PChar->accid >= 21000000;
+    }
+
+    // the same for a character that may not be loaded in this zone
+    inline auto isBotPlayerId(uint32 charId) -> bool
+    {
+        return charId >= 16000000 && charId < 0x01000000;
+    }
+
     // Iron parties with anyone; Steel and Silver only with other hardcore characters (Iron, Steel, Silver) and with
-    // Randomized characters, who may join anyone. Bot players have no mode, so they never join a Steel or Silver party.
+    // Randomized characters, who may join anyone. Bot players have no mode: they are left out before this is asked
+    // (isBotPlayer above).
     inline auto canGroup(int32 a, int32 b) -> bool
     {
+        // (2026-12-10, Hurami: "a bug, Randomized can party with anyone") 4 = Randomized is not a hardcore mode. The
+        // Steel and Silver rule below caught it too (4 >= 2) and kept it away from normal characters.
+        if (a == 4 || b == 4)
+        {
+            return true;
+        }
+
         if (a >= 2 || b >= 2)
         {
             return a > 0 && b > 0;

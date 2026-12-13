@@ -1,0 +1,21 @@
+# Squadmates V1 (squad mates as Trusts): the closed parts (Squadmates V2 design, section 4.1).
+#
+# V1 stays as it is while V2 grows. Allowed changes here: serious bugs only (a crash, lost items, exp or data, a squad mate
+# that gets stuck or cannot be used, an exploit) and whatever a Phoenix update needs to compile. Small fixes and new
+# features go into V2. A change here is fine when it is a decision: tools/ci/v1_closed_check.py names every one on a PR.
+#
+#   file <path>     the whole file is closed
+#   marked <path>   only the parts between "V1 BEGIN" and "V1 END" lines (-- in Lua, // in C++) are closed; the rest of
+#                   the file is shared (menus, commands, party services: design section 4.3)
+#
+# A behaviour script that only serves V1 is added as "file" once V2 has its own copy of it.
+
+file src/map/ai/controllers/trust_controller.cpp
+file src/map/ai/controllers/trust_controller.h
+file src/map/entities/trust_entity.cpp
+file src/map/entities/trust_entity.h
+file src/map/utils/trustutils.cpp
+file src/map/utils/trustutils.h
+
+marked modules/custom/lua/squad.lua
+marked modules/custom/cpp/squad.cpp

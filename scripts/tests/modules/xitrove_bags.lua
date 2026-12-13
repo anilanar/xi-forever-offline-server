@@ -643,7 +643,14 @@ describe('Module: xitrove squad bags', function()
             assert(ask(p, string.format('2 tagak brows %s 0 0 200', scope))[1][1] == 'badreq', 'slot 0 is not a bag')
             assert(ask(p, string.format('2 tagal bmove %s %s 0 0 %d %d 1', scope, newReqId(), row, item.ECHO_DROPS))[1][1] == 'badreq', 'the same place twice')
             assert(ask(p, string.format('2 tagam brows %s 3 0 200', 'ffffffffffffffff'))[1][1] == 'epoch', 'another scope')
-            assert(ask(p, '2 tagan binfo 12')[1][1] == 'badreq' and ask(p, '2 tagao bags extra')[1][1] == 'badreq', 'malformed')
+            assert(ask(p, '2 tagan binfo 20')[1][1] == 'badreq' and ask(p, '2 tagao bags extra')[1][1] == 'badreq', 'malformed')
+            -- (2026-12-11, 18 squad slots) 1-18 mates' slots; 101-118 the squad bag of the mate in slot n - 100 (beside an
+            -- enlisted mate's own bags); 19-100 and 119+ are no bag
+            assert(ask(p, '2 tagap binfo 12')[1][1] == 'nomate' and ask(p, '2 tagaq binfo 112')[1][1] == 'nomate', 'slots 12 and 112: no mate')
+            assert(ask(p, '2 tagas binfo 19')[1][1] == 'badreq' and ask(p, '2 tagat binfo 100')[1][1] == 'badreq'
+                and ask(p, '2 tagau binfo 119')[1][1] == 'badreq', 'slots 19, 100 and 119')
+            local ov = ask(p, '2 tagar binfo 103')[1]
+            assert(ov.kind == 'binfo' and ov[1] == '103' and ov[3] == '0' and ov[4] == '150', 'slot 103: the squad bag of the mate in slot 3')
             assert(state(p, accid) == before, 'a refusal changed something')
         end)
 

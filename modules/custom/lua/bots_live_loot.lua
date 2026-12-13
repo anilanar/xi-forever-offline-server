@@ -50,6 +50,7 @@
 -- Logs: "[bots-live] loot: ..." (decisions), "[bots] inventory: ... trashed ... to make room for ..." and bots.cpp's
 -- "[bots-loot] <Bot> lots on item N (pool slot S)".
 -----------------------------------
+require('modules/custom/v2/member') -- (Squadmates V2 step 3) xi.v2.member: control and perks
 local L = require('modules/custom/lua/bots_live')
 
 -- (2026-12-02 test plan) the timing probe (bots_live.lua L.timed), or a plain pcall without it
@@ -521,7 +522,12 @@ local function readPool(bot, cover)
 
         if okId and id then
             view.key = math.min(view.key, id)
-            if isBot(id) then
+            -- (Squadmates V2 step 3) asked as the perk "takes no share of gil and drops" (design 3.3)
+            if xi.v2 and xi.v2.member and xi.v2.member.perk(id, 'noShare') then
+                -- (2026-12-10, recruits stage 3) a recruit takes no loot: it is neither one of the bots that may want a
+                -- drop nor a player they wait for. squad_recruits.lua passes everything for it.
+                view.recruits = (view.recruits or 0) + 1
+            elseif isBot(id) then
                 local okF, free = pcall(function()
                     return m:getFreeSlotsCount()
                 end)

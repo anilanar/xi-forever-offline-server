@@ -316,8 +316,9 @@ do
     check(sq:find("xi.squad.smartSpell = smartPick.spell", 1, true) ~= nil, 'squad.lua exposes xi.squad.smartSpell')
     check(sq:find("return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'curefit' and smart.KIND.CUREFIT or smart.KIND.CLEANSE, mask) }", 1, true) ~= nil,
         'squad.lua maps curefit and cleanse to SQUAD_PICK')
-    check(sq:find("local used, listed = pref.apply(prefOwner, mob, prefId, mob:getMainJob())", 1, true) ~= nil,
-        'squad.lua puts the preferred list on when a mate\'s rules are put in')
+    check(sq:find("local used, listed = pref.apply(player, trust, mate.id, trust:getMainJob())", 1, true) ~= nil
+        and sq:find("mob:setLocalVar('SQUAD_WSP_PENDING', 1)", 1, true) ~= nil,
+        'squad.lua marks the preferred list when a mate\'s rules are put in and puts it on after the call (2026-12-11)')
     local rs = readAll(ROOT .. '/modules/custom/lua/squad_rulesets.lua') or ''
     check(rs:find("curefit = false, cleanse = 'mask',", 1, true) ~= nil and rs:find('function R.smartReady()', 1, true) ~= nil,
         'squad_rulesets.lua knows the two actions')
@@ -340,7 +341,7 @@ do
     local gmem = readAll(ROOT .. '/modules/custom/lua/gambits_member.lua') or ''
     check(gmem:find('P.apply(leader, member, M.memberId(member, leader), member:getMainJob())', 1, true) ~= nil,
         'gambits_member.lua puts the list on the character when its rules go in')
-    check(sq:find("if type(mob) ~= 'userdata' or prefOwner == nil or prefId == 0", 1, true) ~= nil, 'squad.lua leaves a character\'s proxy to gambits_member.lua')
+    check(sq:find("if type(mob) ~= 'userdata' or prefOwner == nil or mob:getLocalVar('SQUAD_ID') == 0", 1, true) ~= nil, 'squad.lua leaves a character\'s proxy to gambits_member.lua')
     check(gs2:find("words[#words + 1] = 'wspref2'", 1, true) ~= nil, 'the editor protocol: cap wspref2')
     local ds = readAll(ROOT .. '/modules/custom/lua/squad_default_sets.lua') or ''
     check(ds:find("target = 'SELF', conds = { { 'MB_AVAILABLE', of = 'ENEMY' } }, action = { 'ja', 'ELEMENTAL_SEAL' }", 1, true) ~= nil,

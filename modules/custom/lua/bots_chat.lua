@@ -104,7 +104,14 @@ local function request(bot, to, kind, text)
     if ai then
         local f = io.open(IN_FILE, 'a')
         if f then
-            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts }) .. '\n')
+            -- (2026-12-11, talekeeper) the missions of the player the bot talks to, so the answer never spoils one
+            local okS, story = pcall(function()
+                local leader = GetPlayerByName(to)
+                local squad  = rawget(xi, 'squad')
+                return (leader and squad and squad.storyField) and squad.storyField(leader) or ''
+            end)
+            f:write(json({ id = nextId, t = now(), bot = bot:getName(), to = to, kind = kind, text = text, info = facts,
+                story = okS and story or '' }) .. '\n')
             f:close()
         end
     end
@@ -156,7 +163,44 @@ function B.onTell(bot, from, text)
 end
 
 -- you said something in party chat with bots in your party (not an order)
+-- (2026-12-11) the same group words as squad-chat/talekeeper.py (GROUP_RE / GREETING_RE)
+local GROUP_WORDS = { "y'all", 'yall', "ya'll", 'you all', 'all of you', 'you guys', 'u guys', 'you lot', 'guys', 'everyone',
+    'everybody', 'team', 'party', 'squad', 'folks', 'gang', 'friends', 'peeps', 'both of you', 'you two', 'you three' }
+local GREETINGS = { hey = true, hi = true, hello = true, heya = true, hiya = true, yo = true, sup = true, howdy = true,
+    ['o/'] = true, morning = true, evening = true, gm = true, ge = true, greetings = true }
+
+local function isGroupLine(text)
+    local lower = ' ' .. string.lower(text or '') .. ' '
+    for _, word in ipairs(GROUP_WORDS) do
+        if lower:find('[^%w]' .. word:gsub("'", "%%'") .. '[^%w]') then
+            return true
+        end
+    end
+
+    if lower:find('^%s*[%a/]+%s+all[^%w]') or lower:find('@all') then
+        return true
+    end
+
+    local bare = lower:gsub('[^%w/]', '')
+    return GREETINGS[bare] == true
+end
+
 function B.onParty(player, text, bots)
+    -- (2026-12-10, recruits) a squad mate that is out as a recruit answers as the squad mate it is (squad chat,
+    -- squad.lua), not as a bot player
+    local recruits = xi and xi.recruits
+    if recruits and recruits.mateOf then
+        local plain = {}
+        for _, b in ipairs(bots) do
+            local okM, mate = pcall(recruits.mateOf, b:getID())
+            if not (okM and mate) then
+                plain[#plain + 1] = b
+            end
+        end
+
+        bots = plain
+    end
+
     if #bots == 0 then
         return
     end
@@ -169,12 +213,42 @@ function B.onParty(player, text, bots)
         end
     end
 
+    -- (2026-12-11, the shared chat brain's group lines) "hey y'all", "you guys", "everyone", a plain "hi": up to two bot
+    -- players answer, one of them the one named if any
+    if not addressed and isGroupLine(text) then
+        local first = pick(bots)
+        request(first, player:getName(), 'party', text)
+        if #bots > 1 and math.random() < 0.6 then
+            local second = pick(bots)
+            for _ = 1, 4 do
+                if second ~= first then
+                    break
+                end
+
+                second = pick(bots)
+            end
+
+            if second ~= first then
+                request(second, player:getName(), 'party', text)
+            end
+        end
+
+        return
+    end
+
     if not addressed and (text:find('?') or math.random() < PARTY_CHANCE) then
         addressed = pick(bots)
     end
 
     if addressed then
         request(addressed, player:getName(), 'party', text)
+    end
+end
+
+-- (2026-12-11, the shared chat brain's emote reactions) you did an emote at a bot player: it may answer in party chat
+function B.onEmote(player, bot, verb)
+    if bot and verb and math.random() < 0.8 then
+        request(bot, player:getName(), 'party', string.format('(%s %s at you)', player:getName(), verb))
     end
 end
 

@@ -241,6 +241,20 @@ nin.gil = 100000
 L.restockSupplies(nin)
 check(count(nin, 1179) == 99 and count(nin, 1161) == 0, 'jobtools off: Shihei only (as before)')
 
+-- 8. sent shopping, or in town with its player: supplies first, then the scrolls it is missing
+P = require('modules/custom/lua/bots_party')
+scrollsOn = true
+clock = clock + 61
+local shopper = entity({ id = 1030, job = 3, lvl = 30, gil = 9000 })
+check(L.buyEssentials(shopper) == 5 and shopper.spells[100] and shopper.gil == 1500, 'shopping: the missing scrolls it can pay for, 500 gil kept')
+check(L.buyEssentials(shopper) == 0 and shopper.gil == 1500, 'shopping again without gil: nothing bought')
+local ninShop = entity({ id = 1031, job = 13, lvl = 40, gil = 99 * 124 + 600 })
+check(L.buyEssentials(ninShop) == 0 and count(ninShop, 1179) == 99 and ninShop.gil == 600, 'shopping: its Shihei come before anything else')
+scrollsOn = false
+clock = clock + 61
+local free = entity({ id = 1032, job = 3, lvl = 30, gil = 100000 })
+check(L.buyEssentials(free) == 0 and free.gil == 100000, '"Spells from scrolls" off: no scrolls bought')
+
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then
     error('failures')

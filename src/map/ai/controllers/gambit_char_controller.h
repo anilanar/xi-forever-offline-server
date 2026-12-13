@@ -47,7 +47,7 @@ public:
     DISALLOW_COPY_AND_MOVE(CGambitCharController);
 
     auto Tick(timer::time_point tick) -> Task<void> override;
-    auto Cast(EntityId target, SpellID spellid) -> bool override;
+    auto Cast(EntityId target, xi::Spell spellid) -> bool override;
     auto Ability(EntityId target, uint16 abilityid) -> bool override;
     auto WeaponSkill(EntityId target, uint16 wsid) -> bool override;
     auto RangedAttack(EntityId target) -> bool override;

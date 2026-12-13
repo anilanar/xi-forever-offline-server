@@ -9,7 +9,15 @@
 -- browse the AH, stand around, walk between spots, emote, say a word when you are near.
 -- A bot in your party is never logged out by the schedule.
 -----------------------------------
+require('modules/custom/v2/member') -- (Squadmates V2 step 3) xi.v2.member: control and perks
 local L = {}
+
+-- (Squadmates V2 step 3, design 3.2) its owner decides where it is when it is not in a party ("rests until called"):
+-- the roster never counts it, logs it in or out (a recruit, a squad mate's body). Asked as control, never as "is it a
+-- squad mate?"
+local function ownerKeeps(id)
+    return xi.v2.member.control(id, 'away') == 'owner'
+end
 
 local CONFIG_PATH = 'modules/custom/lua/bots_config'
 local DATA_PATH   = 'modules/custom/lua/crowds_data'
@@ -177,7 +185,9 @@ local function turnover(list)
     local candidates = {}
     for id, row in pairs(list) do
         -- (a bot on a real player's friend list never stops playing: bots_friends.lua sets L.keep)
-        if not row.online and not loadRetired()[id] and not (L.keep and L.keep(id)) then
+        -- (2026-12-10, recruits) nor does a recruit: it is its owner's (squad_recruits.lua)
+        -- (Squadmates V2 step 3) asked as control: who decides where it is when it is not in your party
+        if not row.online and not loadRetired()[id] and not (L.keep and L.keep(id)) and not ownerKeeps(id) then
             candidates[#candidates + 1] = id
         end
     end
@@ -410,6 +420,13 @@ function L.tick()
 
     local t = now()
     lastList = BotList()
+    -- (2026-12-10, recruits) a recruit belongs to its owner (squad_recruits.lua): it is called and dismissed there
+    local recruits = xi and xi.recruits
+    if recruits and recruits.tick then
+        local okR, errR = pcall(recruits.tick, t)
+        if not okR then print('[bots] recruits: ' .. tostring(errR)) end
+    end
+
     local total, online, offline = 0, {}, {}
     for z in pairs(perZone) do
         perZone[z] = nil
@@ -422,7 +439,9 @@ function L.tick()
 
     local gone = loadRetired()
     for id, row in pairs(lastList) do
-        if gone[id] and not row.online then
+        if ownerKeeps(id) then
+            -- (recruits) not counted, and the roster never logs it in or out
+        elseif gone[id] and not row.online then
             -- (stopped playing: not counted, never logs in again)
         elseif row.online then
             total = total + 1

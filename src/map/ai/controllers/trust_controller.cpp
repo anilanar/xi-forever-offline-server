@@ -1366,12 +1366,12 @@ namespace
 constexpr float CampPullCastRange  = 18.0f;
 constexpr float CampPullShootRange = 20.0f;
 
-auto knows(const std::vector<SpellID>& list, SpellID id) -> bool
+auto knows(const std::vector<xi::Spell>& list, xi::Spell id) -> bool
 {
     return std::find(list.begin(), list.end(), id) != list.end();
 }
 
-auto campPullSpell(CTrustEntity* PTrust) -> Maybe<SpellID>
+auto campPullSpell(CTrustEntity* PTrust) -> Maybe<xi::Spell>
 {
     if (PTrust->SpellContainer == nullptr || !PTrust->SpellContainer->HasSpells())
     {
@@ -1383,7 +1383,7 @@ auto campPullSpell(CTrustEntity* PTrust) -> Maybe<SpellID>
     // else the list below, as before
     if (const auto chosen = static_cast<uint16>(PTrust->GetLocalVar("SQUAD_PULL_SPELL")); chosen != 0)
     {
-        const auto  id     = static_cast<SpellID>(chosen);
+        const auto  id     = static_cast<xi::Spell>(chosen);
         auto*       sc     = PTrust->SpellContainer;
         const auto* PSpell = spell::GetSpell(id);
         if (PSpell != nullptr && PSpell->canTargetEnemy() &&
@@ -1407,7 +1407,7 @@ auto campPullSpell(CTrustEntity* PTrust) -> Maybe<SpellID>
 
     for (const uint16 n : order)
     {
-        const auto id = static_cast<SpellID>(n);
+        const auto id = static_cast<xi::Spell>(n);
         auto*      sc = PTrust->SpellContainer;
         if ((knows(sc->m_debuffList, id) || knows(sc->m_damageList, id)) && sc->GetAvailable(id))
         {
@@ -2127,7 +2127,7 @@ auto CTrustController::RangedAttack(const EntityId target) -> bool
     return false;
 }
 
-auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
+auto CTrustController::Cast(const EntityId target, xi::Spell spellid) -> bool
 {
     TracyZoneScoped;
 
@@ -2149,7 +2149,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
 
     // XI: Forever Offline (squad bags level 3, step 4): no ninjutsu without a tool in the mate's bag (refused here, before
     // the cast starts, so a rule simply goes on to the next one)
-    if (PSpell->getSpellGroup() == SPELLGROUP_NINJUTSU && battleutils::SquadBagCounted(POwner) &&
+    if (PSpell->getSpellGroup() == xi::SpellGroup::Ninjutsu && battleutils::SquadBagCounted(POwner) &&
         !battleutils::SquadHasNinjaTool(POwner, PSpell, false))
     {
         return false;
@@ -2188,7 +2188,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
             const bool waiting  = m_StepInSpell == spellid;
             if (AreaSpellCovers(radius) || (waiting && m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting)))
             {
-                m_StepInSpell = SpellID::None;
+                m_StepInSpell = xi::Spell::None;
             }
             else
             {
@@ -2208,7 +2208,7 @@ auto CTrustController::Cast(const EntityId target, SpellID spellid) -> bool
         }
         else if (m_StepInSpell == spellid)
         {
-            m_StepInSpell = SpellID::None;
+            m_StepInSpell = xi::Spell::None;
         }
     }
 
@@ -2278,19 +2278,19 @@ auto CTrustController::AreaSpellCovers(const float radius) const -> bool
 // covered; in a fight only as near as the spell needs, to stay as far from the monster as she can.
 auto CTrustController::StepInTick() -> bool
 {
-    if (m_StepInSpell == SpellID::None)
+    if (m_StepInSpell == xi::Spell::None)
     {
         return false;
     }
 
-    const SpellID spellid = m_StepInSpell;
+    const xi::Spell spellid = m_StepInSpell;
     const float   radius  = StepInRadius(spell::GetSpell(spellid), POwner);
     auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
     // (2026-12-05) a fight began while it walked in: StepInRadius is 0 in a fight, and the spell is cast from where it stands
     const bool fightBegan = radius <= 0.0f && PMaster != nullptr && (PMaster->PAI->IsEngaged() || POwner->PAI->IsEngaged());
     if ((radius <= 0.0f && !fightBegan) || POwner->isDead())
     {
-        m_StepInSpell = SpellID::None;
+        m_StepInSpell = xi::Spell::None;
         DeferResult(spellid, static_cast<uint8>(squad::castapproach::State::Failed), static_cast<uint8>(squad::castapproach::Why::Target));
         return false;
     }
@@ -2298,7 +2298,7 @@ auto CTrustController::StepInTick() -> bool
     const bool fighting = PMaster->PAI->IsEngaged();
     if (fightBegan || AreaSpellCovers(radius) || m_Tick - m_StepInSince > gambits::stepin::WaitFor(fighting))
     {
-        m_StepInSpell = SpellID::None;
+        m_StepInSpell = xi::Spell::None;
         POwner->PAI->PathFind->Clear();
         m_StepInCasting = true;
         // (B11, 2026-11-27) the outcome is kept for a chat request that is waiting on it (it was dropped: an "On it" with no cast)
@@ -2337,16 +2337,16 @@ auto CTrustController::StepInTick() -> bool
 }
 
 // (B9 / B11) the outcome of a chat cast that did not start at once: the Lua side (squad_requests.lua) polls these
-void CTrustController::DeferResult(const SpellID spellid, const uint8 state, const uint8 why)
+void CTrustController::DeferResult(const xi::Spell spellid, const uint8 state, const uint8 why)
 {
     POwner->SetLocalVar(squad::castapproach::VarSpell, static_cast<uint32>(spellid));
     POwner->SetLocalVar(squad::castapproach::VarState, state);
     POwner->SetLocalVar(squad::castapproach::VarWhy, why);
 }
 
-auto CTrustController::StartApproach(const EntityId& target, const SpellID spellid) -> bool
+auto CTrustController::StartApproach(const EntityId& target, const xi::Spell spellid) -> bool
 {
-    if (m_ApproachSpell != SpellID::None)
+    if (m_ApproachSpell != xi::Spell::None)
     {
         return false;
     }
@@ -2363,12 +2363,12 @@ auto CTrustController::StartApproach(const EntityId& target, const SpellID spell
 auto CTrustController::ApproachTick() -> bool
 {
     namespace ca = squad::castapproach;
-    if (m_ApproachSpell == SpellID::None)
+    if (m_ApproachSpell == xi::Spell::None)
     {
         return false;
     }
 
-    const SpellID spellid = m_ApproachSpell;
+    const xi::Spell spellid = m_ApproachSpell;
     CSpell*       PSpell  = spell::GetSpell(spellid);
     auto*         PTarget = m_ApproachTarget.resolve<CBattleEntity>();
     auto*         PMaster = static_cast<CCharEntity*>(POwner->PMaster);
@@ -2406,7 +2406,7 @@ auto CTrustController::ApproachTick() -> bool
         return true;
     }
 
-    m_ApproachSpell = SpellID::None;
+    m_ApproachSpell = xi::Spell::None;
     m_ApproachTarget.clean();
     POwner->PAI->PathFind->Clear();
     if (next.step == ca::Step::Cast)

@@ -25,7 +25,9 @@ end
 
 -- (2026-11-26, the user) 7 mates to keep, was 6. Only how many you can own: the party still holds 6 (MAX_ACTIVE below).
 -- The launcher's New mate uses the same number (MAX_SLOTS in launcher_squad.py): change both together.
-local MAX_SLOTS = 9         -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
+-- (2026-12-11, Squadmates V2: every recruit has a squad row) 18, was 9. The "call all" order is squad_mate.call_order
+-- (one digit per slot could not hold 10-18) and a mate's second XITrove bag is 100 + its slot (was 10 + slot).
+local MAX_SLOTS = 18        -- squad mates you can keep (2026-11-29: 9, was 7; Dugahst)
 local MAX_ACTIVE = 5        -- a party holds 6 including you
 local MAX_LEVEL = 75        -- 75-era server
 local SUB_UNLOCK_LEVEL = 18 -- sub job unlocks at main level 18, like retail
@@ -182,6 +184,39 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.MAX_ACTIVE = MAX_ACTIVE -- (Call all reads it here: its function is at Lua's 60-upvalue limit)
+-- (2026-12-11, Tetsu: "a setting to completely turn OFF chat from bots/squad members. Quiet is not enough") the world
+-- rule QUIET_CHATTER (launcher: RULES > Comforts > "No squad or bot chatter"): squad mates say nothing (greetings, fight
+-- and idle lines, camp callouts, the chat AI, linkshell lines) and bot players neither talk nor emote. System lines
+-- (what the puller waits for is in the Squads menu; "has fallen"; level ups) and a bot's /tell answers stay.
+xi.squad.quiet = function()
+    return (tonumber(xi.settings and xi.settings.main and xi.settings.main.QUIET_CHATTER) or 0) == 1
+end
+
+-- every line a bot player says, shouts or writes to its party or linkshell goes through BotChat, every emote through
+-- BotEmote (bots.cpp): with the rule on both do nothing. Put around them once, at the first log in (they exist by then).
+xi.squad.quietBots = function()
+    if rawget(_G, 'BotChatLoud') == nil and type(rawget(_G, 'BotChat')) == 'function' then
+        BotChatLoud = BotChat
+        BotChat = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotChatLoud(...)
+        end
+    end
+
+    if rawget(_G, 'BotEmoteLoud') == nil and type(rawget(_G, 'BotEmote')) == 'function' then
+        BotEmoteLoud = BotEmote
+        BotEmote = function(...)
+            if xi.squad.quiet() then
+                return false
+            end
+
+            return BotEmoteLoud(...)
+        end
+    end
+end
 xi.squad.MAX_SLOTS = MAX_SLOTS   -- (2026-11-29) read by hardcore.lua: a random squad fills every free slot
 do
     local okPack, pack = pcall(require, 'modules/custom/lua/squad_pack')
@@ -270,6 +305,10 @@ end
 -- Makes a squad mate say a line for this event in your party chat. The mate's own lines (edited in the launcher's
 -- Squad tab) come first; otherwise the lines of their voice are used. vars fills in {item}, {level}, {zone}, {job}, ...
 local function speak(player, name, event, vars)
+    if xi.squad.quiet() then
+        return
+    end
+
     local voiceName = voiceFor(name)
     local text
 
@@ -350,7 +389,7 @@ local function usage(player)
         say(player, 'What a mate does is its Rule Set in Gambits (/gambits): with none of its own it runs the Stock set of its job. Party roles are set there too.')
     end
     say(player, '!squad engage first | normal   - mates join as soon as you engage (the default), or after your first swing (retail)')
-    say(player, '!squad fighton on | off   - mates keep fighting monsters on your party without your weapon drawn (off by default)')
+    say(player, '!squad defend on | off   - mates fight any monster that attacks your party, also without your weapon drawn (also: !squad fighton)')
     say(player, '!squad attack   - your squad attacks the monster you have targeted, without you drawing your weapon (also while you rest)   |   !squad stop')
     say(player, '!squad sync <name> | off   - Level Sync to a player, bot or squad mate in your party (party menu works too)')
     say(player, '!squad autoequip on | off   - mates wear the best gear you gave the squad (picked again at each call); with "Squad gets all gear" on, the best their jobs can wear')
@@ -367,6 +406,7 @@ local function usage(player)
     say(player, '!squad mount ride | wait - ride (the default): mates ride along on chocobos; wait: they wait and come back when you get off')
     say(player, '!squad idle on | off   - on (the default): while you stand still out of a fight, mates do an emote now and then and may sit down')
     say(player, '!squad order <slots, e.g. 3,1,2,4,5>   - who "call all" brings out first (and party order)   |   !squad order reset')
+    say(player, '!squad preset save <1-5> [name]   - keep the mates that are out, with their jobs   |   !squad preset call <1-5 or name>   |   !squad preset')
     say(player, '!squad camp rest on | off   - mates sit and rest at camp while the pull is out')
     say(player, '!squad camp wait on | off   - on: the puller waits while you rest or are low on MP (off, the default: it keeps pulling)')
     say(player, '!squad camp levels <low> <high> | reset   - monster levels the puller goes for, against yours (e.g. -10 0)')
@@ -375,6 +415,7 @@ local function usage(player)
     end
     say(player, '!squad lore <slot>   - write (or rewrite) that mate\'s backstory')
     say(player, '!squad chat [on|off|test]   - in-character party chat with your mates')
+    say(player, '!squad words   - what you can ask your squad for in party chat (/p): spells, abilities, orders, items')
     say(player, 'Party chat: /p !note <text>   - add a memory to their adventure journal')
     say(player, '!startergear   - basic level 1 gear for you and every squad mate   (!startergear me | !startergear squad)')
     say(player, 'Jobs: ' .. jobList)
@@ -954,6 +995,8 @@ end
 xi = xi or {}
 xi.squad = xi.squad or {}
 xi.squad.eatNow = eatIfNeeded
+-- (2026-12-11) the squad's own meal for a job and level, for a squad mate's body (squad_recruit_kit.lua K.mealFor)
+xi.squad.chooseFood = chooseFood
 
 -- WAR MNK WHM BLM RDM THF (job ids 1-6) are available from the start. The other jobs are advanced jobs and
 -- only work for squad mates once your character has unlocked them (like the job unlock quests in the game).
@@ -1078,6 +1121,81 @@ end
 
 local function isSummoned(player, squadId)
     return summonedMate(player, squadId) ~= nil
+end
+
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the character playing this mate's card (New): a member of the player's
+-- party in the player's zone whose card (xi.v2.member.cardOf) is this mate of this player. nil on Classic or when it is
+-- not out. summonedMate stays Trust-only for the V1 callers.
+local function mateBody(player, squadId)
+    local v2 = rawget(xi, 'v2')
+    if
+        type(v2) ~= 'table' or
+        type(v2.member) ~= 'table' or
+        type(v2.member.cardOf) ~= 'function'
+    then
+        return nil
+    end
+
+    local selfId, zoneId = player:getID(), player:getZoneID()
+    for _, member in pairs(player:getParty() or {}) do
+        if
+            member:getID() ~= selfId and
+            member:getObjType() ~= xi.objType.TRUST and
+            member:getZoneID() == zoneId
+        then
+            local mateId, ownerId = v2.member.cardOf(member)
+            if mateId == squadId and ownerId == selfId then
+                return member
+            end
+        end
+    end
+
+    return nil
+end
+
+-- (Squadmates V2, 2026-12-11, Discord bug reports) the spells and job abilities a mate's body can use now, for the profile
+-- window's list, in the shape SquadKnownActions gives for a Trust: { spells = { { name, mp } }, abilities = { { id, name,
+-- level } } }. SquadKnownActions reads a Trust's spell lists, so for a character it had nothing. Spells: the ones it has
+-- learned (hasSpell) that its main or support job reaches at its level now. Abilities: its main job's up to its level, its
+-- support job's up to that level (never a two hour); the sheet then applies SQ_LOGIC.mayUse as for a Trust.
+local function bodyKnownActions(body)
+    local out = { spells = {}, abilities = {} }
+    local okData, data = pcall(require, 'modules/custom/lua/core_spell_data')
+    if
+        not okData or
+        type(data) ~= 'table' or
+        type(data.SPELL) ~= 'table' or
+        type(data.ABILITY) ~= 'table'
+    then
+        return out
+    end
+
+    local mjob, mlvl = body:getMainJob(), body:getMainLvl()
+    local sjob, slvl = body:getSubJob() or 0, body:getSubLvl() or 0
+    for name, s in pairs(data.SPELL) do
+        local lv = type(s.lv) == 'table' and s.lv or {}
+        local reached = (lv[mjob] ~= nil and lv[mjob] <= mlvl) or (sjob ~= 0 and lv[sjob] ~= nil and lv[sjob] <= slvl)
+        if reached and body:hasSpell(s.id) then
+            table.insert(out.spells, { id = s.id, name = string.lower(name), mp = s.mp or 0 })
+        end
+    end
+
+    for name, a in pairs(data.ABILITY) do
+        local reached = (a.job == mjob and a.level <= mlvl) or (sjob ~= 0 and a.job == sjob and a.level > 0 and a.level <= slvl)
+        if reached then
+            table.insert(out.abilities, { id = a.id, name = string.lower(name), level = a.level })
+        end
+    end
+
+    table.sort(out.spells, function(x, y)
+        return x.id < y.id
+    end)
+
+    table.sort(out.abilities, function(x, y)
+        return x.level < y.level or (x.level == y.level and x.id < y.id)
+    end)
+
+    return out
 end
 
 -----------------------------------
@@ -1354,6 +1472,55 @@ function SQUAD_CAMPX.foes(player, c)
     return n, name or '', targ or 0
 end
 
+-- (2026-12-12, Discord Altair / blitz: a New puller went out whatever the party's HP and MP were) a mate out as a character
+-- (New) is a mate for the camp's checks: is this party member one (xi.v2.member.cardOf)? An invited bot is not.
+function SQUAD_CAMPX.isBody(member)
+    local v2 = rawget(xi, 'v2')
+    local cardOf = type(v2) == 'table' and type(v2.member) == 'table' and v2.member.cardOf or nil
+    if type(cardOf) ~= 'function' or member:getObjType() ~= xi.objType.PC then
+        return false
+    end
+
+    local ok, mateId = pcall(cardOf, member)
+    return ok and mateId ~= nil
+end
+
+-- the mates the camp waits for: the Trusts given and the mates out as characters
+function SQUAD_CAMPX.mates(player, trusts)
+    local out, own = {}, player:getID()
+    for _, trust in ipairs(trusts) do
+        out[#out + 1] = trust
+    end
+
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        -- (one that waits at its Home Point or is still on its way is not waited for)
+        if member:getID() ~= own and member:getZoneID() == player:getZoneID() and SQUAD_CAMPX.isBody(member) then
+            out[#out + 1] = member
+        end
+    end
+
+    return out
+end
+
+-- (2026-12-12, Discord blitz) this player's own mates that are out as characters, alive and in its area: { { entity = , mateId = } }
+xi.squad.bodies = function(player)
+    local out, own = {}, player:getID()
+    for _, member in pairs(player:getParty() or {}) do
+        if member:getID() ~= own and member:getZoneID() == player:getZoneID() and SQUAD_CAMPX.isBody(member) then
+            local mateId, ownerId = xi.v2.member.cardOf(member)
+            if ownerId == own and member:isAlive() then
+                out[#out + 1] = { entity = member, mateId = mateId }
+            end
+        end
+    end
+
+    return out
+end
+
+function SQUAD_CAMPX.nameOf(member)
+    return member:getObjType() == xi.objType.PC and member:getName() or member:getPacketName()
+end
+
 -- F6: the healers of the squad for the camp's MP check. (Gambits-only plan, N9) the mates with the party role Healer
 -- (!squad partyrole / the Gambits editor's Party roles; a White Mage is one by its job unless another role is chosen for
 -- it). With none, nobody (the setting then changes nothing). The Squads menu Role is gone.
@@ -1432,7 +1599,7 @@ end
 -- everyone ready for a pull? nil when ready, else a reason (no side effects; the usual pull path says its own lines)
 function SQUAD_CAMPX.notReady(player, trusts)
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        if member:getObjType() == xi.objType.PC and squadCampWaitsFor(player, member) then
+        if member:getObjType() == xi.objType.PC and not SQUAD_CAMPX.isBody(member) and squadCampWaitsFor(player, member) then
             return member:getName() .. ' needs HP'
         end
     end
@@ -1442,13 +1609,14 @@ function SQUAD_CAMPX.notReady(player, trusts)
         return string.format('%s (healer) MP %d%% (needs %d%% MP)', pName, pMp, pNeed)
     end
 
-    local healers = SQUAD_CAMPX.healerSet(player, trusts)
-    for _, trust in ipairs(trusts) do
+    local mates = SQUAD_CAMPX.mates(player, trusts)
+    local healers = SQUAD_CAMPX.healerSet(player, mates)
+    for _, trust in ipairs(mates) do
         local need = SQUAD_CAMPX.mpNeed(player, trust, healers)
         local needHp = SQUAD_CAMPX.readyHp(player)
         if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
             (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < need) then
-            return string.format('%s HP %d%% MP %d%% (needs %d%% HP, %d%% MP)', trust:getPacketName(), percentOf(trust, 'getHP', 'getMaxHP'),
+            return string.format('%s HP %d%% MP %d%% (needs %d%% HP, %d%% MP)', SQUAD_CAMPX.nameOf(trust), percentOf(trust, 'getHP', 'getMaxHP'),
                 percentOf(trust, 'getMP', 'getMaxMP'), needHp, need)
         end
     end
@@ -1556,6 +1724,7 @@ function SQUAD_CAMPX.wait(player, c, puller, key, text)
 end
 
 function SQUAD_CAMPX.notWaiting(player, c)
+    c.waitIds = nil
     if c.waitText ~= nil or c.waitKey ~= nil then
         c.waitText, c.waitKey, c.waitSaidAt = nil, nil, nil
         SQUAD_CAMPX.push(player)
@@ -1630,9 +1799,11 @@ end
 -- SQUAD_PULLOPEN_<mate id>: 0 Auto (a pull spell, else a shot), 1 Ranged, 2 Spell, 3 Provoke. What the mate cannot do falls
 -- back to Auto (trust_controller.cpp). squadpanel:pullopen|<the current puller's choice, 0 when you or a bot pull>
 SQUAD_CAMPX.OPENERS = { auto = 0, ranged = 1, spell = 2, provoke = 3 }
--- (unified AI, B10) the camp's puller the opener commands set: the mate (its mate id), else a bot puller (its character id:
--- bots_party.lua P.pullOpen reads SQUAD_PULLOPEN_ / SQUAD_PULLSPELL_ by it), else 0
-function SQUAD_CAMPX.pullerId(c)
+-- (unified AI, B10) the id the camp's puller keeps its opener under: the mate (its mate id), else a bot puller, else 0.
+-- (2026-12-12, Discord blitz: the opener of a New puller did nothing) a bot puller by the id bots_party.lua P.pullOpen reads
+-- SQUAD_PULLOPEN_ / SQUAD_PULLSPELL_ with (xi.v2.member.settingsId): its card for a mate out as a character, its
+-- character id for an invited bot. It was the character id for both.
+function SQUAD_CAMPX.pullerId(c, player)
     if c == nil then
         return 0
     end
@@ -1641,13 +1812,20 @@ function SQUAD_CAMPX.pullerId(c)
         return c.puller
     end
 
-    return c.pullerBot or 0
+    local id = c.pullerBot or 0
+    local v2 = rawget(xi, 'v2')
+    if id ~= 0 and type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.settingsId) == 'function' then
+        local ok, own = pcall(v2.member.settingsId, id, player)
+        return ok and tonumber(own) or id
+    end
+
+    return id
 end
 
 SQUAD_CAMPX.OPENER_NAMES = { [0] = 'Auto', [1] = 'Ranged', [2] = 'Spell', [3] = 'Provoke' }
 function SQUAD_CAMPX.openerLine(player)
     local c = camps[player:getID()]
-    local who = SQUAD_CAMPX.pullerId(c) -- (a mate puller, or a bot puller: unified AI, B10)
+    local who = SQUAD_CAMPX.pullerId(c, player) -- (a mate puller, or a bot puller: unified AI, B10)
     return string.format('squadpanel:pullopen|%d', who ~= 0 and player:getCharVar('SQUAD_PULLOPEN_' .. who) or 0)
 end
 
@@ -1699,6 +1877,25 @@ function SQUAD_CAMPX.openerSpellArgs(args, puller)
     return words, who or puller or 0
 end
 
+-- (2026-12-12) the mate in the slot named after the opener (its id, which the choice is kept under; the number itself was used
+-- as the id), else the current puller. nil: that slot is empty.
+function SQUAD_CAMPX.openerWho(player, c, args)
+    for i = 1, 4 do
+        local slot = tonumber(args[i] or '')
+        if slot ~= nil then
+            for _, mate in ipairs(GetSquad(player:getID()) or {}) do
+                if mate.slot == slot then
+                    return mate.id
+                end
+            end
+
+            return nil
+        end
+    end
+
+    return SQUAD_CAMPX.pullerId(c, player)
+end
+
 -- set (id) or clear (0) the pull spell of mate `who`, kept for it and put on it now if it is out
 function SQUAD_CAMPX.setOpenerSpell(player, who, id)
     player:setCharVar('SQUAD_PULLSPELL_' .. who, id)
@@ -1727,14 +1924,62 @@ end
 
 function SQUAD_CAMPX.pullSpellLine(player)
     local c = camps[player:getID()]
-    -- (a mate puller, or a bot puller: unified AI, B10; SQUAD_CAMPX.pullerId, written out here as this block is also loaded alone)
-    local who = c and ((c.puller or 0) ~= 0 and c.puller or (c.pullerBot or 0)) or 0
+    -- (a mate puller, or a bot puller: unified AI, B10; a test loads this block without SQUAD_CAMPX.pullerId)
+    local who = SQUAD_CAMPX.pullerId and SQUAD_CAMPX.pullerId(c, player) or (c and c.puller) or 0
     return string.format('squadpanel:pullspell|%d', who ~= 0 and player:getCharVar('SQUAD_PULLSPELL_' .. who) or 0)
+end
+
+-- (2026-12-12, Discord blitz: the Opener spell list of a New puller held only Auto) the spells a puller that is a character
+-- can open with: SquadPullSpellChoices reads a Trust's spell lists only. What it knows and reaches now (bodyKnownActions)
+-- that goes on a monster and not on the caster too (a Cure may hit the undead); no blue magic (it has to be set first).
+-- The menu asks with every push, so the list is kept SPELL_KEEP seconds for the same jobs and levels.
+SQUAD_CAMPX.SPELL_KEEP = 20
+
+function SQUAD_CAMPX.bodyPullSpells(player, c)
+    local body = nil
+    for _, member in pairs(player:getParty() or {}) do
+        if member:getID() == c.pullerBot then
+            body = member
+        end
+    end
+
+    if body == nil then
+        return {}
+    end
+
+    local key = table.concat({ body:getID(), body:getMainJob(), body:getMainLvl(), body:getSubJob() or 0, body:getSubLvl() or 0 }, '/')
+    local now, kept = os.time(), c.spellList
+    if kept ~= nil and kept.key == key and now < kept.till then
+        return kept.list
+    end
+
+    local okData, data = pcall(require, 'modules/custom/lua/core_spell_data')
+    local byId, list = {}, {}
+    for _, s in pairs(okData and type(data) == 'table' and data.SPELL or {}) do
+        local target = s.target or 0
+        if target % 2 == 0 and math.floor(target / 4) % 2 == 1 and s.skill ~= 'blue' then
+            byId[s.id] = true
+        end
+    end
+
+    for _, spell in ipairs(bodyKnownActions(body).spells) do
+        if byId[spell.id] then
+            list[#list + 1] = { id = spell.id, name = spell.name }
+        end
+    end
+
+    c.spellList = { key = key, till = now + SQUAD_CAMPX.SPELL_KEEP, list = list }
+    return list
 end
 
 -- the spells the current puller (a mate that is out) can open with, from SquadPullSpellChoices (xi_map 2026-12-05)
 function SQUAD_CAMPX.pullSpellChoices(player)
     local c = camps[player:getID()]
+    if c and c.pullerBot and (c.puller or 0) == 0 then
+        local okB, spells = pcall(SQUAD_CAMPX.bodyPullSpells, player, c)
+        return okB and spells or {}
+    end
+
     local who = c and c.puller or 0
     local choices = rawget(_G, 'SquadPullSpellChoices')
     if who == 0 or type(choices) ~= 'function' then
@@ -1853,7 +2098,7 @@ function SQUAD_CAMPX.earlyPullFoe(player, c, puller, trusts)
 
     local foe = nil
     pcall(function()
-        for _, trust in ipairs(trusts) do
+        for _, trust in ipairs(SQUAD_CAMPX.mates(player, trusts)) do
             local t = trust:isEngaged() and trust:getTarget() or nil
             if t ~= nil and t:getTargID() == targ then
                 foe = t
@@ -1973,9 +2218,9 @@ function squadCampBase(player)
     end
 
     pcall(function()
-        for _, t in ipairs(squadTrusts(player)) do
+        for _, t in ipairs(SQUAD_CAMPX.mates(player, squadTrusts(player))) do -- (2026-12-12: the characters too)
             if t:isAlive() and t:getMainLvl() > 0 and t:getMainLvl() < lvl then
-                lvl, who = t:getMainLvl(), t:getPacketName()
+                lvl, who = t:getMainLvl(), SQUAD_CAMPX.nameOf(t)
             end
         end
     end)
@@ -2160,8 +2405,12 @@ local function campSay(player, mate, text)
     local name = nil
     if mate ~= nil then
         pcall(function()
-            name = mate:getPacketName()
+            name = SQUAD_CAMPX.nameOf(mate) -- (2026-12-12: the puller may be a character)
         end)
+    end
+
+    if xi.squad.quiet() then
+        return
     end
 
     if name then
@@ -2207,8 +2456,34 @@ local function skillchainCall(mob, target, skill)
         local effect = target:getStatusEffect(xi.effect.SKILLCHAIN)
         return effect and effect:getTier() or -1
     end)
-    if not ok or tier ~= 0 then
-        return -- (it closed one: the game itself says "Skillchain: ...")
+    if not ok or tier < 0 then
+        return
+    end
+
+    if tier > 0 then
+        -- (2026-12-11, the shared chat brain: skillchain callouts from templates, an idea from Squad Chatter) it closed one:
+        -- the game says "Skillchain: ..."; now and then a mate also calls what to burst with, once per chain
+        local okP, kind = pcall(function()
+            return target:getStatusEffect(xi.effect.SKILLCHAIN):getPower() -- (a closed chain's power is its type)
+        end)
+        local t = xi.skillchainType
+        local burst = {
+            [t.LIQUEFACTION] = { 'Liquefaction', 'Fire' }, [t.SCISSION] = { 'Scission', 'Stone' },
+            [t.REVERBERATION] = { 'Reverberation', 'Water' }, [t.DETONATION] = { 'Detonation', 'Aero' },
+            [t.INDURATION] = { 'Induration', 'Blizzard' }, [t.IMPACTION] = { 'Impaction', 'Thunder' },
+            [t.TRANSFIXION] = { 'Transfixion', 'Banish' }, [t.COMPRESSION] = { 'Compression', 'Bio or Drain' },
+            [t.FUSION] = { 'Fusion', 'Fire or Light' }, [t.FRAGMENTATION] = { 'Fragmentation', 'Thunder or Aero' },
+            [t.GRAVITATION] = { 'Gravitation', 'Stone or Dark' }, [t.DISTORTION] = { 'Distortion', 'Blizzard or Water' },
+            [t.LIGHT] = { 'Light', 'Fire, Thunder or Aero' }, [t.DARKNESS] = { 'Darkness', 'Blizzard, Water or Stone' },
+        }
+        local chain = okP and burst[kind]
+        local now = os.time()
+        if chain and now >= target:getLocalVar('SQUAD_SC_CALLED') and math.random() < 0.4 then
+            target:setLocalVar('SQUAD_SC_CALLED', now + 10)
+            campSay(player, mob, ({ '%s! Burst %s!', '%s! MB %s now!', 'Nice, %s! %s!' })[math.random(1, 3)]:format(chain[1], chain[2]))
+        end
+
+        return
     end
 
     local now = os.time()
@@ -2241,20 +2516,11 @@ function squadCampWhy(c, text)
     end
 end
 
--- once a second (from the mates' ticks): the puller's next pull, when the camp is quiet and everyone is ready
-local function campTick(mob)
-    local player = mob:getMaster()
-    if player == nil or player:getObjType() ~= xi.objType.PC then
-        return
-    end
+-- (2026-12-12, Discord Altair / blitz) the camp's work that does not depend on who pulls, in pieces: campTick (below, a Trust
+-- mate's tick) and the characters' side (xi.squad.campKeep / campNextPull / campPullEnd, for bots.lua) run the same code.
 
-    local c = camps[player:getID()]
-    local now = os.time()
-    if c == nil or now < (c.nextTick or 0) then
-        return
-    end
-
-    c.nextTick = now + 1
+-- once a second: tell the menu, lift the camp when you leave the area, move it with you to another floor. False: lifted.
+function SQUAD_CAMPX.keep(player, c, now)
     SQUAD_CAMPX.push(player) -- (F7) the menu's compact controls: what changed since the last tick
     if player:getZoneID() ~= c.zone then
         camps[player:getID()] = nil
@@ -2262,7 +2528,7 @@ local function campTick(mob)
         campApplyAll(player)
         say(player, 'Camp lifted: you left the area. Your squad follows you again.')
         SQUAD_CAMPX.push(player, true)
-        return
+        return false
     end
 
     -- 2026-11-19: a zone with floors (Crawlers' Nest): when you stand on another floor than the camp for a few seconds (not mid pull or fight),
@@ -2281,6 +2547,195 @@ local function campTick(mob)
             c.floorAt = nil
         end
     end)
+
+    return true
+end
+
+-- the monster the camp fights first
+function SQUAD_CAMPX.focus(player, c)
+    -- (2026-12-01, Discord Josh / FalconX51) the camp's focus (trust_controller.cpp campFocus): when it is dead or gone, the
+    -- monster the last pull brought takes over (an early pull's new one, once the old one is down), else none
+    pcall(function()
+        local f = c.focusEnt
+        if f ~= nil and not (f:isAlive() and f:isEngaged()) then
+            local nextF = c.targetEnt
+            if nextF ~= nil and nextF ~= f and c.state ~= 'pulling' and nextF:isAlive() and nextF:isEngaged() then
+                c.focusEnt = nextF
+            else
+                c.focusEnt = nil
+            end
+
+            player:setLocalVar('SQUAD_CAMP_FOCUS', c.focusEnt ~= nil and c.focusEnt:getTargID() or 0)
+        end
+    end)
+end
+
+-- the puller is back with c.targetEnt
+function SQUAD_CAMPX.home(player, c, trusts)
+    -- (2026-12-01) the monster brought is the camp's focus, unless the one before (an early pull) is still being fought
+    pcall(function()
+        local old, foe = c.focusEnt, c.targetEnt
+        if (old == nil or not (old:isAlive() and old:isEngaged())) and foe ~= nil and foe:isAlive() then
+            c.focusEnt = foe
+            player:setLocalVar('SQUAD_CAMP_FOCUS', foe:getTargID())
+        end
+    end)
+    -- (2026-11-23, Eureka629; the user's choice: the squad takes what the puller brings) the monster brought to camp is
+    -- the squad's fight even while you rest or keep your weapon away: everyone stands up and goes in, the tank
+    -- included (it provokes as soon as it is engaged), the same order !squad attack gives
+    pcall(function()
+        local foe = c.targetEnt
+        if foe ~= nil and foe:isAlive() and not player:isEngaged() and player:getLocalVar('SQUAD_ATTACK_TARGET') == 0 then
+            player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
+            player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
+            player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
+            for _, trust in ipairs(trusts) do
+                if trust:isAlive() and trust:getAnimation() == xi.animation.HEALING then
+                    trust:setAnimation(xi.animation.NONE)
+                end
+            end
+        end
+    end)
+end
+
+-- everyone ready for a pull? When not: the reason is said and shown in the menu, a healer tops up who is hurt, false.
+function SQUAD_CAMPX.ready(player, c, puller, trusts, now)
+    -- everyone ready? (nobody on his feet hurt, the mates and bot players with MP have some; a player who sits down to
+    -- rest is not waited for: squadCampWaitsFor)
+    local everyone = {}
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        everyone[#everyone + 1] = member
+    end
+
+    if #everyone == 0 then
+        everyone = { player }
+    end
+
+    -- (2026-12-12) everyone who is short now, by id: a character at camp sits down for HP / MP by its own lines (bots.lua: under
+    -- 80% / 75%), so one at 80% MP never sat and a camp that needs 90% waited for ever. These sit whatever their line is.
+    local mates = SQUAD_CAMPX.mates(player, trusts)
+    local healerSet = SQUAD_CAMPX.healerSet(player, mates)
+    c.waitIds = {}
+    for _, member in ipairs(mates) do
+        if percentOf(member, 'getHP', 'getMaxHP') < SQUAD_CAMPX.readyHp(player) or
+            (member:getMaxMP() > 0 and percentOf(member, 'getMP', 'getMaxMP') < SQUAD_CAMPX.mpNeed(player, member, healerSet)) then
+            c.waitIds[member:getID()] = true
+        end
+    end
+
+    for _, member in ipairs(everyone) do
+        if member:getObjType() == xi.objType.PC and BotIsBot and BotIsBot(member:getID()) and
+            not SQUAD_CAMPX.isBody(member) and squadCampWaitsFor(player, member) then
+            c.waitIds[member:getID()] = true
+        end
+    end
+
+    for _, member in ipairs(everyone) do
+        if member:getObjType() == xi.objType.PC and not SQUAD_CAMPX.isBody(member) and squadCampWaitsFor(player, member) then
+            local who = member:getID() == player:getID() and 'you' or member:getName()
+            local needHp = SQUAD_CAMPX.readyHp(player)
+            SQUAD_CAMPX.wait(player, c, puller, 'pc' .. member:getID(), string.format('waiting for %s: HP %d%%%s', who,
+                percentOf(member, 'getHP', 'getMaxHP'), player:getCharVar('SQUAD_CAMP_WAIT') == 1
+                    and string.format(', MP %d%% (camp wait is on: full HP/MP, not resting)', percentOf(member, 'getMP', 'getMaxMP'))
+                    or string.format(' (needs %d%%, !squad camp readyhp)', needHp)))
+            if percentOf(member, 'getHP', 'getMaxHP') < needHp then
+                SQUAD_CAMPX.topUp(player, c, member) -- (2026-12-04) a healer mate cures them
+            end
+
+            c.nextPull = now + 5
+            return false
+        end
+    end
+
+    -- (B10, 2026-11-27) you (or your second character) as the healer: White Mage main job, below the Healer MP setting, resting
+    -- or not. Before, only the mates counted, so a WHM player at 0 MP got the next pull.
+    local hName, hMp, hNeed = SQUAD_CAMPX.personHealerShort(player)
+    if hName then
+        SQUAD_CAMPX.wait(player, c, puller, 'healer' .. tostring(hName),
+            string.format('waiting for %s (healer): MP %d%%, needs %d%% (Healer MP)', hName == player:getName() and 'you' or hName, hMp, hNeed))
+        c.nextPull = now + 5
+        return false
+    end
+
+    -- (F6, 2026-11-25) the healers' MP need is SQUAD_PULL_HEALER_MP when it is set (SQUAD_CAMPX.mpNeed); unset, CAMP_READY_MP for all
+    for _, trust in ipairs(mates) do
+        local needMp = SQUAD_CAMPX.mpNeed(player, trust, healerSet)
+        local needHp = SQUAD_CAMPX.readyHp(player)
+        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
+            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
+            local name = SQUAD_CAMPX.nameOf(trust)
+            local text
+            if not trust:isAlive() then
+                text = string.format('waiting for %s: knocked out (raise, or dismiss and call it)', name)
+            else
+                text = string.format('waiting for %s: HP %d%% MP %d%% (needs %d%% HP, %d%% MP%s)', name, percentOf(trust, 'getHP', 'getMaxHP'),
+                    percentOf(trust, 'getMP', 'getMaxMP'), needHp, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or ', Others MP')
+                if percentOf(trust, 'getHP', 'getMaxHP') < needHp then
+                    SQUAD_CAMPX.topUp(player, c, trust) -- (2026-12-04) a healer mate cures it
+                end
+            end
+
+            SQUAD_CAMPX.wait(player, c, puller, 'mate' .. trust:getID(), text)
+            c.nextPull = now + 5
+            return false
+        end
+    end
+
+    return true
+end
+
+-- the next monster to pull; nil (and "waiting for pops") when there is none
+function SQUAD_CAMPX.pick(player, c, now)
+    local target = campPick(player, c)
+    if target == nil then
+        c.nextPull = now + 10
+        -- (2026-12-03) the menu showed "Ready" while the camp waited for monsters to come back: now it says so, and party chat
+        -- repeats it every few minutes, with the monsters skipped for links when Avoid links is on
+        local wantLabel = campWantLabel(c)
+        local okBase, baseLvl, baseWho = pcall(squadCampBase, player)
+        local okText, window = pcall(squadCampWindowText, player)
+        local linksNote = (c.avoidedLinks or 0) > 0
+            and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
+        local text
+        if wantLabel then
+            -- (2026-12-05, Discord notsensible) the level is counted from the lowest in the party: say from whom
+            local fromWho = (okBase and baseWho and baseWho ~= player:getName()) and string.format(' (from %s, lv%d)', baseWho, baseLvl) or ''
+            text = 'waiting for pops: no ' .. wantLabel .. (okBase and string.format(' up to level %d%s', baseLvl + CAMP_WANT_ABOVE, fromWho) or '') ..
+                string.format(' within %d yalms', campRange(player)) .. linksNote
+        else
+            text = 'waiting for pops: nothing to pull within ' .. campRange(player) .. ' yalms' ..
+                (okText and (' (looking for ' .. window .. '; !squad camp levels <below> <above> changes that)') or '') .. linksNote
+        end
+
+        SQUAD_CAMPX.wait(player, c, nil, 'pops', text)
+        return nil
+    end
+
+    SQUAD_CAMPX.notWaiting(player, c)
+    return target
+end
+
+-- once a second (from the mates' ticks): the puller's next pull, when the camp is quiet and everyone is ready
+local function campTick(mob)
+    local player = mob:getMaster()
+    if player == nil or player:getObjType() ~= xi.objType.PC then
+        return
+    end
+
+    local c = camps[player:getID()]
+    local now = os.time()
+    if c == nil or now < (c.nextTick or 0) then
+        return
+    end
+
+    c.nextTick = now + 1
+    if not SQUAD_CAMPX.keep(player, c, now) then
+        return
+    end
+
+    if c.pullerBot and c.puller == 0 then
+        return -- (2026-12-12) a character pulls: bots.lua campPullTurn runs it, through xi.squad.campNextPull
+    end
 
     if c.puller == 0 then
         squadCampWhy(c, 'puller is set to you (!squad camp puller <slot> to give it to a mate)')
@@ -2301,21 +2756,7 @@ local function campTick(mob)
         return
     end
 
-    -- (2026-12-01, Discord Josh / FalconX51) the camp's focus (trust_controller.cpp campFocus): when it is dead or gone, the
-    -- monster the last pull brought takes over (an early pull's new one, once the old one is down), else none
-    pcall(function()
-        local f = c.focusEnt
-        if f ~= nil and not (f:isAlive() and f:isEngaged()) then
-            local nextF = c.targetEnt
-            if nextF ~= nil and nextF ~= f and c.state ~= 'pulling' and nextF:isAlive() and nextF:isEngaged() then
-                c.focusEnt = nextF
-            else
-                c.focusEnt = nil
-            end
-
-            player:setLocalVar('SQUAD_CAMP_FOCUS', c.focusEnt ~= nil and c.focusEnt:getTargID() or 0)
-        end
-    end)
+    SQUAD_CAMPX.focus(player, c)
 
     if c.state == 'pulling' then
         -- (diagnostics for the map log, every 3 seconds: where the puller is and how fast it moves)
@@ -2454,30 +2895,7 @@ local function campTick(mob)
 
             c.drags = nil
             c.state, c.since = 'fighting', now -- back at camp with it (or it is gone)
-            -- (2026-12-01) the monster brought is the camp's focus, unless the one before (an early pull) is still being fought
-            pcall(function()
-                local old, foe = c.focusEnt, c.targetEnt
-                if (old == nil or not (old:isAlive() and old:isEngaged())) and foe ~= nil and foe:isAlive() then
-                    c.focusEnt = foe
-                    player:setLocalVar('SQUAD_CAMP_FOCUS', foe:getTargID())
-                end
-            end)
-            -- (2026-11-23, Eureka629; the user's choice: the squad takes what the puller brings) the monster brought to camp is
-            -- the squad's fight even while you rest or keep your weapon away: everyone stands up and goes in, the tank
-            -- included (it provokes as soon as it is engaged), the same order !squad attack gives
-            pcall(function()
-                local foe = c.targetEnt
-                if foe ~= nil and foe:isAlive() and not player:isEngaged() and player:getLocalVar('SQUAD_ATTACK_TARGET') == 0 then
-                    player:setLocalVar('SQUAD_ATTACK_TARGET', foe:getTargID())
-                    player:setLocalVar('SQUAD_ATTACK_ZONE', player:getZoneID())
-                    player:setLocalVar('SQUAD_ATTACK_SEEN', os.time())
-                    for _, trust in ipairs(trusts) do
-                        if trust:isAlive() and trust:getAnimation() == xi.animation.HEALING then
-                            trust:setAnimation(xi.animation.NONE)
-                        end
-                    end
-                end
-            end)
+            SQUAD_CAMPX.home(player, c, trusts)
             print(string.format('[squad] pull: %s is back (or the target is gone) after %ds', puller:getPacketName(), now - (c.pullStart or now)))
         elseif now - c.since > CAMP_PULL_TIMEOUT then
             campStop(puller)
@@ -2535,95 +2953,14 @@ local function campTick(mob)
         return
     end
 
-    -- everyone ready? (nobody on his feet hurt, the mates and bot players with MP have some; a player who sits down to
-    -- rest is not waited for: squadCampWaitsFor)
-    local everyone = {}
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
-        everyone[#everyone + 1] = member
-    end
-
-    if #everyone == 0 then
-        everyone = { player }
-    end
-
-    for _, member in ipairs(everyone) do
-        if member:getObjType() == xi.objType.PC and squadCampWaitsFor(player, member) then
-            local who = member:getID() == player:getID() and 'you' or member:getName()
-            local needHp = SQUAD_CAMPX.readyHp(player)
-            SQUAD_CAMPX.wait(player, c, puller, 'pc' .. member:getID(), string.format('waiting for %s: HP %d%%%s', who,
-                percentOf(member, 'getHP', 'getMaxHP'), player:getCharVar('SQUAD_CAMP_WAIT') == 1
-                    and string.format(', MP %d%% (camp wait is on: full HP/MP, not resting)', percentOf(member, 'getMP', 'getMaxMP'))
-                    or string.format(' (needs %d%%, !squad camp readyhp)', needHp)))
-            if percentOf(member, 'getHP', 'getMaxHP') < needHp then
-                SQUAD_CAMPX.topUp(player, c, member) -- (2026-12-04) a healer mate cures them
-            end
-
-            c.nextPull = now + 5
-            return
-        end
-    end
-
-    -- (B10, 2026-11-27) you (or your second character) as the healer: White Mage main job, below the Healer MP setting, resting
-    -- or not. Before, only the mates counted, so a WHM player at 0 MP got the next pull.
-    local hName, hMp, hNeed = SQUAD_CAMPX.personHealerShort(player)
-    if hName then
-        SQUAD_CAMPX.wait(player, c, puller, 'healer' .. tostring(hName),
-            string.format('waiting for %s (healer): MP %d%%, needs %d%% (Healer MP)', hName == player:getName() and 'you' or hName, hMp, hNeed))
-        c.nextPull = now + 5
+    if not SQUAD_CAMPX.ready(player, c, puller, trusts, now) then
         return
     end
 
-    -- (F6, 2026-11-25) the healers' MP need is SQUAD_PULL_HEALER_MP when it is set (SQUAD_CAMPX.mpNeed); unset, CAMP_READY_MP for all
-    local healerSet = SQUAD_CAMPX.healerSet(player, trusts)
-    for _, trust in ipairs(trusts) do
-        local needMp = SQUAD_CAMPX.mpNeed(player, trust, healerSet)
-        local needHp = SQUAD_CAMPX.readyHp(player)
-        if not trust:isAlive() or percentOf(trust, 'getHP', 'getMaxHP') < needHp or
-            (trust:getMaxMP() > 0 and percentOf(trust, 'getMP', 'getMaxMP') < needMp) then
-            local name = trust:getPacketName()
-            local text
-            if not trust:isAlive() then
-                text = string.format('waiting for %s: knocked out (raise, or dismiss and call it)', name)
-            else
-                text = string.format('waiting for %s: HP %d%% MP %d%% (needs %d%% HP, %d%% MP%s)', name, percentOf(trust, 'getHP', 'getMaxHP'),
-                    percentOf(trust, 'getMP', 'getMaxMP'), needHp, needMp, healerSet and healerSet[trust:getID()] and ', Healer MP' or ', Others MP')
-                if percentOf(trust, 'getHP', 'getMaxHP') < needHp then
-                    SQUAD_CAMPX.topUp(player, c, trust) -- (2026-12-04) a healer mate cures it
-                end
-            end
-
-            SQUAD_CAMPX.wait(player, c, puller, 'mate' .. trust:getID(), text)
-            c.nextPull = now + 5
-            return
-        end
-    end
-
-    local target = campPick(player, c)
+    local target = SQUAD_CAMPX.pick(player, c, now)
     if target == nil then
-        c.nextPull = now + 10
-        -- (2026-12-03) the menu showed "Ready" while the camp waited for monsters to come back: now it says so, and party chat
-        -- repeats it every few minutes, with the monsters skipped for links when Avoid links is on
-        local wantLabel = campWantLabel(c)
-        local okBase, baseLvl, baseWho = pcall(squadCampBase, player)
-        local okText, window = pcall(squadCampWindowText, player)
-        local linksNote = (c.avoidedLinks or 0) > 0
-            and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
-        local text
-        if wantLabel then
-            -- (2026-12-05, Discord notsensible) the level is counted from the lowest in the party: say from whom
-            local fromWho = (okBase and baseWho and baseWho ~= player:getName()) and string.format(' (from %s, lv%d)', baseWho, baseLvl) or ''
-            text = 'waiting for pops: no ' .. wantLabel .. (okBase and string.format(' up to level %d%s', baseLvl + CAMP_WANT_ABOVE, fromWho) or '') ..
-                string.format(' within %d yalms', campRange(player)) .. linksNote
-        else
-            text = 'waiting for pops: nothing to pull within ' .. campRange(player) .. ' yalms' ..
-                (okText and (' (looking for ' .. window .. '; !squad camp levels <below> <above> changes that)') or '') .. linksNote
-        end
-
-        SQUAD_CAMPX.wait(player, c, nil, 'pops', text)
         return
     end
-
-    SQUAD_CAMPX.notWaiting(player, c)
 
     -- 2026-11-19: a puller with Ninjutsu (sub job Ninja) puts up Utsusemi: Ichi before the run out. One try per 20 seconds, so a failed cast never stalls the pull.
     local okU, castU = pcall(function()
@@ -2833,26 +3170,111 @@ end
 local zoneOut = {} -- [player id] = { [squad id] = last seen out (os.time()), mh = true while in your Mog House }: called again after zoning
 local restTick    -- defined after callMate
 
--- The squad in "call all" order (!squad order; char var SQUAD_ORDER holds the slots as digits, e.g. 312)
+-- The "call all" order (!squad order). (2026-12-11, 18 squad slots) It is the column squad_mate.call_order
+-- (squad_body.cpp GetSquadOrder / SetSquadOrder). It was the char var SQUAD_ORDER, the slots as digits (e.g. 312), which
+-- cannot hold slots 10-18: an old value is moved into the column once and the var cleared. A map server without the
+-- column functions keeps using the var (slots 1-9 only).
+local orderSeen = {} -- [player id] = { at = os.time(), rank = { [slot] = rank } } (read again after a minute)
+
+local function digitSlots(code)
+    local slots, seen = {}, {}
+    for d in tostring(code):gmatch('%d') do
+        local s = tonumber(d)
+        if s > 0 and not seen[s] then
+            seen[s] = true
+            slots[#slots + 1] = s
+        end
+    end
+
+    return slots
+end
+
+local function setSquadOrder(player, slots)
+    orderSeen[player:getID()] = nil
+    if type(SetSquadOrder) == 'function' then
+        local ok, done = pcall(SetSquadOrder, player:getID(), slots)
+        if ok and done then
+            player:setCharVar('SQUAD_ORDER', 0)
+            return true
+        end
+
+        return false
+    end
+
+    local code = ''
+    for _, s in ipairs(slots) do
+        if s <= 9 then
+            code = code .. s
+        end
+    end
+
+    player:setCharVar('SQUAD_ORDER', tonumber(code) or 0)
+    return true
+end
+
+local function squadOrderRanks(player)
+    local pid, now = player:getID(), os.time()
+    local seen = orderSeen[pid]
+    if seen and now - seen.at < 60 then
+        return seen.rank
+    end
+
+    local rank, old = {}, player:getCharVar('SQUAD_ORDER')
+    if old > 0 then
+        for i, s in ipairs(digitSlots(old)) do
+            rank[s] = i
+        end
+
+        if type(SetSquadOrder) == 'function' then
+            setSquadOrder(player, digitSlots(old)) -- (moved once; on a failure the var stays and is used as it is)
+        end
+    elseif type(GetSquadOrder) == 'function' then
+        local ok, got = pcall(GetSquadOrder, pid)
+        if not (ok and type(got) == 'table') then
+            return rank -- (not cached: read again next time)
+        end
+
+        for s, r in pairs(got) do
+            rank[tonumber(s)] = tonumber(r)
+        end
+    end
+
+    orderSeen[pid] = { at = now, rank = rank }
+    return rank
+end
+
+-- the listed slots, first to last ({} = slot order)
+local function squadOrderSlots(player)
+    local list = {}
+    for s, r in pairs(squadOrderRanks(player)) do
+        list[#list + 1] = { s = s, r = r }
+    end
+
+    table.sort(list, function(a, b)
+        return a.r < b.r
+    end)
+
+    local out = {}
+    for i, v in ipairs(list) do
+        out[i] = v.s
+    end
+
+    return out
+end
+
 local function orderedSquad(player, list)
-    local code = player:getCharVar('SQUAD_ORDER')
     local out = {}
     for k, mate in ipairs(list) do
         out[k] = mate
     end
 
-    if code <= 0 then
+    local rank = squadOrderRanks(player)
+    if next(rank) == nil then
         return out
     end
 
-    local rank, i = {}, 0
-    for d in tostring(code):gmatch('%d') do
-        i = i + 1
-        rank[tonumber(d)] = rank[tonumber(d)] or i
-    end
-
     table.sort(out, function(a, b)
-        return (rank[a.slot] or (100 + a.slot)) < (rank[b.slot] or (100 + b.slot))
+        return (rank[a.slot] or (1000 + a.slot)) < (rank[b.slot] or (1000 + b.slot))
     end)
     return out
 end
@@ -2965,12 +3387,30 @@ local function chatActiveNames(player)
         end
     end
 
+    -- (2026-12-10, recruits) a mate that is out as a recruit is in the conversation under its own name
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        for _, name in ipairs((okR and type(out) == 'table') and out or {}) do
+            names[#names + 1] = name
+        end
+    end
+
     return table.concat(names, ',')
 end
 
 local function chatHasActive(player)
     for _, member in pairs(player:getPartyWithTrusts()) do
         if member:getObjType() == xi.objType.TRUST and member:getLocalVar('SQUAD_ID') > 0 and member:isAlive() and xi.squad.mine(player, member) then
+            return true
+        end
+    end
+
+    -- (2026-12-10, recruits) a mate that is out as a recruit counts: squad chat goes on with it
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        if okR and type(out) == 'table' and #out > 0 then
             return true
         end
     end
@@ -3035,6 +3475,36 @@ end
 local chatLastZone = nil
 local chatLastLevel = nil
 local chatLastContext = 0
+local chatLastStory = 0
+
+-- (2026-12-11, squad chat talekeeper) the leader's missions for the sidecar: current and completed, for the home
+-- nation, Rise of the Zilart, Chains of Promathia and Treasures of Aht Urhgan. Only these names reach the model, so the
+-- squad never talks about a mission the leader has not reached. "sandoria:12:0,1,2|zilart:65535:|..."
+local function chatStoryField(player)
+    local parts = {}
+    local logs = { player:getNation(), xi.mission.log_id.ZILART, xi.mission.log_id.COP, xi.mission.log_id.TOAU }
+    for _, logId in ipairs(logs) do
+        local area = xi.mission.area[logId]
+        local ids = area and xi.mission.id[area]
+        if ids then
+            local done = {}
+            for _, id in pairs(ids) do
+                if type(id) == 'number' and player:hasCompletedMission(logId, id) then
+                    table.insert(done, id)
+                end
+            end
+            table.sort(done)
+            table.insert(parts, string.format('%s:%d:%s', area, player:getCurrentMission(logId) or 65535, table.concat(done, ',')))
+        end
+    end
+    return table.concat(parts, '|')
+end
+
+-- (2026-12-11) the same list for bot players chatting with the leader (bots_chat.lua): they never spoil a mission either
+xi.squad.storyField = function(player)
+    local ok, field = pcall(chatStoryField, player)
+    return ok and field or ''
+end
 
 local function chatPushContext(player)
     chatHookPlayer(player)
@@ -3048,6 +3518,14 @@ local function chatPushContext(player)
     chatSend('CTX', zone, level, player:isEngaged() and 1 or 0, chatActiveNames(player), player:getName(), player:getRace()) -- name and race: who the mates follow
     chatSend('CHAT_STATE', chatEnabled(player) and 1 or 0)
     chatLastContext = now
+
+    if zone ~= chatLastZone or now - chatLastStory >= 300 then
+        local ok, field = pcall(chatStoryField, player)
+        if ok and field ~= '' then
+            chatSend('STORY', field)
+        end
+        chatLastStory = now
+    end
 
     -- The first poll only records where you are; the sidecar should not announce the zone you logged in at.
     if chatLastZone ~= nil and zone ~= chatLastZone then
@@ -3157,6 +3635,23 @@ local function chatWorld(player)
         return
     end
 
+    -- (2026-12-10, recruits) a squad mate that is out as a recruit is a character in your party, but to the chat
+    -- helper it is the squad mate it always was, not a bot player who joined
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, _, chars = pcall(recruits.matesOut, player)
+        if okR and type(chars) == 'table' and next(chars) ~= nil then
+            local plain = {}
+            for _, b in ipairs(world.party or {}) do
+                if not chars[b.name] then
+                    plain[#plain + 1] = b
+                end
+            end
+
+            world.party = plain
+        end
+    end
+
     local inParty = {}
     for _, b in ipairs(world.party or {}) do
         inParty[b.name] = true
@@ -3243,6 +3738,14 @@ local function chatRead(player)
         chatOutCount = 0
     end
 
+    -- (2026-12-11, Rysan) the chat changed hands (another character of this world now has its mates out): what the
+    -- helper wrote for the other character's mates is not said to this one
+    if chatFightState.skipOld then
+        chatFightState.skipOld = nil
+        chatOutCount = #lines
+        return
+    end
+
     -- (2026-11-28, Jaymz: a pile of lines on zone / spawn) lines that waited while no mate was out to read them are
     -- not all said at once: only the newest few
     local first, says = chatOutCount + 1, 0
@@ -3263,7 +3766,7 @@ local function chatRead(player)
             -- characters literally, so strip them before the line goes into party chat.
             text = chatClean(text):gsub('^%s+', ''):gsub('%s+$', '')
         end
-        if kind == 'SAY' and mate ~= '' and text ~= '' then
+        if kind == 'SAY' and mate ~= '' and text ~= '' and not xi.squad.quiet() then
             xi.squad.aiSaidAt = os.time() -- (the pack's fight and idle lines stay quiet while the AI talks)
             -- (a member's answer to something you said on the linkshell goes there: squad_shell.lua; else party chat)
             local channel = type(xi.squad.shell) == 'table' and xi.squad.shell.channelForReply(player, mate) or 4
@@ -3279,6 +3782,25 @@ local function chatRead(player)
 end
 
 local chatNextPoll = 0
+
+-- (2026-12-11, Rysan: on a Randomized character, mates of his other characters called out low HP and MP) one chat
+-- helper serves the whole world, so one character at a time has the conversation: the one whose mates are out. Another
+-- character (an alt played at the same time, or the next one after a character change) takes over once the first has
+-- had no mate out for a minute, or has left; the lines written for the first one's mates are then dropped (chatRead).
+xi.squad.chatOwnerOk = function(player)
+    local id, now = player:getID(), os.time()
+    local owner = chatFightState.holder
+    if owner ~= nil and owner.id ~= id and now - owner.at < 60 and GetPlayerByID(owner.id) ~= nil then
+        return false
+    end
+
+    if owner == nil or owner.id ~= id then
+        chatFightState.skipOld = owner ~= nil
+    end
+
+    chatFightState.holder = { id = id, at = now }
+    return true
+end
 
 local function chatTick(mob)
     if not CHAT_ACTIVE then
@@ -3307,15 +3829,45 @@ local function chatTick(mob)
         return
     end
 
+    if not xi.squad.chatOwnerOk(master) then
+        chatNextPoll = 0 -- (the character that has the conversation polls at its next tick)
+        return
+    end
+
     chatPushContext(master)
     pcall(chatFight, master)
     pcall(chatWorld, master)
     chatRead(master)
 end
 
+-- (2026-12-10, recruits) The chat bridge is polled from a squad mate's own tick (above). A mate that is out as a
+-- recruit is a character and has no such tick, so squad_recruits.lua asks here for a player whose mates are out
+-- that way. The same poll and the same once-a-second limit; a visitor's mates stay out of the owner's chat as before.
+xi.squad.chatTickRecruit = function(player)
+    if not CHAT_ACTIVE or player == nil or xi.squad.visitor(player) then
+        return false
+    end
+
+    local now = os.time()
+    if now < chatNextPoll then
+        return false
+    end
+
+    if not xi.squad.chatOwnerOk(player) then
+        return false
+    end
+
+    chatNextPoll = now + CHAT_POLL_SEC
+    chatPushContext(player)
+    pcall(chatFight, player)
+    pcall(chatWorld, player)
+    chatRead(player)
+    return true
+end
+
 -- Called by squad.cpp for every party-chat line (after auto-translate is decoded).
 xi.squad.onPartyChat = function(player, text)
-    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or not xi.squad.chatOwnerOk(player) then
         return
     end
 
@@ -3335,7 +3887,8 @@ end
 -- (2026-11-22; Truth, the user) squad mates on your linkshell: squad_shell.lua. A line you say on the linkshell goes to
 -- the chat helper like a party line when the AI can answer it (chat on, a mate out); true = it went.
 xi.squad.shellToAI = function(player, text)
-    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) then
+    if not CHAT_ACTIVE or xi.squad.visitor(player) or not chatEnabled(player) or not chatHasActive(player) or
+        not xi.squad.chatOwnerOk(player) then
         return false
     end
 
@@ -3371,6 +3924,46 @@ local function chatRoster(player, squad)
         chatSend('ROSTER', mate.name, mate.race > 0 and mate.race or 1, jobNames[mate.mjob] or 'WAR',
             jobLevel(mate, mate.mjob), nationNames[mate.nation] or "San d'Oria")
     end
+end
+
+-- (2026-12-12, Discord blitz: Auto-equip and Level Sync gear passed the new squad mates by) the same two steps a call of a
+-- Classic squad mate takes, for one that is a character (squad_recruit_kit.lua K.wearing). live = { pick, synced, level, sub,
+-- subLevel }: pick = it was called, levelled or changed jobs, so Auto-equip chooses again (saved, as at a call); synced = it plays
+-- below its own level, so the pieces above that level are swapped for this time only. -> { [slot] = item id } to wear now.
+xi.squad.bodyGear = function(player, mate, live)
+    if live.pick and player:getCharVar('SQUAD_AUTOEQUIP') == 1 then
+        -- (at level 3 the starter gear is real and goes into a bag at its enlistment, not while it is out)
+        if not (xi.squad.bagGear and xi.squad.bagGear.on(player)) then
+            ensureStarterGear(player, mate)
+        end
+
+        local ok, err = pcall(squadAutoEquip, player, mate)
+        if not ok then
+            print('[squad] auto-equip failed for ' .. tostring(mate.name) .. ': ' .. tostring(err))
+        end
+    end
+
+    local saved = mate.equip[mate.mjob] or {}
+    if not live.synced then
+        return saved
+    end
+
+    local dual = squadCanDualWield(mate.mjob, live.level, live.sub, live.subLevel)
+    local ok, swapped = pcall(squadAutoEquip, player, mate, { level = live.level, equip = saved, dual = dual })
+    if not ok then
+        print('[squad] level sync gear failed for ' .. tostring(mate.name) .. ': ' .. tostring(swapped))
+    end
+
+    -- (a character cannot wear a piece above its level at all: one with nothing to replace it is left out)
+    local outfit = {}
+    for slot, id in pairs((ok and type(swapped) == 'table') and swapped or saved) do
+        if slot >= 0 and slot <= 15 and id > 0 and itemLevel(id) <= live.level then
+            outfit[slot] = id
+        end
+    end
+
+    pcall(squadOutfitFix, outfit, dual, mate.race, nil)
+    return outfit
 end
 
 -- Auto-equip (SnkSyndicate's suggestion; the user's design, 2026-11-17): one squad-wide switch, !squad autoequip on.
@@ -3751,6 +4344,20 @@ function squadAutoSkips(name)
     return low:find('^judges_') ~= nil or SQUAD_AUTO_NEVER[low] == true
 end
 
+-- (2026-12-11, Jaymz, FalconX51: an Animator in Ranged on a mate with a throwing weapon in Ammo) every job can wear
+-- the Animator at level 1, so auto-equip put it into an empty Ranged slot, where it does nothing for a job that is
+-- not a Puppetmaster. Never put on by itself unless the mate's main or support job is Puppetmaster; it can still be
+-- put on by hand.
+function squadAutoAnimatorFits(info, mate)
+    local name = type(info) == 'table' and type(info.name) == 'string' and info.name:lower() or ''
+    if name:find('animator', 1, true) == nil then
+        return true
+    end
+
+    local pup = xi.job and xi.job.PUP or 18
+    return type(mate) == 'table' and (mate.mjob == pup or mate.sjob == pup)
+end
+
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
     if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0) then
@@ -3846,6 +4453,11 @@ function squadAllGearAllows(player, itemId)
         return player:hasItem(itemId)
     end)
     return ok and has == true
+end
+
+-- (2026-12-12) must gear be given to the squad before a mate wears it? (custom/v2/ammo.lua)
+function squadGearNeedsUnlock()
+    return xi.squad.requireUnlock ~= false
 end
 
 function squadNotGivenWhy(info, itemText)
@@ -3954,7 +4566,8 @@ function squadAutoEquip(player, mate, sync)
             SQUAD_ITEM_INFO[itemId] = info
         end
 
-        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) then
+        if info and info.valid and info.level <= lvl and hasBit(info.jobs, job - 1) and squadRaceFits(info, mate.race) and
+            squadAutoAnimatorFits(info, mate) then
             local score = nil
             if scored then
                 local ok, value = pcall(rate, info, job, lvl)
@@ -3971,7 +4584,8 @@ function squadAutoEquip(player, mate, sync)
     if pool then
         local race = (mate.race or 0) > 0 and mate.race or 1 -- (a mate with no race chosen is a Hume male)
         for itemId, info in pairs(pool) do
-            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) then
+            if not given[itemId] and not SQUAD_SHELVED_GEAR[itemId] and info.valid and info.level <= lvl and squadAutoPoolFits(info, race, job) and squadGearEraFits(itemId) and
+                squadAutoAnimatorFits(info, mate) then
                 local ok, value = pcall(rate, info, job, lvl)
                 if ok and type(value) == 'number' and value > (info.level or 0) * 0.005 + 0.0001 then
                     cand[#cand + 1] = { id = itemId, info = info, score = value }
@@ -4280,6 +4894,7 @@ function squadAutoEquip(player, mate, sync)
     return changed
 end
 
+-- V1 BEGIN: a squad Trust's once-a-second team tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- (2026-11-19, from Jon Tanta's Squad Update) once a second per mate: its range from the foe (squad_space.lua) and the
 -- skillchain wait (squad_chain.lua). A module that is missing is skipped; an error is printed at most every 20 seconds.
 SQUAD_TEAM_ERR = SQUAD_TEAM_ERR or 0
@@ -4315,6 +4930,7 @@ function squadTeamTick(mob)
         end
     end
 end
+-- V1 END: a squad Trust's once-a-second team tick
 
 -- (2026-12-09, the user: "if your squaddies die ... I don't want the player to just be able to re summon them, that
 -- sounds really unbalanced") a mate that fell stays down: it cannot be called back (by !squad call, the menu, a reapply,
@@ -4374,7 +4990,14 @@ xi.squad.fallenWait = function(player, mate)
     return nil
 end
 
+-- V1 BEGIN: calling a squad mate as a Trust (closed: serious fixes only, see modules/custom/v1_closed.txt)
 local function callMate(player, mate, opts)
+    -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
+    -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
+    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate) then
+        return
+    end
+
     -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
     if not (opts and opts.raised) then
         local wait = xi.squad.fallenWait(player, mate)
@@ -4537,6 +5160,21 @@ local function callMate(player, mate, opts)
     trust:renameEntity(mate.name, true)
     trust:setLocalVar('SQUAD_ID', mate.id) -- make sure the tag is there after spawning
     trust:setLocalVar('SQUAD_CIPHER', cipherLook) -- (0 = its own look; mounts.lua reads it)
+    -- (2026-12-11, Discord blitz "Preferred WS List - Lost on Dismiss/Call") its preferred weapon skills go on now that the
+    -- call has put on its gear and built its weapon skills (squad_ws_pref.lua). None of them usable: the list is not
+    -- applied, and the player is told once per call.
+    if trust:getLocalVar('SQUAD_WSP_PENDING') == 1 then
+        trust:setLocalVar('SQUAD_WSP_PENDING', 0)
+        local okW, errW = pcall(function()
+            local pref = require('modules/custom/lua/squad_ws_pref')
+            local used, listed = pref.apply(player, trust, mate.id, trust:getMainJob())
+            if listed > 0 and used == 0 and pref.engineReady() then
+                player:printToPlayer(string.format('Squad: %s cannot use any of its preferred weapon skills now (its weapon or level), so it chooses among all of them.',
+                    trust:getPacketName()))
+            end
+        end)
+        if not okW then print('[squad] preferred weapon skills failed for ' .. tostring(mate.name) .. ': ' .. tostring(errW)) end
+    end
     -- (2026-11-30) "Out of combat" rules (the WHM's Protectra) wait until the squad is out: every arrival pushes this a few
     -- seconds on, and mates of one call come CALL_GAP_MS apart, so it holds until the last one is there (gambits_container.cpp)
     player:setLocalVar('SQUAD_SETTLE_UNTIL', os.time() + SQUAD_SETTLE_SECS)
@@ -4754,7 +5392,9 @@ local function callMate(player, mate, opts)
 
     return trust
 end
+-- V1 END: calling a squad mate as a Trust
 
+-- V1 BEGIN: hiding Trusts in a cutscene (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- (2026-11-21, lilibun: mates standing in the middle of cutscenes) while you are in a cutscene or talking to an NPC for
 -- more than a moment, your squad mates are hidden; they show again the moment it ends. (The short wait keeps them from
 -- blinking out for a one-line chat.) A global: squad.lua is near Lua's 200-local limit.
@@ -4817,7 +5457,9 @@ function squadCutsceneTick(mob, owner)
         end
     end
 end
+-- V1 END: hiding Trusts in a cutscene
 
+-- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Summon cooldown: after a squad mate is called with !squad call, that mate cannot be called again for
 -- the call timer (each mate has their own timer, kept across logouts): the launcher's "Squad call timer" (squad_config.lua,
 -- minutes, 0-30, default 5). Following your level, a mate's level up, zoning and the Squad menu's "Apply now"
@@ -4830,6 +5472,7 @@ local function callCooldownSec()
     local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
     return math.max(0, math.min(30, minutes)) * 60
 end
+-- V1 END: the call timer
 
 -- (2026-11-17) the launcher's "Squad mates learn spells from scrolls (18+)" switch (squad_config.lua spell_scrolls,
 -- off by default). On: spells a mate's jobs learn at level 18 or above need their scroll given to the squad once
@@ -4891,6 +5534,91 @@ function squadBlueSetPut(player, mateId, list)
 
     local count = list and math.min(#list, 20) or 0
     player:setCharVar('SQUAD_BLUN_' .. mateId, (list ~= nil and count == 0) and SQUAD_BLU_EMPTY or count)
+    -- (2026-12-12, Discord blitz) a mate out as a character sets it at its next turn (bots_party.lua P.setBlue)
+    local body = mateBody(player, mateId)
+    if body ~= nil then
+        body:setLocalVar('SQUAD_BLU_AGAIN', 1)
+    end
+end
+
+-- (2026-12-12, Discord blitz) for a mate out as a character: the set you chose for it (an empty list is your own empty set), or
+-- nil when it picks by itself
+xi.squad.blueSet = function(player, mateId)
+    if player:getCharVar('SQUAD_BLUN_' .. mateId) == 0 then
+        return nil
+    end
+
+    return squadBlueSetGet(player, mateId)
+end
+
+-- (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") for a mate out as a character: the look you chose for it,
+-- { [slot] = item id }, as callMate hands it to a Trust mate: a Sub look only over the same kind of thing (squadLookFitsSub),
+-- and with bag gear on only what lies in its bag (asked once a minute). Empty: it shows what it wears.
+xi.squad.lookOf = function(player, member, mateId)
+    local looks, any = squadLockstyleGet(player, mateId)
+    if not any then
+        return looks
+    end
+
+    local bag = xi.squad.bagGear
+    if bag and bag.on(player) then
+        SQUAD_CAMPX.lookStock = SQUAD_CAMPX.lookStock or {}
+        local kept = SQUAD_CAMPX.lookStock[mateId]
+        if kept == nil or os.time() >= kept.at then
+            kept = { at = os.time() + 60, have = bag.stock(player, mateId) }
+            SQUAD_CAMPX.lookStock[mateId] = kept
+        end
+
+        for slot, item in pairs(looks) do
+            if (kept.have[item] or 0) <= 0 then
+                looks[slot] = nil
+            end
+        end
+    end
+
+    return squadLookFitsSub(looks, { [1] = member:getEquipID(1) })
+end
+
+-- when a look you choose shows: a mate out as a character changes by itself (bots_party.lua P.setLook)
+function SQUAD_CAMPX.lookApply(player, mate)
+    if SQUAD_CAMPX.lookStock then
+        SQUAD_CAMPX.lookStock[mate.id] = nil
+    end
+
+    return mateBody(player, mate.id) ~= nil and 'It changes in a moment.' or 'Dismiss and call them again to apply.'
+end
+
+-- (2026-12-12, Discord blitz) a mate out as a character defeated mob: the blue magic (18+) it learns goes to your whole squad,
+-- as a Trust mate's does (SQUAD_BLU_LEARN below), and you are told. false: not this player's mate, it learns for itself.
+xi.squad.blueLearn = function(member, mob)
+    local mateId, ownerId = xi.v2.member.cardOf(member)
+    local owner = mateId and GetPlayerByID(ownerId) or nil
+    if owner == nil then
+        return false
+    end
+
+    if mob == nil or not member:isAlive() or not squadScrollsOn(owner) or not SquadBlueSpellsOf then
+        return true
+    end
+
+    local learned = GetSquadUnlocks(owner:getID()) or {}
+    for _, sp in ipairs(SquadBlueSpellsOf(mob) or {}) do
+        local key = SQUAD_SPELL_KEY + sp.spell
+        if
+            sp.level >= 18 and
+            not learned[key] and
+            member:getMainLvl() >= sp.level and
+            math.random(100) <= SQUAD_BLUE_LEARN_CHANCE
+        then
+            UnlockSquadItem(owner:getID(), key)
+            learned[key] = true
+            member:addSpell(sp.spell, { silentLog = true })
+            local name = prettySpellName and prettySpellName(sp.name) or sp.name
+            owner:printToPlayer(string.format('%s learned the blue magic %s!', member:getName(), name), xi.msg.channel.SYSTEM_3)
+        end
+    end
+
+    return true
 end
 
 -- What the engine gets when the mate is called (squad.cpp blueSet): your set, or { 0 } for your own empty set (a list
@@ -5117,8 +5845,28 @@ function squadBlueState(player, mate)
                 st.set[#st.set + 1] = member:getLocalVar('SQUAD_BLU_' .. n)
             end
 
+            st.apply = 'Dismiss and call them again to apply it.'
             return st
         end
+    end
+
+    -- (2026-12-12, Discord blitz) out as a character: what it has learned and has set itself (squad.cpp squadKnownBlue gives its
+    -- slots and points with the list; an older map server gives nothing here)
+    local body = mateBody(player, mate.id)
+    if body ~= nil then
+        local known = SquadKnownBlue(body, false) or {}
+        local st = {
+            slots = known.slots or 0, points = known.points or 0, used = 0, known = known, set = {},
+            auto = player:getCharVar('SQUAD_BLUN_' .. mate.id) == 0, apply = 'It changes in a moment.',
+        }
+        for _, k in ipairs(known) do
+            if k.set then
+                st.set[#st.set + 1] = k.spell
+                st.used = st.used + k.points
+            end
+        end
+
+        return st
     end
 
     return nil
@@ -5191,6 +5939,7 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     return true
 end
 
+-- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
 local function cooldownLeft(player, mate)
     local calledAt = player:getCharVar('SQUAD_CALLED_' .. mate.id)
     if calledAt <= 0 then
@@ -5216,7 +5965,9 @@ local function callWithCooldown(player, mate)
 
     return trust
 end
+-- V1 END: the call timer
 
+-- V1 BEGIN: resting with you (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- Resting with you (v1.8): while you rest (/heal), mates who are not fighting sit down too and recover HP and MP:
 -- the first time after REST_FIRST_SEC, then every REST_EVERY_SEC. They stand up when you do.
@@ -5246,6 +5997,7 @@ function SQUAD_REST.amounts(mob, tick)
         grow * (1 + mod('CLEAR_MIND')) + mod('MPHEAL')
     return hp, mp
 end
+-- V1 END: resting with you
 
 -- your camp, if it is in the zone you are in
 local function campHere(player)
@@ -5256,6 +6008,13 @@ end
 -- (2026-11-22, Hasuko) !squad attack / !squad stop: see the command. Returns true when the squad was sent.
 xi.squad.ATTACK_REACH = 50      -- yalms from you: as far as you can target
 xi.squad.ATTACK_CAMP_REACH = 20 -- at a camp the squad only fights this close to it (CampFightRadius in trust_controller.cpp)
+-- (2026-12-12) is "Defend the party" on (!squad defend, the older !squad fighton)? Squad mates that are characters defend it
+-- unless you turned it off; Classic mates only when you turned it on (trust_controller.cpp reads SQUAD_FIGHT_ON).
+xi.squad.defendOn = function(player)
+    local newBodies = xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' and xi.recruits.newBodies(player)
+    return player:getCharVar('SQUAD_FIGHT_ON') ~= 0 or (newBodies and player:getCharVar('SQUAD_FIGHT_OFF') ~= 1) or false
+end
+
 xi.squad.attackOrder = function(player, stop)
     local mates = squadTrusts(player)
     if stop then
@@ -5337,6 +6096,7 @@ xi.squad.attackOrder = function(player, stop)
     return true
 end
 
+-- V1 BEGIN: rest in fights (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (F18, 2026-11-27) Rest in fights (!squad restfight, the Squads menu). Global table: this file is at Lua's limit for locals.
 -- Below its MP setting, with nothing attacking it, a mate sits down while the party fights (at its camp, or near you when it
@@ -5497,7 +6257,7 @@ function SQUAD_F18.tick(mob, master, campHere)
     end
 
     if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
-        pcall(xi.squad.summoner.onRest, mob)
+        pcall(xi.squad.summoner.onRest, mob, 'in a fight')
     end
 
     mob:setLocalVar('SQUAD_REST_FIGHT_ON', 1)
@@ -5514,6 +6274,7 @@ function SQUAD_F18.tick(mob, master, campHere)
     print(string.format('[squad] %s rests in the fight (MP %d of 100, setting %d)', mob:getPacketName(), mpp, threshold))
     return true
 end
+-- V1 END: rest in fights
 
 -----------------------------------
 -- (2026-11-28, Discord "Rest in Fights": TheGreatCacnea, Tetsu) Rest when idle: out of a fight, once you have stood still
@@ -5542,6 +6303,7 @@ function SQUAD_DELAY.secs(player, mateId, job)
     return SQUAD_DELAY.MAGE_JOBS[job or 0] and SQUAD_DELAY.MAGE_SECS or 0
 end
 
+-- V1 BEGIN: the rest pose (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (2026-11-30, Discord: "there are no animations for /heal") The rest pose. A resting mate has the HEALING pose (with you,
 -- Rest in fights, idle rest), and the game client never shows a pose on a squad mate: it drops the pose from the
@@ -5588,7 +6350,9 @@ function SQUAD_RESTPOSE.tick(mob, owner)
 
     say(owner, string.format('squadpanel:rest|%d|%d', mob:getTargID(), pose))
 end
+-- V1 END: the rest pose
 
+-- V1 BEGIN: idle life and idle rest of a Trust, its rest tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
 -- (2026-11-30) Idle: out of a fight, while you stand still, the squad looks alive. After IDLE_EMOTE_AFTER seconds a
 -- mate now and then does a calm emote (one mate every EMOTE_GAP seconds, for the whole squad; motion only, nothing in
@@ -6021,6 +6785,13 @@ restTick = function(mob)
     local resting = master:getAnimation() == xi.animation.HEALING and not mob:isEngaged() and not master:isEngaged() and
         mob:getLocalVar('SQUAD_PULL_PHASE') == 0 and
         master:getLocalVar('SQUAD_ATTACK_TARGET') == 0 -- (!squad attack: sent in while you rest, so not sitting with you)
+    local restWhy = 'you rest'
+    -- (2026-12-10, Discord Jaymz D10) a Summoner keeping its avatar out does not sit down with you while its MP is above the
+    -- line of its "Between pulls" choice (the same line as camp rest: squad_summoner.lua campRestMpLow); below it, as before
+    if resting and not sitting and SquadHasPet(mob) and xi.squad.summoner and type(xi.squad.summoner.campRestMpLow) == 'function' then
+        local okLow, low = pcall(xi.squad.summoner.campRestMpLow, mob, master)
+        resting = not okLow or low == true
+    end
 
     -- At camp (unless !squad camp rest off): rest between fights while the pull is out, until full again
     local c = camps[master:getID()]
@@ -6028,14 +6799,24 @@ restTick = function(mob)
         mob:getLocalVar('SQUAD_PULL_PHASE') == 0
     then
         local p = mob:getPos()
-        local hurt = mob:getHP() < mob:getMaxHP() or (mob:getMaxMP() > 0 and mob:getMP() < mob:getMaxMP())
+        local mpLow = mob:getMaxMP() > 0 and mob:getMP() < mob:getMaxMP()
+        -- (2026-12-10, Discord Jaymz D10) a Summoner with an avatar out pays its upkeep every tick, so its MP is never full:
+        -- it counts only below the line of its "Between pulls" choice (squad_summoner.lua campRestMpLow)
+        if mpLow and SquadHasPet(mob) and xi.squad.summoner and type(xi.squad.summoner.campRestMpLow) == 'function' then
+            local okLow, low = pcall(xi.squad.summoner.campRestMpLow, mob, master)
+            mpLow = not okLow or low == true
+        end
+
+        local hurt = mob:getHP() < mob:getMaxHP() or mpLow
         resting = hurt and math.sqrt((p.x - c.x) ^ 2 + (p.z - c.z) ^ 2) <= 8
+        restWhy = 'camp'
     end
 
     -- (2026-11-28) Rest when idle: out of a fight while you stand still (SQUAD_IDLEREST above)
     if not resting then
         local okIdle, idle = pcall(SQUAD_IDLEREST.wants, mob, master, os.time())
         resting = okIdle and idle == true
+        restWhy = 'idle'
     end
 
     if not resting then
@@ -6062,7 +6843,7 @@ restTick = function(mob)
     if not sitting then
         -- (F13) as a player must, a Summoner releases its avatar before it sits down (and calls none while it rests)
         if xi.squad.summoner and type(xi.squad.summoner.onRest) == 'function' and SquadHasPet(mob) then
-            pcall(xi.squad.summoner.onRest, mob)
+            pcall(xi.squad.summoner.onRest, mob, restWhy)
         end
 
         mob:setAnimation(xi.animation.HEALING)
@@ -6086,7 +6867,9 @@ restTick = function(mob)
         mob:addMP(mp)
     end
 end
+-- V1 END: idle life and idle rest of a Trust, its rest tick
 
+-- V1 BEGIN: calling the squad again after a level change (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Called from each mate's tick: when your level no longer matches the level the squad came out at, or a mate who is out
 -- levelled up (SQUAD_RELEVEL = their new level, set by grantSquadExp), call everyone again once the fight is over
 resyncSquad = function(mob)
@@ -6160,6 +6943,7 @@ resyncSquad = function(mob)
         end)
     end
 end
+-- V1 END: calling the squad again after a level change
 
 -- Trading gear to a squad mate: every new piece of equipment is kept by the squad for good and every mate can
 -- wear it (the same collection !squad give fills). Called from squad.cpp when you trade with one of your mates.
@@ -6340,7 +7124,28 @@ xi.squad.onTrade = function(player, trust, items)
     for _, offer in ipairs(items) do
         local info = GetSquadItemInfo(offer.itemId)
 
-        if xi.squad.juice and xi.squad.juice.isJuice(offer.itemId) then
+        -- (Squadmates V2, 2026-12-12, the owner) every usable item: the first one you give unlocks it for the whole squad and
+        -- is used up (custom/v2/items.lua). Juice and medicine: the rest go on as before (this mate's count); anything else
+        -- stops here. Gear, scrolls, food and the rest are not this (v2 items answers nil) and go on below.
+        local v2items = rawget(xi, 'v2') and rawget(xi.v2, 'items')
+        local unlockedNow = nil
+        if type(v2items) == 'table' and type(v2items.offer) == 'function' then
+            unlockedNow = v2items.offer(player, owner, offer.itemId, function()
+                return player:delItemAt(offer.itemId, 1, xi.inv.INVENTORY, offer.slot)
+            end)
+        end
+
+        local classicItem = (xi.squad.juice and xi.squad.juice.isJuice(offer.itemId)) or (xi.squad.meds and xi.squad.meds.isMedicine(offer.itemId))
+        local count = math.max(1, tonumber(offer.quantity) or 1)
+        if unlockedNow == 'unlocked' and classicItem and count > 1 then
+            offer.quantity = count - 1
+        end
+
+        if unlockedNow == 'unlocked' and not (classicItem and count > 1) then
+            speak(player, who, 'thanks', { item = v2items.name(offer.itemId) })
+        elseif unlockedNow == 'already' and not classicItem then
+            speak(player, who, 'alreadyhave', { item = v2items.name(offer.itemId) })
+        elseif xi.squad.juice and xi.squad.juice.isJuice(offer.itemId) then
             -- (2026-11-23) juices: this mate keeps them and drinks one when its MP runs low (squad_juice.lua)
             xi.squad.juice.onTrade(player, owner, trust, offer, function(event, vars)
                 speak(player, who, event, vars)
@@ -6417,6 +7222,48 @@ xi.squad.onTrade = function(player, trust, items)
     end
 end
 
+-- (2026-12-12, Discord MisterProfane) gear offered to a squad mate that is a character (custom/v2/items.lua): the rules of
+-- onTrade above. 'keep': the giver keeps it (unlocked for the squad now, or unlocked before); 'take': one is used up, and
+-- gearTaken follows once it changed hands; nil: no gear, or world level 3 (gear goes into that mate's own bag).
+do -- (in a block: squad.lua is at Lua's local limit)
+local function gearUnlocked(player, owner, name, item, line)
+    UnlockSquadItem(owner:getID(), item.id)
+    speak(player, name, 'thanks', { item = prettyItem(item.name) })
+    if line then
+        player:printToPlayer(string.format(line, prettyItem(item.name)))
+    end
+
+    owner:printToPlayer('Use the Squad tab in the launcher, or !squad equip, to dress your squad.')
+    if owner:getID() ~= player:getID() then
+        player:printToPlayer(string.format('Added to %s\'s squad collection.', owner:getName()))
+    end
+end
+
+xi.squad.gearOffer = function(player, owner, name, itemId)
+    local info = GetSquadItemInfo(itemId)
+    if not info.valid or (xi.squad.bagGear and xi.squad.bagGear.on(owner)) then
+        return nil
+    end
+
+    if GetSquadUnlocks(owner:getID())[itemId] then
+        speak(player, name, 'alreadyhave', { item = prettyItem(info.name) })
+        return 'keep'
+    elseif isRareItem(itemId) then
+        gearUnlocked(player, owner, name, { id = itemId, name = info.name }, '%s is one of a kind: the squad gets its own and you keep yours.')
+        return 'keep'
+    elseif squadKeepGear() then
+        gearUnlocked(player, owner, name, { id = itemId, name = info.name }, 'The squad gets its own %s and you keep yours.')
+        return 'keep'
+    end
+
+    return 'take'
+end
+
+xi.squad.gearTaken = function(player, owner, name, itemId)
+    gearUnlocked(player, owner, name, { id = itemId, name = GetSquadItemInfo(itemId).name })
+end
+end
+
 -- (2026-11-21) an item as players type it, for !squad give / equip / lockstyle (squad_item_names.lua): several words, any
 -- capitals, full in-game names, and a name several items share answered with "use the id" unless exactly one is yours.
 -- mode 'give': yours = what you carry; 'wear': what your squad was given, and what you carry. withSlot: the last word may
@@ -6487,6 +7334,10 @@ end
 
 local function save(player, mate)
     SaveSquadMate(player:getID(), mate.slot, mate)
+    if xi.squad.quietSave then -- (a preset is being called: squad_presets.lua calls the mate again itself)
+        return
+    end
+
     say(player, 'Saved: ' .. describe(mate, player) .. '  (dismiss and call them again to apply)')
 end
 
@@ -6541,6 +7392,21 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- (2026-12-03) !squad cipher ...: a mate drawn as a story character of its own race, once its Cipher was given to the
     -- squad or the story unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look)
     if action == 'cipher' or action == 'ciphers' then
+        -- (2026-12-10, recruits: the conversion) a recruit is a real character: it looks like its race, face and gear, so
+        -- Cipher looks are off while this world's squad mates are recruits (!recruit conversion)
+        -- (2026-12-11, Squadmates V2) per player: the body switch (!recruit body), New = characters
+        local chars = false
+        if xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' then
+            chars = player:getCharVar('SQUAD_BODYMODE') == 2 or xi.recruits.convertedOn()
+        elseif xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' then
+            chars = xi.recruits.convertedOn()
+        end
+
+        if chars then
+            say(player, 'Cipher looks are switched off in this world: its squad mates are recruits (real characters), who look like their race, face and gear.')
+            return
+        end
+
         if rawget(_G, 'SQUAD_CIPHERS') == nil then
             say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
             return
@@ -6673,6 +7539,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             xi.squad.rewards.command(player, GetSquad(player:getID()) or {}, arg1, arg2, arg3, say)
             return
         end
+    end
+
+    -- (Squadmates V2, 2026-12-12, the owner) !squad unlock [<item>]: unlock a usable item for the whole squad from your own
+    -- bag (custom/v2/items.lua: Ex items too, which the trade window never offers a squad mate's body)
+    if action == 'unlock' then
+        local v2items = rawget(xi, 'v2') and rawget(xi.v2, 'items')
+        if type(v2items) == 'table' and type(v2items.command) == 'function' then
+            v2items.command(player, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 })
+        else
+            say(player, 'Unlocking items is not available (custom/v2/items.lua did not load).')
+        end
+
+        return
     end
 
     -- (2026-11-23) !squad juice: the juices each mate carries (squad_juice.lua)
@@ -6816,20 +7695,37 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if okSr and handledSr then return end
     end
     -- SQUAD_SEAM v2 end sr_command
+    -- (2026-12-13, Discord #suggestions) !squad preset ...: party presets (squad_presets.lua)
+    if action == 'preset' or action == 'presets' then
+        require('modules/custom/lua/squad_presets').command(player, squad, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 },
+            { jobNames = jobNames, food = food })
+        return
+    end
+
     if action == 'panel' then
         -- For the in-game Squad panel addon, which reads these lines and hides them from the chat log:
         --   squadpanel:<slot>|<name>|<main job>|<main level>|<sub job or ->|<sub level>|<role>|<mode>|<1 if the mate is out now>|<switch mask>
         local rsCache = {} -- (the Rule Set store, read once for this answer)
+        -- (2026-12-13, Discord #suggestions, 18 squad slots; servermenu 1.75, cap3 panelpage) !squad panel <slots, "3,1,12">: the
+        -- menu's page. Every mate still gets its main line; the lines about jobs, weapon skills and settings (about nine for
+        -- each mate) are said for these slots only, and the Rules line also for every mate that is out. The answer begins with
+        -- squadpanel:page|<slots>: what is not said about another mate has not changed. Without slots: everything, as before.
+        local page, paged = xi.squad.panelPage(squad, arg1)
+        if page then
+            say(player, 'squadpanel:page|' .. page)
+        end
         for _, mate in ipairs(squad) do
             local main, sub, subLevel = levelsFor(mate, nil, player)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
+            -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
+            local isOut = isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
+            local whole = paged.has[mate.slot] == true
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
-                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode, isSummoned(player, mate.id) and 1 or 0,
-                switchesOf(player, mate.id)))
+                sub ~= 0 and jobNames[sub] or '-', subLevel, role, mode, isOut and 1 or 0, switchesOf(player, mate.id)))
             -- (2026-11-23, Dugahst) jl|<slot>|<JOB>:<level>,...: each job's own level, for the Job and Sub lists
             -- (servermenu 1.26m shows "WHM (34)"); an older menu ignores the line
             local levels = {}
-            for job, info in pairs(mate.jobs or {}) do
+            for job, info in pairs(whole and mate.jobs or {}) do
                 if jobNames[job] and info and (info.level or 0) > 0 then
                     levels[#levels + 1] = string.format('%s:%d', jobNames[job], info.level)
                 end
@@ -6840,7 +7736,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
             -- (2026-11-27, Billy, Hasuko) fj|<slot>|<JOB>,...: a random squad mate's fated jobs (servermenu 1.38 offers only
             -- these in the Job and Sub lists); "-" when the random squad is off. An older menu ignores the line.
-            if xi.hardcore ~= nil and type(xi.hardcore.randomSquadJobs) == 'function' then
+            if whole and xi.hardcore ~= nil and type(xi.hardcore.randomSquadJobs) == 'function' then
                 local okFated, fated = pcall(xi.hardcore.randomSquadJobs, player, mate)
                 local names = {}
                 for _, job in ipairs(okFated and fated or {}) do
@@ -6852,9 +7748,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- next call, for the menu's "Rules" line (squad_rulesets.lua R.panelLine; servermenu 1.26n). An older menu
             -- ignores it; without squad_rulesets.lua nothing is said (the menu then shows no Rules line).
             pcall(function()
+                if not (whole or isOut) then
+                    return
+                end
+
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
-                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id), rsCache.store,
+                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id) or mateBody(player, mate.id), rsCache.store,
                     function(job) return jobNames[job] end)))
             end)
         end
@@ -6865,6 +7765,17 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if c and c.puller ~= 0 then
             for _, mate in ipairs(squad) do
                 if mate.id == c.puller then
+                    pullerSlot = mate.slot
+                end
+            end
+        end
+
+        -- (V2, Discord bug reports 12-11) a mate's body that pulls (as a bot puller) shows as that mate in the Puller list
+        local v2member = type(rawget(xi, 'v2')) == 'table' and xi.v2.member or nil
+        if c and c.pullerBot and v2member and type(v2member.cardOf) == 'function' then
+            local mateId, ownerId = v2member.cardOf(c.pullerBot)
+            for _, mate in ipairs(squad) do
+                if ownerId == charId and mate.id == mateId then
                     pullerSlot = mate.slot
                 end
             end
@@ -6899,7 +7810,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if BotIsBot then
             local botNames, pullerName = {}, '-'
             for _, member in pairs(player:getParty() or {}) do
-                if BotIsBot(member:getID()) and member:getZoneID() == player:getZoneID() then
+                -- (V2, Discord bug reports 12-11) a squad mate's body is in the mate list already: listing it here too put it
+                -- in the Puller list twice (and gave the menu a duplicate ImGui id)
+                local heldHere = v2member and type(v2member.heldBy) == 'function' and v2member.heldBy(member) == charId
+                if
+                    BotIsBot(member:getID()) and
+                    member:getZoneID() == player:getZoneID() and
+                    not heldHere
+                then
                     botNames[#botNames + 1] = member:getName()
                     if c and c.pullerBot == member:getID() then
                         pullerName = member:getName()
@@ -6913,16 +7831,23 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.10) engage timing, and per mate: opt|<slot>|<size 0-3>|<ws TP, 0 = chain>|<chosen WS or ->|<range 0-3>|<usable WS, comma list or ->
         say(player, string.format('squadpanel:engage|%d', player:getCharVar('TrustEngageType') ~= 2 and 1 or 0))
         say(player, string.format('squadpanel:auto|%d', player:getCharVar('SQUAD_AUTOEQUIP') == 1 and 1 or 0))
-        -- (servermenu 1.42, 2026-11-30) !squad fighton: the Fight row's "Fight on" toggle
-        say(player, string.format('squadpanel:fighton|%d', player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 1 or 0))
+        -- (servermenu 1.42, 2026-11-30) !squad fighton: the Fight row's toggle ("Defend the party" since 1.74)
+        say(player, string.format('squadpanel:fighton|%d', xi.squad.defendOn(player) and 1 or 0))
         -- (servermenu 1.11) adv|<follow 0 normal, 1 close, 2 far>|<camp rest 1 on>|<call order, slots, or ->  and  delay|<slot>|<seconds>
-        local orderCode = player:getCharVar('SQUAD_ORDER')
+        -- (2026-12-11, 18 slots) the order: digits while every listed slot is 1-9 (as before, an older menu reads it);
+        -- with a slot 10-18 in it, the slots with a comma after each ("3,12,") - an older menu then skips the line.
+        local orderSlots, wide = squadOrderSlots(player), false
+        for _, s in ipairs(orderSlots) do
+            wide = wide or s > 9
+        end
+
+        local orderCode = #orderSlots == 0 and '-' or (wide and (table.concat(orderSlots, ',') .. ',') or table.concat(orderSlots, ''))
         say(player, string.format('squadpanel:adv|%d|%d|%s', player:getCharVar('SQUAD_FOLLOW'), player:getCharVar('SQUAD_CAMP_NOREST') == 1 and 0 or 1,
-            orderCode > 0 and tostring(orderCode) or '-'))
+            orderCode))
         local pullLow, pullHigh, pullOwn = squadCampLevels(player)
         say(player, string.format('squadpanel:plvl|%d|%d|%d', pullLow, pullHigh, pullOwn and 1 or 0))
         pcall(function() say(player, SQUAD_CAMPX.fromLine(player)) end) -- (servermenu 1.59; an older menu ignores it)
-        for _, mate in ipairs(squad) do
+        for _, mate in ipairs(paged.list) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
         -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
@@ -6933,7 +7858,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
             end
         end
-        for _, mate in ipairs(squad) do
+        for _, mate in ipairs(paged.list) do
             local wsList = '-'
             for _, trust in ipairs(squadTrusts(player)) do
                 if trust:getLocalVar('SQUAD_ID') == mate.id and GetSquadWeaponSkills then
@@ -6969,6 +7894,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 if trust:getLocalVar('SQUAD_ID') == mate.id then
                     wakeRules = trust:getLocalVar('SQUAD_WAKE_RULES')
                 end
+            end
+
+            local body = wakeRules == -1 and mateBody(player, mate.id) or nil -- (2026-12-12) out as a character
+            if body ~= nil then
+                wakeRules = body:getLocalVar('SQUAD_WAKE_RULES')
             end
             say(player, string.format('squadpanel:rf|%d|%d|%d', mate.slot, player:getCharVar('SQUAD_RESTFIGHT_' .. mate.id), wakeRules))
         end
@@ -7018,7 +7948,33 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (2026-12-10, Discord #suggestions) the cap2 line is full too: cap3 (servermenu 1.68+ reads it, an older menu ignores it).
         -- behindtank = !squad position <slot> tank; foodforget = !squad food forget and the Forget button (Food tab);
         -- perjob = Range / Attack / Position / Rest kept per job
-        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob')
+        say(player, 'squadpanel:cap3|' .. (rawget(_G, 'SquadSuggest1210Engine') ~= nil and 'behindtank,' or '') .. 'foodforget,perjob'
+            -- (2026-12-10, recruits stage 1) recruits = !recruit and the rec| / recend| lines (squad_recruits.lua; servermenu 1.69)
+            .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil) and ',recruits' or '')
+            -- (2026-12-10, recruits: merits) recmerits = !recruit merits | merit and the recm| / recmi| / recmend| lines
+            -- (squad_recruit_merits.lua; servermenu 1.70)
+            .. ((xi.recruits ~= nil and xi.recruits.merits ~= nil and xi.recruits.merits.command ~= nil) and ',recmerits' or '')
+            -- (2026-12-11, Squadmates V2) recrow = every recruit has a squad card: the rec| lines come with this answer,
+            -- with recslot| lines (servermenu 1.71: Release and Merits on the card, no Recruits list in the Bots tab)
+            .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil) and ',recrow' or '')
+            -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
+            .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
+            -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
+            -- (servermenu 1.75; with every word this line is 98 bytes of at most 150)
+            .. ',panelpage,presets1')
+        pcall(function()
+            require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
+        end)
+        if xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil then
+            pcall(xi.recruits.panel, player)
+        end
+        -- squadpanel:body|<classic|new>|<1 chosen by the player, 0 the world's default>
+        if xi.recruits ~= nil and xi.recruits.bodyMode ~= nil then
+            local okB, bodyMode, chosen = pcall(xi.recruits.bodyMode, player)
+            if okB then
+                say(player, string.format('squadpanel:body|%s|%d', bodyMode, chosen and 1 or 0))
+            end
+        end
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
 
@@ -7063,7 +8019,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local main, sub, subLevel = levelsFor(mate, nil, player)
         local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        local live               = summonedMate(player, mate.id)
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
+        local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
         local sheetRace          = mate.race
@@ -7167,6 +8125,23 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         local worn = mate.equip[mate.mjob] or {}
+        -- (V2, Discord bug reports 12-11) a mate out as a character wears real items: the sheet lists what it wears now
+        -- (level sync takes off pieces above the synced level), and names each saved piece that is not on
+        if liveBody then
+            local saved = worn
+            worn = {}
+            for slot = 0, 15 do
+                local okE, itemId = pcall(live.getEquipID, live, slot)
+                worn[slot] = okE and tonumber(itemId) or 0
+                local want = saved[slot]
+                if want ~= nil and want ~= 0 and want ~= worn[slot] then
+                    local info = GetSquadItemInfo(want)
+                    say(player, string.format('squadsheet:note|Saved %s %s is not worn now (it plays at level %d).', equipSlotNames[slot],
+                        clean(info.valid and info.name or want), live:getMainLvl()))
+                end
+            end
+        end
+
         for slot = 0, 15 do
             local itemId = worn[slot]
             if itemId ~= nil and itemId ~= 0 then
@@ -7191,8 +8166,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-11-23, Frost) the spells and job abilities a called mate can use now (squad.cpp SquadKnownActions):
         --   squadsheet:spell|<name>|<MP cost>      squadsheet:ability|<name>|<level>
-        if live ~= nil and SquadKnownActions then
-            local okKnown, known = pcall(SquadKnownActions, live)
+        -- (V2, Discord bug reports 12-11) a mate's body: from the character (SquadKnownActions knows only a Trust's lists)
+        if live ~= nil and (SquadKnownActions or liveBody) then
+            local okKnown, known = pcall(liveBody and bodyKnownActions or SquadKnownActions, live)
             if okKnown and type(known) == 'table' then
                 for _, sp in ipairs(known.spells or {}) do
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
@@ -7266,6 +8242,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         local id = SaveSquadMate(charId, slot, { name = name, race = 1, face = 0, nation = 0, mjob = job, sjob = 0, template = 0 })
         SetSquadJob(id, job, clampLevel(level), 0)
+        if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
         chatNewMate(name, 1, jobNames[job], clampLevel(level), "San d'Oria")
         say(player, string.format('Created %s in slot %d. Use !squad call %d to bring them out.', name, slot, slot))
         return
@@ -7369,12 +8346,16 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-01, Discord Josh / FalconX51) how the puller opens: !squad camp opener <auto|ranged|spell|provoke> [mate slot];
             -- without a slot, the current puller. Kept per mate (SQUAD_CAMPX.OPENERS).
             local c = camps[charId]
-            local who = tonumber(arg3 or '') or SQUAD_CAMPX.pullerId(c)
+            local who = SQUAD_CAMPX.openerWho(player, c, { arg3, arg4, arg5, arg6 })
+            if who == nil then
+                say(player, 'There is no mate in that slot.')
+                return
+            end
+
             local pick = SQUAD_CAMPX.OPENERS[string.lower(arg2 or '')]
             -- (2026-12-04) !squad camp opener spell <name> [slot]: which spell (also sets the opener to Spell); "spell auto" clears it
-            local spellWords, spellWho = SQUAD_CAMPX.openerSpellArgs({ arg3, arg4, arg5, arg6 }, SQUAD_CAMPX.pullerId(c))
+            local spellWords = SQUAD_CAMPX.openerSpellArgs({ arg3, arg4, arg5, arg6 })
             if pick == 2 and #spellWords > 0 then
-                who = spellWho
                 local word = string.lower(spellWords[1])
                 local id = (word == 'auto' or word == 'list' or word == 'default') and 0 or SQUAD_CAMPX.spellIdOf(spellWords)
                 if who == 0 then
@@ -7532,8 +8513,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     names[#names + 1] = member:getName() .. ' (White Mage)'
                 end
             end
-            for _, trust in ipairs(SQUAD_CAMPX.healers(player, squadTrusts(player))) do
-                names[#names + 1] = trust:getPacketName()
+            for _, trust in ipairs(SQUAD_CAMPX.healers(player, SQUAD_CAMPX.mates(player, squadTrusts(player)))) do
+                names[#names + 1] = SQUAD_CAMPX.nameOf(trust)
             end
 
             if want > 0 then
@@ -7595,6 +8576,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local pos = player:getPos()
             local old = camps[charId]
             camps[charId] = { zone = player:getZoneID(), x = pos.x, y = pos.y, z = pos.z, puller = old and old.puller or 0, state = 'idle', pulls = old and old.pulls or 0,
+                              pullerBot = old and old.pullerBot or nil, -- (2026-12-12) a character puller stays the puller too
                               want = old and old.zone == player:getZoneID() and old.want or nil,
                               paused = true } -- (waits for Start: !squad camp start, or the Start button)
             campApplyAll(player)
@@ -7622,6 +8604,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
+        -- (V2, Discord bug reports 12-11) a mate out as a character (New): !squad pull <slot|name> makes its body the puller,
+        -- as a bot player (before: "Call that mate first", the check only knew Trusts)
+        if pullBot == nil and who ~= 'me' and who ~= 'off' then
+            local byName = findMate(squad, tonumber(who) or -1)
+            for _, m in ipairs(squad) do
+                if byName == nil and string.lower(m.name) == who then
+                    byName = m
+                end
+            end
+
+            pullBot = byName and mateBody(player, byName.id) or nil
+        end
+
         if pullBot then
             local c = camps[charId]
             if c == nil then
@@ -7639,8 +8634,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             c.puller, c.pullerBot, c.state, c.nextPull = 0, pullBot:getID(), 'idle', os.time() + 2
-            say(player, string.format('%s pulls. Monsters %s within %d yalms of camp, one at a time.',
+            say(player, string.format('%s pulls. Monsters %s within %d yalms of camp, one at a time when everyone is ready.',
                 pullBot:getName(), squadCampWindowText(player), campRange(player)))
+            SQUAD_CAMPX.notWaiting(player, c)
+            SQUAD_CAMPX.push(player, true)
             return
         elseif who ~= 'me' and who ~= 'off' then
             mate = findMate(squad, tonumber(who) or -1)
@@ -7676,6 +8673,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if mate == nil then
             c.puller = 0
             say(player, 'You pull. Bring them back within 20 yalms of camp and the squad joins in.')
+            SQUAD_CAMPX.notWaiting(player, c)
+            SQUAD_CAMPX.push(player, true)
             return
         end
 
@@ -7725,8 +8724,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local word = arg1 and string.lower(arg1) or ''
         if word == 'off' then
             player:setCharVar('SQUAD_TOWN_FOLLOW', 1)
+            player:setCharVar('SQUAD_TOWN_WAIT', 0)
         elseif word == 'on' then
             player:setCharVar('SQUAD_TOWN_FOLLOW', 0)
+            player:setCharVar('SQUAD_TOWN_WAIT', 1) -- (2026-12-12) chosen: the mates out as characters wait too (squad_town.lua)
+        end
+
+        if player:getCharVar('SQUAD_TOWN_FOLLOW') == 0 and player:getCharVar('SQUAD_TOWN_WAIT') ~= 1 then
+            say(player, 'Town: New squad mates come into towns with you, Classic ones wait outside (!squad town on: all wait outside, !squad town off: all come in).')
+            return
         end
 
         say(player, player:getCharVar('SQUAD_TOWN_FOLLOW') == 0
@@ -7735,9 +8741,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    if action == 'dismiss' and xi.squad.townForget then -- (2026-12-12) one that waits outside a town stays home
+        local one = arg1 ~= nil and string.lower(arg1) ~= 'all'
+        local gone = one and findMate(squad, tonumber(arg1) or 0) or nil
+        if not one or gone then
+            xi.squad.townForget(player, gone and gone.id or nil)
+        end
+    end
+
     if action == 'dismiss' and arg1 ~= nil and string.lower(arg1) ~= 'all' then
         -- one mate leaves, the others stay (needs the squad.cpp of v0.1.27: SquadDismissMate)
         local mate = findMate(squad, tonumber(arg1) or 0)
+        -- (2026-12-10, recruits) an enlisted mate is out as a character: its recruit is dismissed (squad_recruits.lua)
+        if mate ~= nil and xi.recruits ~= nil and type(xi.recruits.dismissMate) == 'function' and xi.recruits.dismissMate(player, mate) then
+            return
+        end
+
         local trust = mate and summonedMate(player, mate.id)
         if mate == nil then
             say(player, 'No squad mate in that slot. Use !squad to list them.')
@@ -7775,6 +8794,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
         player:clearTrusts()
+        -- (2026-12-10, recruits) squad mates that are out as characters go too (squad_recruits.lua)
+        if xi.recruits ~= nil and type(xi.recruits.dismissAllMates) == 'function' then
+            pcall(xi.recruits.dismissAllMates, player)
+        end
+
         chatSend('CTX', player:getZoneName(), player:getMainLvl(), 0, '', player:getName(), player:getRace())
         say(player, 'Your trusts and squad mates have been dismissed.')
         return
@@ -7793,7 +8817,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local room = (xi.squad.MAX_ACTIVE or 5) + 1 - #player:getPartyWithTrusts() -- (a field, not MAX_ACTIVE: this function is at Lua's 60-upvalue limit)
             local index, home = 0, {}
             for _, mate in ipairs(orderedSquad(player, squad)) do
-                if not isSummoned(player, mate.id) then
+                if xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate) then
+                    -- (2026-12-13) out as a character already: it has its place in the party, so it takes none of the room that
+                    -- is left (it did, and mates after it in your order stayed home). Asked all the same: a fallen one rises.
+                    callWithCooldown(player, mate)
+                elseif not isSummoned(player, mate.id) then
                     if index >= room then
                         home[#home + 1] = mate.name
                     else
@@ -7830,7 +8858,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     -- The Squad menu's "Apply now": the mates who are out come back with their new settings (no cooldown)
     -- (unified gambits) !squad reapply <bot|me|99|100+>: an engine-run member builds its rules again at once (it is not called)
     if
-        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1))
+        action == 'reapply' and (xi.squad.botAway ~= nil and xi.squad.botAway(player, arg1, action)) -- (V2 parity P2: a mate-body's card)
     then
         return
     end
@@ -8074,30 +9102,30 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
     if action == 'order' then
         -- Who "call all" brings out first: !squad order 3 1 2  (slots not listed come after, in slot order)
+        -- (2026-12-11) every word counts (was the first four), slots 1-MAX_SLOTS; with commas, any number of them
         local words = {}
-        local given = { arg1, arg2, arg3, arg4 }
-        for i = 1, 4 do
-            for w in tostring(given[i] or ''):gmatch('[^%s,]+') do
+        for _, given in ipairs({ arg1 or '', arg2 or '', arg3 or '', arg4 or '', arg5 or '', arg6 or '', arg7 or '', arg8 or '', arg9 or '' }) do
+            for w in tostring(given):gmatch('[^%s,]+') do
                 words[#words + 1] = w
             end
         end
 
         if words[1] and string.lower(words[1]) == 'reset' then
-            player:setCharVar('SQUAD_ORDER', 0)
+            setSquadOrder(player, {})
             say(player, '"Call all" brings your mates out in slot order again.')
             return
         end
 
-        local code, seen = '', {}
+        local slots, seen = {}, {}
         for _, w in ipairs(words) do
             local slot = tonumber(w)
-            if slot and slot >= 1 and slot <= 9 and findMate(squad, slot) and not seen[slot] then
+            if slot and slot >= 1 and slot <= MAX_SLOTS and findMate(squad, slot) and not seen[slot] then
                 seen[slot] = true
-                code = code .. slot
+                slots[#slots + 1] = slot
             end
         end
 
-        if code == '' then
+        if #slots == 0 then
             local names = {}
             for _, mate in ipairs(orderedSquad(player, squad)) do
                 names[#names + 1] = mate.slot .. ' ' .. mate.name
@@ -8107,7 +9135,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        player:setCharVar('SQUAD_ORDER', tonumber(code))
+        if not setSquadOrder(player, slots) then
+            say(player, 'The "call all" order could not be saved. Try again.')
+            return
+        end
+
         local names = {}
         for _, mate in ipairs(orderedSquad(player, squad)) do
             names[#names + 1] = mate.name
@@ -8255,22 +9287,36 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    if action == 'fighton' then
-        -- (2026-11-30, the owner) opt-in: with your weapon sheathed (outside a camp) the squad keeps fighting the party's fight
+    if action == 'words' then
+        -- (2026-12-12, the owner) what party chat understands (custom/v2/words.lua)
+        local words = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'words') or nil
+        for _, line in ipairs(words and words.LIST or { 'Not loaded.' }) do
+            say(player, line)
+        end
+
+        return
+    end
+
+    if action == 'defend' or action == 'fighton' then
+        -- (2026-11-30, the owner) with your weapon sheathed (outside a camp) the squad keeps fighting the party's fight
         -- (a monster on you or a mate, or with enmity on one) within 25 yalms of you, and joins one that hits you or that you
         -- started with a spell or a shot. Never a monster nobody has touched. Walk away, !squad stop (30 s) or turn it off to
         -- call them off. The char var SQUAD_FIGHT_ON is read by trust_controller.cpp (FightOnTarget).
+        -- (2026-12-12, the owner; Discord "Allow Squadmates to be defensive") called "Defend the party" now, and on from the
+        -- start for squad mates that are characters (xi.squad.defendOn, bots.lua xi.bots.defends)
         local wanted = string.lower(arg1 or '')
         if wanted == 'on' or wanted == '1' then
             player:setCharVar('SQUAD_FIGHT_ON', 1)
-            say(player, 'Your squad now keeps fighting without your weapon drawn: monsters on you or your party within 25 yalms of you. ' ..
-                'Walk away, !squad stop or !squad fighton off to call them off.')
+            player:setCharVar('SQUAD_FIGHT_OFF', 0)
+            say(player, 'Your squad now defends the party: it fights any monster on you or your party within 25 yalms of you, also without your weapon drawn. ' ..
+                'Walk away, !squad stop or !squad defend off to call them off.')
         elseif wanted == 'off' or wanted == '0' then
             player:setCharVar('SQUAD_FIGHT_ON', 0)
+            player:setCharVar('SQUAD_FIGHT_OFF', 1)
             say(player, 'Your squad fights again only while your weapon is drawn (outside a camp).')
         else
-            local now = player:getCharVar('SQUAD_FIGHT_ON') ~= 0 and 'on' or 'off'
-            say(player, '!squad fighton on | off   - the squad keeps fighting without your weapon drawn. Now: ' .. now)
+            local now = xi.squad.defendOn(player) and 'on' or 'off'
+            say(player, '!squad defend on | off   - the squad fights any monster that attacks your party, also without your weapon drawn. Now: ' .. now)
         end
 
         return
@@ -8683,10 +9729,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             local slotIndex = arg3 and equipSlots[string.lower(arg3)]
             if slotIndex ~= nil then
                 squadLockstyleSet(player, mate.id, slotIndex, 0)
-                say(player, string.format('%s shows its own %s gear again. Dismiss and call them again to apply.', mate.name, equipSlotNames[slotIndex]))
+                say(player, string.format('%s shows its own %s gear again. %s', mate.name, equipSlotNames[slotIndex], SQUAD_CAMPX.lookApply(player, mate)))
             else
                 squadLockstyleClear(player, mate.id)
-                say(player, string.format('Lockstyle off: %s shows the gear it wears. Dismiss and call them again to apply.', mate.name))
+                say(player, string.format('Lockstyle off: %s shows the gear it wears. %s', mate.name, SQUAD_CAMPX.lookApply(player, mate)))
             end
             return
         elseif what == 'set' then
@@ -8699,7 +9745,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     n = n + 1
                 end
             end
-            say(player, string.format('%s keeps this look (%d pieces) whatever it wears from now on. Dismiss and call them again to apply.', mate.name, n))
+            say(player, string.format('%s keeps this look (%d pieces) whatever it wears from now on. %s', mate.name, n, SQUAD_CAMPX.lookApply(player, mate)))
             return
         end
 
@@ -8744,7 +9790,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         squadLockstyleSet(player, mate.id, slotIndex, itemId)
-        say(player, string.format('%s now looks like it wears %s (%s). Dismiss and call them again to apply.', mate.name, info.name, equipSlotNames[slotIndex]))
+        say(player, string.format('%s now looks like it wears %s (%s). %s', mate.name, info.name, equipSlotNames[slotIndex], SQUAD_CAMPX.lookApply(player, mate)))
         return
     elseif action == 'unequip' then
         local which = string.lower(arg2 or '')
@@ -8825,6 +9871,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         player:setCharVar('SQUAD_CALLED_' .. mate.id, 0)
         player:setCharVar('SQUAD_CIPHER_' .. mate.id, 0) -- (2026-12-03) its Cipher look (squad_ciphers.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').clearJobSettings(player, mate.id) end) -- (2026-11-29) per job
+        pcall(function() require('modules/custom/lua/squad_presets').forget(player, mate.id) end) -- (2026-12-13) its place in your presets
         squadBlueSetPut(player, mate.id, nil)
         chatSend('DELETE', mate.name)
         DeleteSquadMate(charId, mate.slot)
@@ -8954,12 +10001,12 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         local buildName = string.lower(arg3 or '')
         if sub == 'auto' then
             squadBlueSetPut(player, mate.id, nil)
-            say(player, string.format('%s picks their own blue magic again. Dismiss and call them again to apply it.', mate.name))
+            say(player, string.format('%s picks their own blue magic again. %s', mate.name, st.apply))
         elseif sub == 'clear' then
             -- (2026-11-25) your own set with nothing in it, to build one from a clean slate
             squadBlueSetPut(player, mate.id, {})
-            say(player, string.format('%s\'s set is empty now (your own set). !squad blu %d set <spell> adds spells, or load <build>. Dismiss and call them again to apply it.',
-                mate.name, mate.slot))
+            say(player, string.format('%s\'s set is empty now (your own set). !squad blu %d set <spell> adds spells, or load <build>. %s',
+                mate.name, mate.slot, st.apply))
         elseif sub == 'save' then
             -- (2026-11-25) save the set as a named build: your own set as you made it, or what the automatic set holds now
             local ids = SQUAD_BLUX.current(player, mate, st)
@@ -8981,8 +10028,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             else
                 local kept, skipped, used = SQUAD_BLUX.fit(st, b.ids)
                 squadBlueSetPut(player, mate.id, kept)
-                say(player, string.format('%s loads "%s": %d spells, %d/%d slots, %d/%d points. Dismiss and call them again to apply it.',
-                    mate.name, buildName, #kept, #kept, st.slots, used, st.points))
+                say(player, string.format('%s loads "%s": %d spells, %d/%d slots, %d/%d points. %s',
+                    mate.name, buildName, #kept, #kept, st.slots, used, st.points, st.apply))
                 if #skipped > 0 then
                     say(player, 'Left out: ' .. table.concat(skipped, ', '))
                 end
@@ -9048,8 +10095,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             squadBlueSetPut(player, mate.id, copy)
-            say(player, string.format('%s %s %s (your own set now; !squad blu %d auto to let them choose). Dismiss and call them again to apply it.',
-                mate.name, sub == 'set' and 'sets' or 'unsets', k.name, mate.slot))
+            say(player, string.format('%s %s %s (your own set now; !squad blu %d auto to let them choose). %s',
+                mate.name, sub == 'set' and 'sets' or 'unsets', k.name, mate.slot, st.apply))
         else
             -- the list, also for the Squad window: blu|slot|slots|points|used|auto, blus|slot|id|name|level|points|set, blue|slot
             say(player, string.format('squadpanel:blu|%d|%d|%d|%d|%d', mate.slot, st.slots, st.points, st.used, st.auto and 1 or 0))
@@ -9277,6 +10324,34 @@ do
 end
 
 xi.module.registerCommand('squad', commandObj)
+
+-- (2026-12-13) !squad for another file: squad_presets.lua calls, dismisses and changes mates by the same rules as you do
+xi.squad.command = function(player, ...)
+    return commandObj.onTrigger(player, ...)
+end
+
+-- (2026-12-13) !squad panel <slots>: -> the slots asked for that are yours ("3,1,12"; nil = no page: all of them), and those
+-- mates: { list = in squad order, has = { [slot] = true } }
+xi.squad.panelPage = function(squad, text)
+    local want, names, list, has = {}, {}, {}, {}
+    for slot in string.gmatch(tostring(text or ''), '%d+') do
+        want[tonumber(slot)] = true
+    end
+
+    for _, mate in ipairs(squad) do
+        if next(want) == nil or want[mate.slot] then
+            list[#list + 1] = mate
+            has[mate.slot] = true
+            names[#names + 1] = tostring(mate.slot)
+        end
+    end
+
+    if #list == 0 and next(want) ~= nil then -- (no such slots: the whole answer)
+        return xi.squad.panelPage(squad, nil)
+    end
+
+    return next(want) ~= nil and table.concat(names, ',') or nil, { list = list, has = has }
+end
 
 -----------------------------------
 -- !startergear: the basic level 1 gear for a job (the starter weapon and plain armor)
@@ -9542,6 +10617,7 @@ jobs[jobIds.RDM] =
 -- Thief: Sneak Attack and Trick Attack are handled by squadThiefTick below (main THF or /THF), the rest is melee
 jobs[jobIds.THF] = {}
 
+-- V1 BEGIN: the squad Thief's Sneak/Trick Attack tick (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Squad thieves (main or sub THF), every tick: Sneak Attack from behind the target, Trick Attack from behind
 -- whoever the target is fighting. SQUAD_FLANK tells the trust controller where to stand (1 behind the target,
 -- 2 behind the tank); it is cleared once the hit lands or the fight ends. (global: squad.lua is at the local limit)
@@ -9634,6 +10710,7 @@ function squadThiefTick(mob)
         mob:setLocalVar('SQUAD_FLANK', flank)
     end
 end
+-- V1 END: the squad Thief's Sneak/Trick Attack tick
 
 -- Paladin: Holy Circle 5, Sentinel 30; Flash and Cure come from the spell list
 jobs[jobIds.PLD] =
@@ -9673,6 +10750,7 @@ SQUAD_BRD_SONG_INFO =
     MARCH  = { level = 29, effect = 'MARCH',  family = 'MARCH' },
 }
 
+-- V1 BEGIN: the squad Bard's party songs (closed: serious fixes only, see modules/custom/v1_closed.txt)
 function squadBardParty(mob)
     local ok, kind = pcall(function()
         local master = mob:getMaster()
@@ -9705,6 +10783,7 @@ function squadBardParty(mob)
     end)
     return ok and kind or 'melee'
 end
+-- V1 END: the squad Bard's party songs
 
 jobs[jobIds.BRD] =
 {
@@ -9950,6 +11029,17 @@ local function ruleAction(spec)
         return { ai.r.JA, ai.s.SPECIFIC, id }
     elseif kind == 'ranged' then
         return { ai.r.RATTACK, 0, 0 }
+    elseif kind == 'shot' then
+        -- (Squadmates V2, 2026-12-12) a ranged attack with the named ammunition (custom/v2/ammo.lua puts it on when the engine
+        -- asks). A Classic squad mate wears no ammunition of its own: a plain ranged attack.
+        local IT = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'items') or nil
+        local id = type(IT) == 'table' and IT.idOf(spec[2]) or nil
+        if id == nil or type(rawget(_G, 'SquadAmmoEngine')) ~= 'function' then
+            print(string.format('[squad] ranged attack with %s needs known ammunition and the updated map server - rule skipped', tostring(spec[2])))
+            return nil
+        end
+
+        return { ai.r.RATTACK, ai.s.SPECIFIC, id }
     elseif kind == 'nuke' then
         -- (2026-11-18) the best nuke of the element the monster is weakest to. HIGHEST with no family picked from
         -- every spell without a family, i.e. Shock and Drown (Kennyj2007: a BLM that only cast those). The spell id 0
@@ -9977,7 +11067,10 @@ local function ruleAction(spec)
     elseif kind == 'pact' then
         -- (2026-11-30) a Blood Pact: the engine asks squad_summoner.lua (S.requestFromEngine) to have the avatar use it
         -- (BURST = "Burst pact": ability 0, the Summoner picks the window's element when the rule fires)
-        local id = spec[2] == 'BURST' and 0 or (xi.jobAbility and xi.jobAbility[spec[2]])
+        -- (2026-12-11) WEAK_ELEMENT / WEAK_PHYSICAL = "Weakness pact": ids no ability has (squad_summoner.lua S.WEAK_IDS)
+        local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
+        local weakId = okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' and smnW.WEAK_IDS[spec[2] or ''] or nil
+        local id = spec[2] == 'BURST' and 0 or weakId or (xi.jobAbility and xi.jobAbility[spec[2]])
         if id == nil or ai.r.PACT == nil or type(rawget(_G, 'SquadPactEngine')) ~= 'function' then
             print(string.format('[squad] Blood Pact %s needs a known pact and the updated map server - rule skipped', tostring(spec[2])))
             return nil
@@ -10077,6 +11170,11 @@ SQUAD_TWO_HOURS = { MIGHTY_STRIKES = true, HUNDRED_FISTS = true, BENEDICTION = t
     OVERDRIVE = true }
 
 local function applyRules(mob, rules, isSub)
+    local okEx, expander = pcall(require, 'modules/custom/lua/squad_rulesets')
+    if okEx and type(expander) == 'table' and type(expander.expandRules) == 'function' then
+        rules = expander.expandRules(rules) -- (2026-12-12: Sneak + Trick Attack with a weapon skill as one rule)
+    end
+
     for _, rule in ipairs(rules) do
         local subTwoHour = isSub and type(rule) == 'table' and type(rule.action) == 'table' and rule.action[1] == 'ja'
             and SQUAD_TWO_HOURS[tostring(rule.action[2])]
@@ -10210,6 +11308,32 @@ end
 
 -- Runs when a squad mate spawns: the main job at the main level, then the sub job (if any) at the sub level.
 -- Returns true if we handled it, false to let the template script run.
+-- (2026-12-12, the owner) a Rule Set warning at a call is said once per mate and kind until the server restarts, not at
+-- every call or zoning; the mate's name as you know it (a character's packet name can be empty)
+local squadWarned = {}
+local function squadWarnOnce(player, mob, kind)
+    local okK, key = pcall(function()
+        return string.format('%d|%d|%d|%s', player:getID(), mob:getLocalVar('SQUAD_ID'), mob:getMainJob(), kind)
+    end)
+    if not okK or squadWarned[key] then
+        return not okK
+    end
+
+    squadWarned[key] = true
+    return true
+end
+
+local function squadWarnName(mob)
+    local okP, name = pcall(mob.getPacketName, mob)
+    if not okP or name == nil or name == '' then
+        local okN, plain = pcall(mob.getName, mob)
+        name = okN and plain or ''
+        name = name:gsub('_', ' ')
+    end
+
+    return name ~= '' and name or 'Your squad mate'
+end
+
 local function squadSpawn(mob)
     -- (2026-11-25) the position the player chose for this mate (!squad position), for every job, also one without rules
     local posMaster = mob:getMaster()
@@ -10304,21 +11428,19 @@ local function squadSpawn(mob)
         -- (job expansion) what the set asks of the squad: managed Sneak/Trick Attack, songs for party roles (squad_jobs.lua)
         pcall(function() require('modules/custom/lua/squad_jobs').analyse(mob, customSet.rules) end)
         -- (2026-12-09, Discord blitz) the mate's preferred weapon skills (squad_ws_pref.lua): "Best" then chooses only among
-        -- the listed ones. None of them usable now: the list is not applied, and the player is told once per call.
+        -- the listed ones. (2026-12-11, Discord blitz "Preferred WS List - Lost on Dismiss/Call") NOT put on here: this runs
+        -- inside the call (SpawnSquadMate), which afterwards puts the gear on and builds the weapon skill list again
+        -- (squad.cpp limitWeaponSkills), so a list put on now was gone at once. Only marked here; the call puts it on
+        -- when SpawnSquadMate is done (squadApplyWsPref, after the call).
         pcall(function()
-            local prefOwner, prefId = mob:getMaster(), mob:getLocalVar('SQUAD_ID')
+            local prefOwner = mob:getMaster()
             -- (2026-12-10) only a called mate here: a character's rule build comes through a proxy table (gambits_member.lua
             -- install), which puts the list on the character itself
-            if type(mob) ~= 'userdata' or prefOwner == nil or prefId == 0 or prefOwner:getObjType() ~= xi.objType.PC then
+            if type(mob) ~= 'userdata' or prefOwner == nil or mob:getLocalVar('SQUAD_ID') == 0 or prefOwner:getObjType() ~= xi.objType.PC then
                 return
             end
 
-            local pref = require('modules/custom/lua/squad_ws_pref')
-            local used, listed = pref.apply(prefOwner, mob, prefId, mob:getMainJob())
-            if listed > 0 and used == 0 and pref.engineReady() then
-                prefOwner:printToPlayer(string.format('Squad: %s cannot use any of its preferred weapon skills now (its weapon or level), so it chooses among all of them.',
-                    mob:getPacketName()))
-            end
+            mob:setLocalVar('SQUAD_WSP_PENDING', 1)
         end)
         -- (pets wholly in Gambits) a job with a pet whose set holds no pet command: said once per call, so a set saved
         -- before pet commands existed does not leave the player wondering where the pet went
@@ -10326,18 +11448,18 @@ local function squadSpawn(mob)
         if mob:getLocalVar('SQUAD_PET_BYRULES') == 1 and mob:getLocalVar('SQUAD_PET_RULES') == 0
             and (petJob == xi.job.BST or petJob == xi.job.DRG or petJob == xi.job.PUP) then
             local petOwner = mob:getMaster()
-            if petOwner ~= nil and petOwner.printToPlayer ~= nil then
+            if petOwner ~= nil and petOwner.printToPlayer ~= nil and squadWarnOnce(petOwner, mob, 'pet') then
                 petOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no pet command, so it calls no pet. Add "Pet command" rules in Gambits (the Stock set shows them).',
-                    mob:getPacketName()))
+                    squadWarnName(mob)))
             end
         end
 
         -- (weapon skills only by rules) the same for a fighting job whose set holds no weapon skill rule
         if wsOnly and mob:getLocalVar('SQUAD_WS_RULES') == 0 and (SC_MELEE[petJob] or petJob == xi.job.RNG) then
             local wsOwner = mob:getMaster()
-            if wsOwner ~= nil and wsOwner.printToPlayer ~= nil then
+            if wsOwner ~= nil and wsOwner.printToPlayer ~= nil and squadWarnOnce(wsOwner, mob, 'ws') then
                 wsOwner:printToPlayer(string.format('Squad: %s\'s Rule Set has no weapon skill rule, so it uses no weapon skills. In Gambits, open the set and press "Add weapon skill rules".',
-                    mob:getPacketName()))
+                    squadWarnName(mob)))
             end
         end
     else
@@ -10426,23 +11548,24 @@ end
 
 local m = Module:new('squad')
 
+-- V1 BEGIN: the Trust templates' spawn, despawn and death (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Every trust script, because a squad mate can spawn from any of them. Normal trusts (no SQUAD_ID) are left exactly as they were.
 local templates =
 {
-   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido-marujido', 'aldo', 'aldo_uc',
+   'aaev', 'aagk', 'aahm', 'aamr', 'aatt', 'abenzio', 'abquhbah', 'adelheid', 'ajido_marujido', 'aldo', 'aldo_uc',
    'amchuchu', 'apururu_uc', 'arciela', 'arciela_ii', 'areuhat', 'august', 'ayame', 'ayame_uc', 'babban', 'balamor',
-   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'd_shantotto', 'darrcuiln', 'elivira',
+   'brygid', 'chacharoon', 'cherukiki', 'cid', 'cornelia', 'curilla', 'domina_shantotto', 'darrcuiln', 'elivira',
    'excenmille', 'excenmille_s', 'fablinix', 'ferreous_coffin', 'flaviria_uc', 'gadalar', 'gessho', 'gilgamesh',
-   'halver', 'i_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
-   'karaha-baruha', 'kayeel-payeel', 'king_of_hearts', 'klara', 'koru-moru', 'kukki-chebukki', 'kupipi', 'kupofried',
+   'halver', 'invincible_shield_uc', 'ingrid', 'ingrid_ii', 'iroha', 'iroha_ii', 'iron_eater', 'jakoh_uc', 'joachim',
+   'karaha_baruha', 'kayeel_payeel', 'king_of_hearts', 'klara', 'koru_moru', 'kukki_chebukki', 'kupipi', 'kupofried',
    'kuyin_hathdenna', 'lehko_habhoka', 'leonoyne', 'lhe_lhangavo', 'lhu_mhakaracca', 'lilisette', 'lilisette_ii',
-   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki-chebukki', 'margret', 'matsui-p', 'maximilian', 'mayakov',
+   'lion', 'lion_ii', 'luzaf', 'maat', 'maat_uc', 'makki_chebukki', 'margret', 'matsui_p', 'maximilian', 'mayakov',
    'mihli_aliapoh', 'mildaurion', 'mnejing', 'monberaux', 'moogle', 'morimar', 'mumor', 'mumor_ii', 'naja_salaheem',
    'naja_uc', 'najelith', 'naji', 'nanaa_mihgo', 'nashmeira', 'nashmeira_ii', 'noillurie', 'ovjang', 'pieuje_uc',
-   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel-akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
-   'rughadjeen', 'sakura', 'selh_teus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
+   'prishe', 'prishe_ii', 'qultada', 'rahal', 'rainemard', 'robel_akbel', 'romaa_mihgo', 'rongelouts', 'rosulatia',
+   'rughadjeen', 'sakura', 'selhteus', 'semih_lafihna', 'shantotto', 'shantotto_ii', 'shikaree_z', 'star_sibyl',
    'sylvie_uc', 'tenzen', 'tenzen_ii', 'teodor', 'trion', 'uka_totlihn', 'ullegore', 'ulmia', 'valaineral', 'volker',
-   'ygnas', 'yoran-oran_uc', 'zazarg', 'zeid', 'zeid_ii',
+   'ygnas', 'yoran_oran_uc', 'zazarg', 'zeid', 'zeid_ii',
 }
 
 for _, name in ipairs(templates) do
@@ -10509,6 +11632,7 @@ for _, name in ipairs(templates) do
         end
     end)
 end
+-- V1 END: the Trust templates' spawn, despawn and death
 
 -- Template trust speeches (like Naji's battle cries) are skipped for squad mates, whatever their job
 -- (2026-11-21, sparkiie: a Ninja mate's Mijin Gakure did its damage but the mate lived) the ability ends with
@@ -10523,6 +11647,7 @@ m:addOverride('xi.job_utils.ninja.useMijinGakure', function(player, target, abil
     return dmg
 end)
 
+-- V1 BEGIN: template Trust speeches (closed: serious fixes only, see modules/custom/v1_closed.txt)
 m:addOverride('xi.trust.message', function(mob, messageOffset)
     if mob:getLocalVar('SQUAD_ID') > 0 then
         return
@@ -10538,6 +11663,7 @@ m:addOverride('xi.trust.teamworkMessage', function(mob, teamworkMessages)
 
     return super(mob, teamworkMessages)
 end)
+-- V1 END: template Trust speeches
 
 -----------------------------------
 -- Experience (v0.3)
@@ -10686,11 +11812,11 @@ grantSquadExp = function(master, mate, squadId, gain)
         if master:getLocalVar(toldVar) ~= cap then
             master:setLocalVar(toldVar, cap)
             master:printToPlayer(string.format('%s is held at level %d by your level cap (limit break): complete the next limit break quest to let your squad grow too.',
-                mate:getPacketName(), cap))
+                SQUAD_CAMPX.nameOf(mate), cap))
         end
     end
     if outcome.gained > 0 then
-        local name = mate:getPacketName()
+        local name = SQUAD_CAMPX.nameOf(mate) -- (2026-12-12: a character has no packet name, the line had no name in it)
         master:printToPlayer(string.format('%s reaches level %d!', name, outcome.level))
         if mate:getObjType() == xi.objType.TRUST then
             mate:setLocalVar('SQUAD_RELEVEL', outcome.level) -- (resyncSquad calls them back at it once the fight is over)
@@ -10727,10 +11853,91 @@ grantSquadExp = function(master, mate, squadId, gain)
     end
 end
 
+-- V1 BEGIN: zoning: the Trusts come back in the new area (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -- Zoning takes the Trusts away (the game's rule): the mates who were out come back by themselves in the new area, a
 -- moment after you arrive, without the call timer. Through your Mog House (no Trusts inside) they wait for the next area.
+-- (2026-12-11, the shared chat brain: emote reactions, an idea from Squad Chatter) you /wave, /bow, /cheer... at a squad
+-- mate (out as a Trust or as a recruit) or at a bot player in your party: the mate answers in party chat through the
+-- chat helper (EMOTE line), a bot player through its own chat; a friendly emote is often returned with the same one.
+do -- (in a block: squad.lua is at Lua's local limit, these names stay inside it)
+local EMOTE_VERBS =
+{
+    [xi.emote.POINT] = 'points', [xi.emote.BOW] = 'bows', [xi.emote.SALUTE] = 'salutes', [xi.emote.KNEEL] = 'kneels',
+    [xi.emote.LAUGH] = 'laughs', [xi.emote.CRY] = 'cries', [xi.emote.NO] = 'shakes their head', [xi.emote.YES] = 'nods',
+    [xi.emote.WAVE] = 'waves', [xi.emote.GOODBYE] = 'waves goodbye', [xi.emote.WELCOME] = 'welcomes you',
+    [xi.emote.JOY] = 'jumps for joy', [xi.emote.CHEER] = 'cheers', [xi.emote.CLAP] = 'claps', [xi.emote.PRAISE] = 'praises',
+    [xi.emote.SMILE] = 'smiles', [xi.emote.POKE] = 'pokes', [xi.emote.SLAP] = 'slaps', [xi.emote.SIGH] = 'sighs',
+    [xi.emote.COMFORT] = 'comforts', [xi.emote.SURPRISED] = 'looks surprised', [xi.emote.AMAZED] = 'looks amazed',
+    [xi.emote.STARE] = 'stares', [xi.emote.BLUSH] = 'blushes', [xi.emote.ANGRY] = 'gets angry', [xi.emote.DOZE] = 'dozes off',
+    [xi.emote.GRIN] = 'grins', [xi.emote.DANCE] = 'dances', [xi.emote.THINK] = 'thinks', [xi.emote.HURRAY] = 'shouts hurray',
+    [xi.emote.DOUBT] = 'looks doubtful', [xi.emote.SULK] = 'sulks', [xi.emote.HUH] = 'looks puzzled',
+}
+local EMOTE_RETURNED = { [xi.emote.WAVE] = true, [xi.emote.BOW] = true, [xi.emote.SALUTE] = true, [xi.emote.CHEER] = true,
+    [xi.emote.CLAP] = true, [xi.emote.GOODBYE] = true, [xi.emote.SMILE] = true, [xi.emote.DANCE] = true, [xi.emote.JOY] = true,
+    [xi.emote.HURRAY] = true, [xi.emote.YES] = true }
+local chatLastEmote = {}
+
+local function chatOnEmote(player, emoteId)
+    local verb = EMOTE_VERBS[emoteId]
+    local target = verb and player:getCursorTarget()
+    if not target or target:getID() == player:getID() then
+        return
+    end
+
+    local now = os.time()
+    if (chatLastEmote[target:getID()] or 0) + 8 > now then -- (one reaction per mate every few seconds)
+        return
+    end
+
+    local mateName
+    if target:getObjType() == xi.objType.TRUST and target:getLocalVar('SQUAD_ID') > 0 and xi.squad.mine(player, target) then
+        mateName = target:getPacketName()
+    elseif target:getObjType() == xi.objType.PC and BotIsBot and BotIsBot(target:getID()) then
+        local recruits = rawget(xi, 'recruits')
+        if recruits and recruits.mateNameOf then
+            local okR, name = pcall(recruits.mateNameOf, target:getID())
+            mateName = okR and name or nil
+        end
+
+        if not mateName then -- a bot player of your party
+            local party = false
+            for _, member in pairs(player:getParty() or {}) do
+                party = party or member:getID() == target:getID()
+            end
+
+            local okT, talk = pcall(require, 'modules/custom/lua/bots_chat')
+            if party and okT and type(talk) == 'table' and talk.onEmote then
+                chatLastEmote[target:getID()] = now
+                talk.onEmote(player, target, verb)
+                if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
+                    target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
+                end
+            end
+
+            return
+        end
+    end
+
+    if mateName then
+        chatLastEmote[target:getID()] = now
+        if xi.squad.chatOwnerOk(player) then -- (the character that has the conversation, chatOwnerOk)
+            chatSend('EMOTE', verb, mateName)
+        end
+        if EMOTE_RETURNED[emoteId] and math.random() < 0.6 and not xi.squad.quiet() then
+            target:sendEmote(player, emoteId, xi.emoteMode.MOTION, false)
+        end
+    end
+end
+
+m:addOverride('xi.player.onPlayerEmote', function(player, emoteId)
+    super(player, emoteId)
+    pcall(chatOnEmote, player, emoteId)
+end)
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
+    pcall(xi.squad.quietBots)
 
     -- (spells from scrolls) a squad Blue Mage out with you may learn blue magic from what the party defeats
     if not (BotIsBot and BotIsBot(player:getID())) then
@@ -10886,6 +12093,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
 
     return result
 end)
+-- V1 END: zoning: the Trusts come back in the new area
 
 -- (F13, 2026-11-25) a squad Summoner's Blood Pact went off (the player's own MP and recast code just ran on the
 -- primary target): squad_summoner.lua starts the recast only now, so a pact that never went costs neither MP nor time
@@ -10953,6 +12161,15 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
                 end
             end
         end
+
+        -- (2026-12-12) the same for a puller that is a character: the game gives it nothing more than 100 yalms away
+        if camp and camp.zone == mob:getZoneID() and camp.pullerBot then
+            for _, b in ipairs(xi.squad.bodies(member)) do
+                if b.entity:getID() == camp.pullerBot and b.entity:checkDistance(mob) > 100 then
+                    table.insert(sharing, { mate = b.entity, squadId = b.mateId, body = true })
+                end
+            end
+        end
     end
 
     if #sharing == 0 then
@@ -10990,7 +12207,11 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
 
     for _, entry in ipairs(sharing) do
         -- once per kill: on its own player's share (this runs for every player in the party near the kill)
-        if xi.squad.pays(member, entry.mate) then
+        if entry.body then
+            xi.v2.body.record(member, entry.mate, function()
+                awardSquadExp(super, member, entry.mate, mob, shared, entry.squadId)
+            end)
+        elseif xi.squad.pays(member, entry.mate) then
             awardSquadExp(super, member, entry.mate, mob, shared, entry.squadId)
         end
     end
@@ -11021,6 +12242,10 @@ xi.squad.activeMates = activeMates
 xi.squad.callMate     = callMate
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
+-- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again
+xi.squad.forgetOrder = function(player)
+    orderSeen[player:getID()] = nil
+end
 xi.squad.squadTrusts  = squadTrusts
 xi.squad.zoneOut      = zoneOut
 xi.squad.CALL_GAP_MS  = CALL_GAP_MS
@@ -11034,29 +12259,170 @@ xi.squad.campInfo = function(player)
         return nil
     end
 
+    -- (2026-12-12, Discord blitz) how far from the camp spot the characters fight: your Fight radius. A monster the puller
+    -- brought that stops short of it (it shoots or casts) is fought anyway after HOME_GRACE seconds, or nobody would.
+    c.fight = SQUAD_CAMPX.fightRadius(player)
+    if c.homeAt ~= nil and os.time() - c.homeAt >= SQUAD_CAMPX.HOME_GRACE then
+        c.fight = 20
+    end
+
     return c
 end
 
-xi.squad.campPickFor = function(player)
-    local c = camps[player:getID()]
-    if c == nil then
+SQUAD_CAMPX.HOME_GRACE = 8 -- seconds
+SQUAD_CAMPX.BEAT_LOST  = 10 -- seconds without a word from a character that is out pulling (it fell, left or was dismissed)
+
+-- (2026-12-12) the camp's upkeep for a party without a Trust mate (campTick runs from theirs): asked by every character each
+-- second, done once. With Trusts too it does no harm twice.
+xi.squad.campKeep = function(player)
+    local c, now = camps[player:getID()], os.time()
+    if c == nil or now < (c.keepAt or 0) then
+        return
+    end
+
+    c.keepAt = now + 1
+    if not SQUAD_CAMPX.keep(player, c, now) or not c.pullerBot then
+        return
+    end
+
+    SQUAD_CAMPX.focus(player, c)
+    if c.state == 'pulling' and now - (c.beatAt or now) > SQUAD_CAMPX.BEAT_LOST then
+        c.state, c.targetEnt, c.nextPull = 'idle', nil, now + 5
+    end
+end
+
+-- (2026-12-12, Discord Altair: "V2 puller ignoring squad Healer MP / Others MP") a character is the camp's puller and stands
+-- ready: the monster it goes for now, or nil. The rules are campTick's: no pull in a fight unless "Next pull at" allows it, a
+-- pause of CAMP_PULL_GAP seconds after a fight, everyone ready. fighting: bots.lua sees a camp fight going on.
+xi.squad.campNextPull = function(player, puller, fighting)
+    local c, now = camps[player:getID()], os.time()
+    if c == nil or c.zone ~= player:getZoneID() or c.paused then
         return nil
     end
 
-    local ok, mob = pcall(campPick, player, c)
-    return ok and mob or nil
+    local trusts, busyWho = squadTrusts(player), nil
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if busyWho == nil and member:getZoneID() == c.zone and member:isEngaged() then
+            busyWho = SQUAD_CAMPX.nameOf(member)
+        end
+    end
+
+    local foesN, foeName = SQUAD_CAMPX.foes(player, c)
+    local early = nil
+    if fighting or busyWho ~= nil or foesN > 0 then
+        local why
+        early, why = SQUAD_CAMPX.earlyPullFoe(player, c, puller, trusts)
+        if early == nil then
+            c.state = 'fighting'
+            SQUAD_CAMPX.notWaiting(player, c)
+            squadCampWhy(c, why or string.format('not pulling: %s', busyWho and (busyWho .. ' is still engaged') or
+                (tostring(foeName) .. ' is still on the party at camp')))
+            return nil
+        end
+    else
+        c.homeAt = nil -- (nothing is fought: the next one has its own HOME_GRACE, also after a pull that was given up)
+        if c.state ~= 'idle' then
+            c.state = 'idle'
+            c.nextPull = now + math.random(CAMP_PULL_GAP[1], CAMP_PULL_GAP[2])
+        end
+    end
+
+    if early == nil and now < (c.nextPull or 0) then
+        return nil
+    end
+
+    if not SQUAD_CAMPX.ready(player, c, puller, trusts, now) then
+        return nil
+    end
+
+    local target = SQUAD_CAMPX.pick(player, c, now)
+    if target == nil then
+        return nil
+    end
+
+    if early ~= nil then
+        print(string.format('[squad] pull: early pull, %s is at %d%% (setting %d%%)', early:getName(), early:getHPP(), player:getCharVar('SQUAD_PULL_AT_HP')))
+    end
+
+    c.state, c.since, c.pullStart, c.beatAt, c.targetEnt = 'pulling', now, now, now, target
+    c.foesBase = nil
+    c.pulls = (c.pulls or 0) + 1
+    print(string.format('[squad] pull: %s (job %d, MP %d) goes for %s (level %d), %.0f yalms from camp', puller:getName(), puller:getMainJob(),
+        puller:getMP(), target:getName(), target:getMainLvl(), campDistance(c, target:getPos())))
+    return target
+end
+
+-- (2026-12-12) a character on its way out to a monster nobody fights yet: must it give the pull up? Asked every second. 'far':
+-- it strayed past the pull range (a ledge, a wall, a long way round), that monster is left alone for two minutes. 'help': a
+-- monster came for the party at camp since it left (foesBase: the one of an early pull does not count). Both are campTick's
+-- rules for a Trust puller. nil: carry on.
+xi.squad.campPullStop = function(player, puller, mob)
+    local c, now = camps[player:getID()], os.time()
+    if c == nil or mob:isEngaged() then
+        return nil
+    end
+
+    local away = campDistance(c, puller:getPos())
+    if away > campRange(player) + 25 then
+        c.skip = c.skip or {}
+        c.skip[mob:getID()] = now + 120
+        c.state, c.targetEnt, c.nextPull = 'idle', nil, now + 10
+        campSay(player, puller, 'too far round, coming back')
+        print(string.format('[squad] pull: %s is %.0f yalms from camp, past the leash; giving this one up', puller:getName(), away))
+        return 'far'
+    end
+
+    local n, name = SQUAD_CAMPX.foes(player, c)
+    c.foesBase = math.min(c.foesBase or n, n)
+    if n > c.foesBase then
+        c.state, c.since, c.targetEnt, c.foesBase = 'fighting', now, nil, nil
+        campSay(player, puller, 'camp is under attack, coming back to help')
+        print(string.format('[squad] pull: %s dropped the pull, %s is on the party at camp', puller:getName(), tostring(name)))
+        return 'help'
+    end
+
+    return nil
+end
+
+-- (2026-12-12) a character is back at camp and its monster stopped short (it casts or shoots): where to run so it follows in,
+-- past the camp on the far side from it (SQUAD_DRAG, campTick's numbers). nil: it is close enough, or the tries are used up.
+xi.squad.campDragSpot = function(player, mob, tries)
+    local c, D = camps[player:getID()], SQUAD_DRAG
+    if c == nil or not D.on or tries >= D.max or not mob:isAlive() or not mob:isEngaged() then
+        return nil
+    end
+
+    local mp = mob:getPos()
+    local len = campDistance(c, mp)
+    if len <= D.far then
+        return nil
+    end
+
+    print(string.format('[squad] pull: %s stopped %.0f yalms from camp, the puller runs past the camp to bring it in', mob:getName(), len))
+    return { x = c.x + (c.x - mp.x) / len * D.past, y = c.y, z = c.z + (c.z - mp.z) / len * D.past, near = D.near, till = os.time() + D.timeout }
+end
+
+-- that pull is over. mob: the monster it brought to camp (alive and fighting), else nil and no new pull for `wait` seconds
+xi.squad.campPullEnd = function(player, mob, wait)
+    local c, now = camps[player:getID()], os.time()
+    if c == nil then
+        return
+    end
+
+    c.targetEnt = mob
+    if mob == nil then
+        c.state, c.nextPull = 'idle', now + (wait or 5)
+        return
+    end
+
+    c.state, c.since, c.homeAt = 'fighting', now, c.homeAt or now
+    SQUAD_CAMPX.home(player, c, squadTrusts(player))
 end
 
 xi.squad.campRestOn = function(player)
     return player:getCharVar('SQUAD_CAMP_NOREST') == 0
 end
 
-xi.squad.campCountPull = function(player)
-    local c = camps[player:getID()]
-    if c then
-        c.pulls = (c.pulls or 0) + 1
-    end
-end
 xi.squad.grantExp    = function(master, mate, squadId, gain)
     grantSquadExp(master, mate, squadId, math.floor(tonumber(gain) or 0))
 end
@@ -11183,6 +12549,7 @@ if rawget(_G, '__SQUAD_TEST') ~= nil then
         ROLES = ROLES, MODES = MODES, SWITCHES = SWITCHES, SW_BIT = SW_BIT, SW_ALL = SW_ALL,
         switchesOf = switchesOf, withBit = withBit, switchSummary = switchSummary,
         chatFight = chatFight, chatWorld = chatWorld, chatHookPlayer = chatHookPlayer,
+        chatActiveNames = chatActiveNames, -- (2026-12-10, recruits: a mate out as a recruit is named)
         ruleCondition = ruleCondition, -- (Gambits WAR/PLD/RDM/WS batch tests)
         campTick = campTick, camps = camps, -- (community feedback milestone tests: B1, F5-F7)
     }

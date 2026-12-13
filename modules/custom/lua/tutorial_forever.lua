@@ -7,6 +7,7 @@
 -- Changed here, because this server has no Records of Eminence, no Trust quests and no A.M.A.N. vendors:
 --   * Step 5 (the Memorandoll from Records of Eminence) is gone: talking to the NPC again moves on.
 --   * Step 8 (the Trust permit) becomes "call your first squad mate"; no Warp Ring.
+--   * Step 9 (touch two Survival Guides) counts as done when Survival Guide teleports are off (no guides then).
 --   * Level 18: 10,000 gil and 12 Potions instead of the Copper A.M.A.N. voucher.
 --   * The end: the Forever Ring (item 15840, modules/custom/lua/forever_ring.lua) instead of the Echad Ring, with the
 --     12 chocopasses. A character that already has a Forever Ring gets the chocopasses only.
@@ -79,6 +80,23 @@ local function apply(quest)
         }
         s[9][zone].onEventFinish[done] = function(player, csid, option, n)
             quest:setVar(player, 'Prog', 9)
+        end
+    end
+
+    -- Step 9 (2026-12-10, Hexblood, krazy): with Survival Guide teleports off (fast travel off, Iron/Steel/Silver) the
+    -- guides are not in the world, so the step "touch the guide in town, then the one at the outpost" cannot be done and
+    -- the tutorial (and its Forever Ring) stopped there. Then talking to the NPC counts the two guides as touched.
+    for zone, npc in pairs(NPCS) do
+        local entry = s[10][zone] and s[10][zone][npc]
+        local original = entry and entry.onTrigger
+        if original then
+            entry.onTrigger = function(player, n)
+                if xi.settings.main.ENABLE_SURVIVAL_GUIDE == 0 and player:getCharVar('TutorialBypass') < 2 then
+                    player:setCharVar('TutorialBypass', 2)
+                end
+
+                return original(player, n)
+            end
         end
     end
 

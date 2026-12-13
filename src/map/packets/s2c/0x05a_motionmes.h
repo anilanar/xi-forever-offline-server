@@ -52,6 +52,11 @@ public:
         uint16_t      padding01;        // PS2: (New; did not exist.)
     };
 
+    inline auto getParam() const -> uint16_t
+    {
+        return this->data().Param;
+    }
+
     GP_SERV_COMMAND_MOTIONMES(const CCharEntity* PChar, uint32 targetId, uint16 targetIndex, xi::Emote emoteId, xi::EmoteMode emoteMode, uint16 extra);
     GP_SERV_COMMAND_MOTIONMES(const CNpcEntity* PEntity, uint32 targetId, uint16 targetIndex, xi::Emote emoteId, xi::EmoteMode emoteMode);
     // XI: Forever Offline (2026-11-30): a squad mate (a trust) does an emote, as an NPC does

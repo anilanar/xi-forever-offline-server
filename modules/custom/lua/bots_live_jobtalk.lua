@@ -26,10 +26,11 @@
 --     get the written line (a question is not a life event; the diary also feeds bots_story's life story).
 --   * AI chatter off: a written line in the bot's persona register (polite / casual / terse, D.persona).
 --   * Both: a typing delay like bots_chat (2 s minimum, 7 characters a second).
---   * A party line a squad mate already took as a request (xi.squad.lineTaken) is left alone, as bots.lua does.
+--   * A party line a squad mate already took as a request (xi.v2.party.lineTaken) is left alone, as bots.lua does.
 -- Logs: grep "[bots-live] jobtalk".
 -----------------------------------
 local L = require('modules/custom/lua/bots_live')
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
 if L.jobtalkInstalled then
     return
 end
@@ -729,6 +730,7 @@ local function intentCore(text, ctx)
         'buy tools', 'buy some tools', 'buy ammo', 'buy some ammo', 'buy more ammo', 'buy arrows', 'buy bullets', 'buy bolts',
         'buy shihei', 'buy more shihei', 'buy some shihei', 'get tools', 'get more tools', 'get ammo', 'get more ammo', 'get arrows',
         'get bullets', 'get bolts', 'get shihei', 'get more shihei', 'restock', 'stock up', 'resupply',
+        'buy spells', 'buy some spells', 'buy your spells', 'buy scrolls', 'buy some scrolls', 'get new spells',
     }
     if #js == 0 and has(t, unpack(shopWords)) and not notARequest(c) then
         return 'shop'
@@ -949,6 +951,8 @@ local LINES = {
     shopdone  = { polite = { 'I found some upgrades: {n} new {pieces}.' }, casual = { 'got {n} {upgrades} :)', 'nice, {n} new {pieces}!' }, terse = { '{n} {upgrades}' } },
     shopnone  = { polite = { 'I could not find anything better that I can afford.' }, casual = { 'couldn\'t find anything better i can afford', 'nothing better in my price range :(' }, terse = { 'nothing better' } },
     shopback  = { polite = { 'Done shopping ({n} new {pieces}). On my way back.' }, casual = { 'done shopping, {n} {upgrades}. heading back', 'got {n} new {pieces}, coming back' }, terse = { '{n} {upgrades}, coming' } },
+    shoplearn = { polite = { 'I bought {s} new {spells}.' }, casual = { 'got {s} new {spells} :)' }, terse = { '{s} {spells}' } },
+    shopbackl = { polite = { 'Done shopping: {s} new {spells}. On my way back.' }, casual = { 'got {s} new {spells}, heading back' }, terse = { '{s} {spells}, coming' } },
     shopbackn = { polite = { 'Nothing better I could afford. On my way back.' }, casual = { 'nothing better i could afford, heading back' }, terse = { 'nothing, coming' } },
     tripbackdone = { polite = { 'I am back on my usual job. On my way back.' }, casual = { 'back on my usual job, heading back' }, terse = { 'usual job, coming' } },
     tripdone  = { polite = { 'I am {want} now. On my way back.' }, casual = { 'on {want} now, heading back', 'ok {want} now, coming back' }, terse = { '{want}, coming' } },
@@ -1110,8 +1114,9 @@ api.onQueuedDone = function(bot, playerName, kind, want, soon, trip)
         pcall(xi.bots.diary, bot, string.format('went to town to shop for gear because %s asked', playerName), false)
         -- (2026-12-03 play test: "nothing better i could afford" after it bought 53 bolts) supplies count too
         local spent = type(want) == 'table' and tonumber(want.spent) or 0
-        local key = n > 0 and 'shopback' or (spent > 0 and 'shopsupply' or 'shopbackn')
-        queue(bot, playerName, channel, line(bot, key, { n = n, spent = spent, pieces = n == 1 and 'piece' or 'pieces', upgrades = n == 1 and 'upgrade' or 'upgrades' }))
+        local s = type(want) == 'table' and tonumber(want.learned) or 0
+        local key = n > 0 and 'shopback' or (s > 0 and 'shopbackl') or (spent > 0 and 'shopsupply' or 'shopbackn')
+        queue(bot, playerName, channel, line(bot, key, { n = n, spent = spent, s = s, spells = s == 1 and 'spell' or 'spells', pieces = n == 1 and 'piece' or 'pieces', upgrades = n == 1 and 'upgrade' or 'upgrades' }))
         return
     end
 
@@ -1210,6 +1215,10 @@ local function supplyCheck()
                         queue(bot, name, 'party', text, math.random(1, 3))
                         return
                     end
+                end
+
+                if type(L.neverSpends) == 'function' and L.neverSpends(bot) then
+                    return -- (Squadmates V2, 2026-12-12) its supplies never run low
                 end
 
                 local what, n
@@ -1502,10 +1511,14 @@ local function doShop(bot, from, player)
         return 'shopnone', {}, nil
     end
 
-    local ok, code, n = api.requestShop(player, bot)
+    local ok, code, n, _, learned = api.requestShop(player, bot)
     if ok and code == 'done' then
         if (n or 0) > 0 then
             return 'shopdone', { n = n, pieces = n == 1 and 'piece' or 'pieces', upgrades = n == 1 and 'upgrade' or 'upgrades' }, string.format('shopped for gear because %s asked: %d new pieces', from, n)
+        end
+
+        if (learned or 0) > 0 then
+            return 'shoplearn', { s = learned, spells = learned == 1 and 'spell' or 'spells' }, string.format('shopped for spells because %s asked: %d learned', from, learned)
         end
 
         return 'shopnone', {}, nil
@@ -2808,8 +2821,8 @@ if type(partyOrder) == 'function' then
         lineSeq = lineSeq + 1
         local rest = { ... }
         local taken = false
-        if xi.squad and type(xi.squad.lineTaken) == 'function' then
-            local okT, tk = pcall(xi.squad.lineTaken, player, text)
+        if xi.v2.party and type(xi.v2.party.lineTaken) == 'function' then
+            local okT, tk = pcall(xi.v2.party.lineTaken, player, text)
             taken = okT and tk
         end
 

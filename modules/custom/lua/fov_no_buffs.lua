@@ -245,6 +245,18 @@ m:addOverride('xi.regime.checkRegime', function(player, mob, regimeId, index, re
                 end
             end
 
+            -- (2026-12-12, Discord blitz) and the mates who are out as characters (modules/custom/v2/body.lua)
+            local page = xi.v2 and xi.v2.body and xi.v2.body.page
+            for _, b in ipairs(page and xi.squad.bodies and xi.squad.bodies(player) or {}) do
+                local gain = pageGain(player, pageExp, b.entity:getMainLvl())
+                local okP, paid = pcall(page, player, b.entity, b.mateId, gain)
+                if okP and paid then
+                    table.insert(names, string.format('%s %d', b.entity:getName(), gain))
+                elseif not okP then
+                    print('[fov] page exp for a squad mate: ' .. tostring(paid))
+                end
+            end
+
             if #names > 0 then
                 player:printToPlayer('Page exp for your squad: ' .. table.concat(names, ', ') .. '.', xi.msg.channel.SYSTEM_3)
             end

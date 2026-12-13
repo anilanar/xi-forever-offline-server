@@ -168,6 +168,29 @@ auto PlayerTradeTransaction::partnerOf(const CCharEntity* who) const -> CCharEnt
     return nullptr;
 }
 
+auto PlayerTradeTransaction::offered(const CCharEntity* who) const -> std::vector<Offer>
+{
+    std::vector<Offer> offers;
+    for (const auto& side : this->sides_)
+    {
+        if (!who || !(side.who == who))
+        {
+            continue;
+        }
+
+        for (uint8 slotIdx = 0; slotIdx < MaxSlots; ++slotIdx)
+        {
+            const auto& slot = side.slots[slotIdx];
+            if (slot.staged.isSet())
+            {
+                offers.push_back({ .transactionSlot = slotIdx, .itemId = slot.staged.itemId, .qty = slot.qty });
+            }
+        }
+    }
+
+    return offers;
+}
+
 auto PlayerTradeTransaction::accept(const CCharEntity* who) -> bool
 {
     if (auto* side = this->sideOf(who))
@@ -265,7 +288,8 @@ auto PlayerTradeTransaction::setSlot(CCharEntity* who, const uint8 transactionSl
     auto* item = who->getStorage(xi::Container::Inventory)->GetItem(inventorySlot);
 
     const bool wrongItem     = !item || item->getID() != expectedItemId;
-    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive);
+    // (XI Forever Offline, 2026-12-12) unless a module lets it through for this partner (AllowExclusive, player_trade.h)
+    const bool exclusiveItem = item && item->hasFlag(xi::ItemFlag::Exclusive) && !(AllowExclusive && AllowExclusive(who, other, item));
     const bool qtyExceeds    = item && qty > item->getQuantity();
     const bool rareOnPartner = item && item->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(other, item->getID());
 

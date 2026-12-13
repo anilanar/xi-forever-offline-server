@@ -123,14 +123,15 @@ namespace
     auto partyAllows(const CCharEntity* PChar, CCharEntity* PLeader, std::string& blocker) -> bool
     {
         const int32 mine = hardcoreutils::mode(PChar);
-        if (PLeader == nullptr)
+        // (2026-12-10) a bot player parties with anyone, and anyone with it (hardcoreutils::isBotPlayer)
+        if (PLeader == nullptr || hardcoreutils::isBotPlayer(PChar))
         {
             return true;
         }
 
         if (PLeader->PParty == nullptr)
         {
-            if (!hardcoreutils::canGroup(mine, hardcoreutils::mode(PLeader)))
+            if (!hardcoreutils::isBotPlayer(PLeader) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(PLeader)))
             {
                 blocker = PLeader->getName();
                 return false;
@@ -142,7 +143,7 @@ namespace
         for (const auto* PMember : PLeader->PParty->members)
         {
             if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
-                                                                               !hardcoreutils::canGroup(mine, hardcoreutils::mode(POther)))
+                                                                               !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(mine, hardcoreutils::mode(POther)))
             {
                 blocker = POther->getName();
                 return false;
@@ -561,7 +562,9 @@ class HardcoreModule : public CPPModule
         {
             const auto* inv    = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
             const int32 theirs = modeById(inv->UniqueNo);
-            if (!hardcoreutils::canGroup(mine, theirs))
+            // (2026-12-10) a bot player on either side parties with anyone
+            const bool withBot = hardcoreutils::isBotPlayerId(inv->UniqueNo) || hardcoreutils::isBotPlayer(PChar);
+            if (!withBot && !hardcoreutils::canGroup(mine, theirs))
             {
                 tell(PChar, theirs >= 2 ? fmt::format("That character is {} hardcore: they only party with Iron, Steel and Silver characters.", modeName(theirs))
                                         : fmt::format("{} characters only party with Iron, Steel and Silver characters.", modeName(mine)));
@@ -573,7 +576,7 @@ class HardcoreModule : public CPPModule
                 for (const auto* PMember : PChar->PParty->members)
                 {
                     if (const auto* POther = dynamic_cast<const CCharEntity*>(PMember); POther != nullptr && POther != PChar &&
-                                                                                       !hardcoreutils::canGroup(theirs, hardcoreutils::mode(POther)))
+                                                                                       !hardcoreutils::isBotPlayer(POther) && !hardcoreutils::canGroup(theirs, hardcoreutils::mode(POther)))
                     {
                         tell(PChar, fmt::format("That character is {} hardcore and can't share a party with {}.", modeName(theirs), POther->getName()));
                         return true;

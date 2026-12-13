@@ -22,6 +22,8 @@ REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8108,'dragonland4',1,0,0,0,0,0,0,0);
 REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8109,0,'dragonland5','dragonland5','Dragonland V',5,1,63040,0,0);
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8109,'dragonland5',1,0,0,0,0,0,0,0);
+REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8110,0,'duel_recollection','duel_recollection','Duel Recollection',5,1,63040,0,0);
+REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8110,'duel_recollection',1,0,0,0,0,0,0,0);
 
 -- Anniversary Ring: not Rare, so Recollection rewards can give more than one
 UPDATE `item_basic` SET `flags` = `flags` & ~32768 WHERE `itemid` = 15793;

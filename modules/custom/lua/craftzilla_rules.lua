@@ -56,6 +56,8 @@ end
 
 -- (2026-12-04) gear: s.bonus[c] whole skill points the game adds to the skill a recipe is measured against (not to
 -- skill-ups); s.ring[c] a guild craft ring in that craft: +1% success, no HQ. Both optional (the app's engine.ts skillFor).
+-- (2026-12-12) s.up[c], optional: percent more skill-up chance in that craft (a Pankration skill ring: +50), as the
+-- server's doSynthSkillUp multiplies it in.
 function R.skillFor(s, c) return s.skill[c] + 10 * ((s.bonus and s.bonus[c]) or 0); end
 local function ringed(s, c) return s.ring ~= nil and s.ring[c] == true; end
 local function successWith(s, c, d) return min(99, R.successRate(d) + (ringed(s, c) and 1 or 0)); end
@@ -142,6 +144,7 @@ function R.rollSkillUps(recipe, s, world, outcome, rng)
                 chance = have < 500 and 0.6 or 0.25;
             end
             chance = chance * world.rate;
+            chance = chance * (100 + ((s.up and s.up[c]) or 0)) / 100;   -- a skill ring in that craft (s.up, below)
             if outcome == 'fail' then chance = chance / 2; end
             if rng() < chance then
                 local amount = 1;

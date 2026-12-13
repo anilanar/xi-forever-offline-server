@@ -51,8 +51,8 @@ auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CS
     const auto spellid = PSpell->getID();
 
     const auto validTargets = PSpell->getValidTarget();
-    const bool songOnSelf   = PSpell->getSpellGroup() == SPELLGROUP_SONG && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
-                              (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != SPELLAOE_NONE &&
+    const bool songOnSelf   = PSpell->getSpellGroup() == xi::SpellGroup::Song && (validTargets & xi::TargetType::Self) != xi::TargetType::None &&
+                              (validTargets & xi::TargetType::Enemy) == xi::TargetType::None && PSpell->getAOE() != xi::SpellAoe::None &&
                               !POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Pianissimo);
     auto       castTarget   = (validTargets == xi::TargetType::Self || songOnSelf) ? EntityId(POwner) : target;
 
@@ -102,7 +102,7 @@ auto Aim(CBattleEntity* POwner, CCharEntity* PMaster, const EntityId& target, CS
                     // each on herself (Blink, Aquaveil) no longer wait for each other
                     const auto selfOnly = [](const CSpell* S)
                     {
-                        return S->getValidTarget() == xi::TargetType::Self && S->getAOE() != SPELLAOE_RADIAL && S->getSpellGroup() != SPELLGROUP_SONG;
+                        return S->getValidTarget() == xi::TargetType::Self && S->getAOE() != xi::SpellAoe::Radial && S->getSpellGroup() != xi::SpellGroup::Song;
                     };
                     const trust::castgate::Buff want{ .id = static_cast<uint16>(spellid), .family = static_cast<uint16>(PSpellFamily), .selfOnly = selfOnly(PSpell) };
                     const trust::castgate::Buff other{ .id = static_cast<uint16>(MSpellID), .family = static_cast<uint16>(MSpellFamily), .selfOnly = selfOnly(MSpell) };

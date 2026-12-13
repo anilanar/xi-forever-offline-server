@@ -2,7 +2,7 @@
 -- FFXI Offline: bot players - playing their job in a party (step 4.3). Used by bots.lua and bots_hunt.lua.
 --
 -- A bot uses the same job profiles as your squad mates (squad.lua: the gambit lists for each job and level,
--- main job + sub job, including your own Gambits sheet rules), read through xi.squad.profileFor. Each line is
+-- main job + sub job, including your own Gambits sheet rules), read through xi.v2.party.profileFor. Each line is
 -- "target / condition / action": cure a party member under 75% HP, Protect whoever lacks it, Provoke when the
 -- monster is not on the tank, Berserk when it is not up, Dia on the target, and so on. The bot checks them in
 -- order (about every 2 seconds) and does the first one that fits, through the same packets a player sends
@@ -11,7 +11,15 @@
 -- targets know Ranged, lowest HP first and a Rule Set's include / exclude roles, as the squad mates' engine does.
 -- Mages that do not melee (WHM, BLM, SMN, BRD) stay behind you instead of running to the monster.
 -----------------------------------
+require('modules/custom/v2/party') -- (Squadmates V2) xi.v2.party: the squad's shared party services, the only way in
+require('modules/custom/v2/member') -- (Squadmates V2 step 3) xi.v2.member: where its settings live, control, perks
 local P = {}
+
+-- (Squadmates V2 step 3) the id the leader's SQUAD_*_<id> settings for this bot are stored under: a squad mate's body
+-- reads its card's (one set of settings, no copy), any other bot its character id as before
+local function settingsId(bot, leader)
+    return xi.v2.member.settingsId(bot, leader)
+end
 
 local CHECK_EVERY = 2      -- seconds between two decisions
 local CAST_WAIT   = 5      -- seconds after a spell before the next action
@@ -37,7 +45,7 @@ local function dist2(a, b)
 end
 
 function P.available()
-    return xi.squad ~= nil and type(xi.squad.profileFor) == 'function' and ai ~= nil and ai.c ~= nil
+    return xi.v2.party ~= nil and type(xi.v2.party.profileFor) == 'function' and ai ~= nil and ai.c ~= nil
 end
 
 -----------------------------------
@@ -72,7 +80,7 @@ end
 local function squadRange(bot)
     local leaderId = bot:getLocalVar('GAMBIT_LEADER')
     local leader = leaderId ~= 0 and bot:getGambitsEnabled() and GetPlayerByID(leaderId) or nil
-    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. bot:getID()) or 0
+    local choice = leader and leader:getCharVar('SQUAD_RANGE_' .. settingsId(bot, leader)) or 0
     if choice == 0 or SQUAD_RANGE_SPEC == nil then
         return nil
     end
@@ -243,7 +251,7 @@ end
 -- the rules of a Rule Set this bot can use at its jobs and levels (as for a squad mate: R.usableRules), or nil
 local function usableRules(bot, set)
     local R = rulesetsMod()
-    if not R or type(xi.squad) ~= 'table' or type(xi.squad.profileFromRules) ~= 'function' then
+    if not R or type(xi.v2.party) ~= 'table' or type(xi.v2.party.profileFromRules) ~= 'function' then
         return nil
     end
 
@@ -263,7 +271,7 @@ local function buildFromSet(bot, set)
         return nil
     end
 
-    local list = xi.squad.profileFromRules(bot:getMainLvl(), usable)
+    local list = xi.v2.party.profileFromRules(bot:getMainLvl(), usable)
     return #list > 0 and list or nil
 end
 
@@ -350,7 +358,13 @@ function P.setTemp(player, bot, num)
 
     local text = string.format('%s uses Rule Set %d (%s) while it is in your party.', bot:getName(), num, tostring(set.name))
     -- (2026-11-30, Discord SprinklesAK) say which rules a bot cannot use, instead of leaving them silently unused
-    local ok, missed = pcall(P.unjudged, set, R.condList)
+    -- (2026-12-11, Gambits on bot bodies H) only when the Lua rules run it (P.ENGINE = false): the gambit engine judges every
+    -- condition, so with it on (the default) the warning was wrong. (A charmed bot does nothing at all: bots.lua stops it.)
+    local ok, missed = false, {}
+    if P.ENGINE == false then
+        ok, missed = pcall(P.unjudged, set, R.condList)
+    end
+
     if ok and #missed > 0 then
         local parts = {}
         for i, m in ipairs(missed) do
@@ -461,7 +475,7 @@ local function profileOf(bot)
 
     local key = string.format('%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
     if not profiles[key] then
-        local ok, list = pcall(xi.squad.profileFor, bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
+        local ok, list = pcall(xi.v2.party.profileFor, bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl())
         profiles[key] = (ok and type(list) == 'table') and list or {}
     end
 
@@ -530,7 +544,7 @@ function P.engineDrives(bot, leader)
 
     bot:setGambitsEnabled(true, leader)
     if not bot:getGambitsEnabled() then
-        return false -- (charmed: the Lua rules until it is itself again)
+        return false -- (charmed: bots.lua already stops a charmed bot before it acts, so nothing runs until it is itself again)
     end
 
     bot:setLocalVar('GAMBIT_LEADER', leader:getID())
@@ -546,12 +560,12 @@ function P.engineDrives(bot, leader)
 
     engineKeys[id] = key
     local chosen = tempProfile(bot) and temp[id] or nil
-    if type(xi.squad.spawnRules) ~= 'function' and chosen then
+    if type(xi.v2.party.spawnRules) ~= 'function' and chosen then
         -- (an older squad.lua: the chosen set the old way)
         bot:removeAllGambits()
         local usable = usableRules(bot, chosen.set)
         if usable then
-            xi.squad.profileFromRules(bot:getMainLvl(), usable, GM.target(bot))
+            xi.v2.party.profileFromRules(bot:getMainLvl(), usable, GM.target(bot))
         end
 
         return true
@@ -599,6 +613,10 @@ end
 function P.engineStop(bot)
     engineKeys[bot:getID()] = nil
     bot:setLocalVar('GAMBIT_LEADER', 0)
+    if type(rawget(_G, 'BotAutoAttack')) == 'function' then
+        BotAutoAttack(bot:getID(), true) -- (2026-12-12) its normal attacks are its own again (gambits_member.lua M.autoAttack)
+    end
+
     -- (2026-12-06 review) what the squad's rule build set on it goes with the engine (the old Lua path reads its own)
     bot:setLocalVar('SQUAD_PACT_RULES', 0)
     bot:setLocalVar('SQUAD_SATA_MANAGED', 0)
@@ -1432,11 +1450,28 @@ end
 local BLUE_PREFER = { 'MAGIC_FRUIT', 'WILD_CARROT', 'HEALING_BREEZE', 'POLLEN', 'COCOON', 'METALLIC_BODY', 'JET_STREAM',
     'UPPERCUT', 'SCREWDRIVER', 'BLUDGEON', 'HEAD_BUTT', 'BATTLE_DANCE', 'POWER_ATTACK', 'SPROUT_SMACK', 'WILD_OATS' }
 function P.setBlue(bot, st)
-    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) or os.time() < (st.bluSetAt or 0) then
+    if not BotSetBlueSpells or (bot:getMainJob() ~= BLU and bot:getSubJob() ~= BLU) then
         return
     end
 
+    -- (2026-12-12, Discord blitz) a squad mate's character uses the set its owner chose (!squad blu); changed: at once
+    if os.time() < (st.bluSetAt or 0) and bot:getLocalVar('SQUAD_BLU_AGAIN') ~= 1 then
+        return
+    end
+
+    bot:setLocalVar('SQUAD_BLU_AGAIN', 0)
     st.bluSetAt = os.time() + 60
+    local chosen = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: what is set stays)
+        end
+
+        chosen = xi.v2.party.blueSet and xi.v2.party.blueSet(owner, mateId) or nil
+    end
+
     local known = {}
     for id = 512, 767 do
         if bot:hasSpell(id) then
@@ -1444,12 +1479,18 @@ function P.setBlue(bot, st)
         end
     end
 
-    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known)
+    local key = string.format('%d:%d:%d:%d:%d', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), #known) ..
+        (chosen and (':' .. table.concat(chosen, ',')) or '')
     if st.bluSetKey == key then
         return
     end
 
     st.bluSetKey = key
+    if chosen then
+        pcall(BotSetBlueSpells, bot:getID(), chosen) -- (what it knows and has room for, and nothing else)
+        return
+    end
+
     local order, seen = {}, {}
     for _, name in ipairs(BLUE_PREFER) do
         local id = xi.magic and xi.magic.spell and xi.magic.spell[name]
@@ -1481,6 +1522,29 @@ function P.setBlue(bot, st)
     pcall(BotSetBlueSpells, bot:getID(), order)
 end
 
+-- (2026-12-12, Discord thecursedcometh: "V2 squad not using lockstyle") a squad mate's character shows the look its owner chose
+-- (!squad lockstyle), looked at every 5 seconds: a new choice, other gear or a new area needs no new call. An invited bot, or a
+-- character that is no mate's any more, shows what it wears. Needs the rebuilt server (SquadBodyLook).
+function P.setLook(bot, st)
+    if not rawget(_G, 'SquadBodyLook') or os.time() < (st.lookAt or 0) then
+        return
+    end
+
+    st.lookAt = os.time() + 5
+    local looks = nil
+    local mateId, ownerId = xi.v2.member.cardOf(bot)
+    if mateId then
+        local owner = GetPlayerByID(ownerId)
+        if owner == nil then
+            return -- (its owner is not in the world: it stays as it is)
+        end
+
+        looks = xi.v2.party.lookOf and xi.v2.party.lookOf(owner, bot, mateId) or nil
+    end
+
+    SquadBodyLook(bot, looks)
+end
+
 -- (spells from scrolls) a Blue Mage bot learns blue magic (18+) from what it defeats, 15% per spell, like a squad
 -- Blue Mage. The listener is added again after each zone change (they do not follow the entity across areas).
 function P.hookBlue(bot, st)
@@ -1490,7 +1554,16 @@ function P.hookBlue(bot, st)
 
     st.bluHookZone = bot:getZoneID()
     bot:addListener('DEFEATED_MOB', 'BOT_BLU_LEARN', function(mob)
-        if mob == nil or bot:getMainJob() ~= BLU or not P.scrollsOn() then
+        if mob == nil or bot:getMainJob() ~= BLU then
+            return
+        end
+
+        -- (2026-12-12, Discord blitz) a squad mate's character with the perk "spells" learns for its owner's whole squad
+        if xi.v2.member.perk(bot, 'spells') and xi.v2.party.blueLearn and xi.v2.party.blueLearn(bot, mob) then
+            return
+        end
+
+        if not P.scrollsOn() then
             return
         end
 
@@ -1516,6 +1589,26 @@ end
 -- Use item rules).
 -- (2026-12-08, items like mates) HP potions and ethers only through a "Use item" rule, as for a mate: no automatic use.
 P.UPKEEP_EVERY = 4
+-- (Squadmates V2, 2026-12-12, the owner: "medicine and juice need a Gambits rule, for now") false: a squad mate's body uses no
+-- medicine and no juice by itself; only its "Use item" rules do (gambits_member.lua). Food stays automatic. A bot that is no
+-- squad mate (no card: in your party or on its own) keeps using them by itself (the owner: a bot with a juice in its bag drinks
+-- it). true: the automatic medicine and juice for squad mates' bodies too, as before.
+P.AUTO_MEDS_JUICE = false
+
+-- may this bot use medicine and juice by itself?
+function P.autoMedsJuice(bot)
+    if P.AUTO_MEDS_JUICE then
+        return true
+    end
+
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and rawget(v2, 'member') or nil
+    local ok, mateId = pcall(function()
+        return type(member) == 'table' and type(member.cardOf) == 'function' and member.cardOf(bot) or nil
+    end)
+
+    return not (ok and mateId ~= nil)
+end
 local function carried(bot, want)
     local ok, items = pcall(function()
         return bot:getItems(xi.inv.INVENTORY)
@@ -1575,6 +1668,10 @@ end
 -- the one with the most MP it carries. True when it drank. Also asked by bots.lua before the bot sits down to rest, as a mate
 -- drinks when its MP runs low.
 function P.juice(bot, st)
+    if not P.autoMedsJuice(bot) then
+        return false
+    end
+
     local okJ, juice = pcall(require, 'modules/custom/lua/squad_juice')
     local drink = okJ and type(juice) == 'table' and not st.resting and bot:getMaxMP() > 0 and
         bot:getMPP() < juice.MP_BELOW and not bot:hasStatusEffect(xi.effect.REFRESH) and
@@ -1613,7 +1710,7 @@ function P.upkeep(bot, st, leader)
     -- a status one of its medicines cures (Echo Drops for Silence ...): the cheapest one that cures it. As a squad mate
     -- (squad_meds.lua): with a healer near who can cure it, it waits GRACE_SECS first; Doom never waits.
     st.medSince = st.medSince or {}
-    for id, med in pairs(meds) do
+    for id, med in pairs(P.autoMedsJuice(bot) and meds or {}) do
         for _, name in ipairs(med.cures or {}) do
             local effect = xi.effect[name]
             if effect and bot:hasStatusEffect(effect) then
@@ -1635,10 +1732,31 @@ function P.upkeep(bot, st, leader)
     end
 
     -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
-    local meal = not bot:hasStatusEffect(xi.effect.FOOD) and carriedKind(bot, 'food', function(have)
-        local e = consume[have]
-        return e and e[1] == 'food' and e[3] or nil
-    end)
+    -- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
+    -- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
+    -- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot
+    local meal = nil
+    if not bot:hasStatusEffect(xi.effect.FOOD) then
+        local okR, rule = pcall(function()
+            return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
+        end)
+        rule = okR and type(rule) == 'table' and rule or nil
+        local pick = rule and (tonumber(rule.pick) or 0) or 0
+        if not (rule and rule.mode == 2) then
+            if pick ~= 0 then
+                meal = carried(bot, function(have)
+                    return have == pick and 1 or nil
+                end)
+            end
+
+            if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
+                meal = carriedKind(bot, 'food', function(have)
+                    local e = consume[have]
+                    return e and e[1] == 'food' and e[3] or nil
+                end)
+            end
+        end
+    end
 
     if meal and useCarried(bot, meal) then
         return
@@ -1797,7 +1915,7 @@ end
 
 local function pullSpell(bot, leader)
     -- (a chosen spell that cannot go on a monster is refused by the server: the 3 tries in P.pullOpen end that)
-    local chosen = leader:getCharVar('SQUAD_PULLSPELL_' .. bot:getID())
+    local chosen = leader:getCharVar('SQUAD_PULLSPELL_' .. settingsId(bot, leader))
     if chosen > 0 and pullReady(bot, chosen) then
         return chosen
     end
@@ -1851,7 +1969,7 @@ function P.pullOpen(bot, leader, mob, p)
         return xi.bots.isCasting(bot) -- (casting its opener: it stands; farther: it walks on)
     end
 
-    local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. id)
+    local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
     local useProvoke = choice == 3 and provokeReady(bot)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3

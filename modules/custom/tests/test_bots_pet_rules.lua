@@ -38,7 +38,11 @@ xi.effect = { OVERLOAD = 299, FIRE_MANEUVER = 300, ICE_MANEUVER = 301, WIND_MANE
 xi.petType = { AUTOMATON = 3 }
 xi.petName = { MK_IV = 1 }
 xi.item = { HARLEQUIN_FRAME = 1, HARLEQUIN_HEAD = 2, VALOREDGE_FRAME = 3, VALOREDGE_HEAD = 4, ANIMATOR = 17859 }
-xi.slot = { RANGED = 2 }
+xi.slot = { RANGED = 2, AMMO = 3 }
+-- (2026-12-11, Gambits on bot bodies E) Reward is the real ability: Pet Food in the ammo slot
+xi.jobAbility = xi.jobAbility or {}
+xi.jobAbility.REWARD = 78
+xi.job_utils = { beastmaster = { petFoodData = { [17016] = {} } } }
 xi.inv = { INVENTORY = 0 }
 xi.automaton = { frame = { HARLEQUIN = 32, VALOREDGE = 33 }, head = { HARLEQUIN = 1, VALOREDGE = 2 } }
 local scrolls = false
@@ -297,6 +301,24 @@ local function bot(t)
 end
 
 local Pets = dofile(SERVER .. '/modules/custom/lua/bots_pets.lua')
+
+-- a Beastmaster bot with Pet Food in its ammo slot (Reward), and whether Reward was used since mark
+local function fed(b)
+    b.getEquipID = function() return 17016 end
+    b.getItems = function() return {} end
+    return b
+end
+
+local function rewarded(from)
+    for i = from + 1, #abilities do
+        if abilities[i].ability == 78 then
+            return true
+        end
+    end
+
+    return false
+end
+
 package.loaded['modules/custom/lua/bots_pets'] = Pets
 local petRule = dofile(SERVER .. '/modules/custom/lua/squad_pet_rule.lua')
 package.loaded['modules/custom/lua/squad_pet_rule'] = petRule
@@ -331,12 +353,14 @@ check(#b.spawned == 0 and #b.attacked == 0, 'ruled: no pet called or sent by bot
 b = bot({ job = xi.job.BST, lvl = 30 })
 Pets.fight(b, {}, enemy)
 check(#b.spawned == 1 and #b.attacked == 1, 'not ruled: the pet is called and sent as before')
-b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 300 }) })
+b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 300 }) }))
+local mark = #abilities
 Pets.fight(b, {}, enemy)
-check(b.pet.hp > 300, 'not ruled: a hurt pet is tended as before')
+check(rewarded(mark), 'not ruled: a hurt pet is tended as before (the real Reward)')
+mark = #abilities
 b = bot({ job = xi.job.BST, engine = true, vars = copy(RULED), lvl = 30, pet = pet({ hp = 300 }) })
 Pets.fight(b, {}, enemy)
-check(b.pet.hp == 300, 'ruled: no tending without a Reward rule')
+check(b.pet.hp == 300 and not rewarded(mark), 'ruled: no tending without a Reward rule')
 
 -- 3. Call
 b = bot({ job = xi.job.BST, lvl = 30, engine = true, vars = copy(RULED) })
@@ -416,8 +440,33 @@ check(Pets.command(b, C.RELEASE) == true and b.despawns == 1, 'Release: the pet 
 check(Pets.command(b, C.RELEASE) == false, 'Release: no pet')
 
 -- 6. Reward, Repair
-b = bot({ job = xi.job.BST, pet = pet({ hp = 400 }) })
-check(Pets.command(b, C.REWARD) == true and b.pet.hp == 700, 'Reward: the pet is tended')
+b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) }))
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and rewarded(mark), 'Reward: the pet is tended (the real ability, Pet Food in the ammo slot)')
+b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) })
+b.getItems = function() return {} end
+b.getEquipID = function() return 0 end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and not rewarded(mark) and b.pet.hp > 400,
+    'Reward: no Pet Food: the pet is tended as before (no Reward)')
+local hpAfter = b.pet.hp
+check(Pets.command(b, C.REWARD) == false and b.pet.hp == hpAfter, 'Reward: no Pet Food: the free tending waits Reward\'s 90 s before the next')
+-- a crystal next to the Pet Food in the bag: only the Pet Food's level is asked (getReqLvl on a crystal crashes the map
+-- server), and the Pet Food is put on for Reward
+b = bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) })
+b.getEquipID = function() return 0 end
+local askedCrystal, equipped = false, nil
+local crystal = { getID = function() return 4096 end, getReqLvl = function() askedCrystal = true return 0 end }
+local food = { getID = function() return 17016 end, getReqLvl = function() return 12 end }
+b.getItems = function() return { crystal, food } end
+b.equipItem = function(_, id) equipped = id end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == true and rewarded(mark) and equipped == 17016, 'Reward: Pet Food found in a bag with a crystal')
+check(not askedCrystal, 'Reward: the crystal\'s level is never asked (getReqLvl is for gear only)')
+b = fed(bot({ job = xi.job.BST, lvl = 30, pet = pet({ hp = 400 }) }))
+b.hasRecast = function() return true end
+mark = #abilities
+check(Pets.command(b, C.REWARD) == false and not rewarded(mark) and b.pet.hp == 400, 'Reward: recharging: no Reward and no free tending')
 b = bot({ job = xi.job.BST, pet = pet({ hp = 1000 }) })
 check(Pets.command(b, C.REWARD) == false, 'Reward: a pet at full HP: nothing')
 b = bot({ job = xi.job.DRG, pet = pet({ hp = 400 }) })

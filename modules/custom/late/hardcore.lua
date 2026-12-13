@@ -8,7 +8,7 @@
 --           characters; parties with anyone.
 --   Steel   the Steel profile; the same blocks, no Home Point / Survival Guide teleports; when it is knocked out, the
 --           job it was on goes back to level 1 (everything completed stays; squad mates keep their levels);
---           only parties with hardcore characters, so no bot players.
+--           only parties with hardcore characters and with bot players (bot players and recruits since 2026-12-10).
 --   Silver  the Silver profile; the same as Steel, but when it is knocked out the character is locked for good: it can't
 --           log in, it is on the memorial, and the launcher deletes it after 7 days (a GM can restore it in that time).
 --
@@ -204,6 +204,10 @@ H.isHub = world.hub == true                   -- the hub shows other worlds' lin
 H.visitorRates = world.visitor_rates == true -- (2026-11-25) The Hub: visitors play at the rates they bring from home
 H.shareOnline = world.share ~= false          -- write lines for the launcher to send online (hub, Stinkshell)
 H.worldName = type(world.world) == 'string' and world.world or ''
+-- (2026-12-11, Hurami: "you should only be able to play hardcore characters when you press that card") the mode this
+-- session was started for from a character's card in the launcher: 0 = plain PLAY, 1-4 = that mode's session, nil = an
+-- older launcher that does not say (nothing is checked then). See the log-in check in onGameIn.
+H.session = type(world.session) == 'number' and world.session or nil
 
 -----------------------------------
 -- small helpers
@@ -667,6 +671,26 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         end
     end
 
+    -- (2026-12-11, Hurami) a hardcore or Randomized character plays only in a session started from its own card (so
+    -- its mode's world rules are always the ones in force), and such a session takes only characters of that mode.
+    -- Not on the hub, and not for a visitor in a friend's world: there the character's own rates travel with it.
+    if not zoning and H.session ~= nil and not H.isHub and mode ~= H.session and
+        not (xi.coop and xi.coop.isGuest and xi.coop.isGuest(player)) then
+        if mode ~= 0 then
+            tell(player, string.format('%s is %s %s character: start it from its card in the launcher (press STOP, then its card and PLAY). Taking you out...',
+                player:getName(), mode == 1 and 'an' or 'a', H.modeName(mode)))
+        else
+            tell(player, string.format('This session was started for %s characters only. For this character press STOP, then PLAY. Taking you out...',
+                H.modeName(H.session)))
+        end
+
+        print(string.format('[hardcore] %s (mode %d) is not let into a session of mode %d', player:getName(), mode, H.session))
+        player:timer(8000, function(entity)
+            entity:leaveGame()
+        end)
+        return result
+    end
+
     pcall(H.wearTitle, player, mode)
 
     -- (2026-11-24) a mode character never keeps the new-player "?": the game shows your own "?" from your saved
@@ -787,6 +811,12 @@ local function jobKit(player, job)
             player:unlockAttachment(xi.item.HARLEQUIN_FRAME)
             player:unlockAttachment(xi.item.HARLEQUIN_HEAD)
         end)
+
+        -- (2026-12-11, Discord: a Randomized Puppetmaster started without an Animator) the Animator No Strings Attached
+        -- gives: without one in the ranged slot the job cannot call its automaton. A Rare item: never a second one.
+        if not player:hasItem(xi.item.ANIMATOR) then
+            player:addItem(xi.item.ANIMATOR)
+        end
     end
 end
 
@@ -885,7 +915,13 @@ H.RANGED_KIT =
 {
     [11] = { weapon = 17152, level = 1, ammo = 17318, count = 99 }, -- RNG: Shortbow, Wooden Arrow x99
     [17] = { weapon = 19221, level = 5, ammo = 17343, count = 99 }, -- COR: Firefly (level 5), Bronze Bullet x99
+    [18] = { weapon = 17859, level = 1 },                            -- PUP: Animator (given with the job: worn here)
 }
+
+-- (2026-12-11, Jun.exe, Velderen: Randomized characters started with 0 MP) never in the starting set: the Cassie
+-- Earring is the only level 1 earring on the auction house, so every new character got it, and it turns 50 MP into
+-- HP: no MP at all until the job has more than 50 (and HP that looked damaged at the first log in).
+H.KIT_NEVER = { [13402] = true } -- Cassie Earring
 
 H.starterGear = function(player, job)
     if type(HardcoreStarterPool) ~= 'function' then
@@ -901,7 +937,7 @@ H.starterGear = function(player, job)
         if not skip and type(list) == 'table' then
             local choices = {}
             for _, id in ipairs(list) do
-                if not used[id] then
+                if not used[id] and not H.KIT_NEVER[id] then
                     choices[#choices + 1] = id
                 end
             end
@@ -925,7 +961,10 @@ H.starterGear = function(player, job)
     -- can wear; it waits in the bag until then) for a Corsair
     local ranged = H.RANGED_KIT[job]
     if ranged then
-        if ranged.weapon and player:addItem(ranged.weapon) then
+        if
+            ranged.weapon and
+            (player:hasItem(ranged.weapon) or player:addItem(ranged.weapon))
+        then
             if ranged.level <= player:getMainLvl() then
                 player:equipItem(ranged.weapon, nil, 2)
             end
@@ -988,6 +1027,16 @@ H.randomLogin = function(player)
     end
 
     starterKit(player)
+
+    -- (2026-12-11) a Puppetmaster rolled before the Animator came with the job, or one that lost it: one in its bag again
+    -- (a Rare item that cannot be sold or traded, as No Strings Attached hands out a lost one again)
+    if
+        hasBit(player:getCharVar(VAR_JOBS), xi.job.PUP) and
+        not player:hasItem(xi.item.ANIMATOR) and
+        player:addItem(xi.item.ANIMATOR)
+    then
+        tell(player, 'Fate left an Animator in your bag: a Puppetmaster calls its automaton with it in the ranged slot.')
+    end
 end
 
 H.randomGrants = function(player)
@@ -1427,7 +1476,8 @@ H.fillRandomSquad = function(player)
     used[string.lower(player:getName())] = true
 
     local made = 0
-    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 9 do
+    -- (2026-12-11) squads hold 18 now (room for recruits); the random squad still fills the first 9, as before
+    for slot = 1, math.min(9, (xi.squad and xi.squad.MAX_SLOTS) or 9) do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
@@ -1441,6 +1491,7 @@ H.fillRandomSquad = function(player)
             local id = SaveSquadMate(charId, slot, { name = name, race = model, face = face, nation = 0, mjob = 1, sjob = 0, template = 0 })
             if id then
                 SetSquadJob(id, 1, 1, 0)
+                if rawget(_G, 'SquadMateUid') ~= nil then pcall(SquadMateUid, id) end -- (2026-12-11, V2) its permanent id, now
                 player:setCharVar(rsVar('Look', id), model * 1000 + face * 10 + size)
                 -- (2026-11-29) and its first job, one at a time, so each new mate starts on a job the others don't have
                 mateRolled(player, { id = id })
@@ -2399,8 +2450,10 @@ m:addOverride('xi.server.onServerStart', function(...)
         end
     end
 
-    guard('BotJoinParty', 2)
-    guard('BotInvite', 2)
+    -- (2026-12-10, Hurami: every mode may party with bot players now, recruits included) the guards are not set any
+    -- more: the core lets a bot player into a Steel or Silver party (hardcoreutils.h isBotPlayer). They were:
+    --   guard('BotJoinParty', 2)
+    --   guard('BotInvite', 2)
 
     return result
 end)
