@@ -67,17 +67,6 @@
    "risk": "Ghouls wander the tunnels"
   },
   {
-   "zone": 193,
-   "name": "Ordelle's Caves",
-   "short": "Ordelle's",
-   "lo": 12,
-   "hi": 14,
-   "weight": 4,
-   "where": "",
-   "prey": "Stink Bats Lv15-18, Hognosed Bat Lv17-20, Stalking Sapling Lv18-21, Blood Bunny Lv17-19",
-   "risk": "aggressive: Shrieker Lv24-27, Goliath Beetle Lv29-31"
-  },
-  {
    "zone": 192,
    "name": "Inner Horutoto Ruins",
    "short": "Horutoto",

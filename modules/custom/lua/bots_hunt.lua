@@ -127,7 +127,8 @@ end)({
     { 10, 14, 102, 7 }, { 10, 14, 108, 7 }, { 10, 14, 117, 6 }, -- La Theine Plateau, Konschtat Highlands, Tahrongi Canyon
     { 12, 15, 198, 5 },                                    -- Maze of Shakhrami (Meriphataud 12-14 dropped 2026-12-12: Lv17-21 goblins)
     -- (2026-12-06, 16:05: Lv20 bats killed three bots of a Lv10 party in Ordelle's) Ordelle's from Lv12
-    { 12, 14, 193, 4 }, { 11, 14, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
+    -- (2026-12-13, Anil: "drop ordelle's" after three wipes in one night by Lv17-20 goblins and bats) not for Lv12-14
+    { 11, 14, 192, 3 },                                    -- Inner Horutoto Ruins
     -- 15-19: Valkurm, Buburimu; Jugner, Pashhow, Meriphataud and the rest
     { 15, 19, 103, 45 }, { 15, 19, 118, 25 },
     { 15, 19, 104, 6 }, { 15, 19, 119, 6 }, -- Jugner Forest, Meriphataud (Pashhow 15-19 dropped 2026-12-12: Lv27 aggressive Malboros)
