@@ -199,17 +199,6 @@
    "risk": "aggressive: Yagudo Flagellant Lv62-72, Yagudo Prelate Lv65-72"
   },
   {
-   "zone": 193,
-   "name": "Ordelle's Caves",
-   "short": "Ordelle's",
-   "lo": 15,
-   "hi": 19,
-   "weight": 4,
-   "where": "",
-   "prey": "Stink Bats Lv15-18, Hognosed Bat Lv17-20, Stalking Sapling Lv18-21, Seeker Bats Lv23-26",
-   "risk": "aggressive: Shrieker Lv24-27, Goliath Beetle Lv29-31"
-  },
-  {
    "zone": 192,
    "name": "Inner Horutoto Ruins",
    "short": "Horutoto",

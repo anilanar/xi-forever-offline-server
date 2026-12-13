@@ -136,7 +136,7 @@ end)({
     -- Lv24 ones) Korroloka from Lv18
     { 18, 19, 173, 4 }, { 17, 19, 120, 3 }, { 16, 19, 110, 3 }, -- Korroloka Tunnel, Sauromugue Champaign, Rolanberry
     { 15, 19, 198, 3 }, { 15, 19, 191, 2 }, { 15, 19, 147, 2 }, { 15, 19, 151, 2 }, -- Shakhrami, Dangruf, Beadeaux, Oztroja
-    { 15, 19, 193, 4 }, { 15, 19, 192, 3 },                -- Ordelle's Caves, Inner Horutoto Ruins
+    { 15, 19, 192, 3 },                                    -- Inner Horutoto Ruins (Ordelle's dropped 2026-12-13: 16 of 31 party deaths)
     -- 20-27: Qufim
     { 24, 28, 126, 50 },                                   -- Qufim Island (2026-12-12: from 24, was 20 - its monsters are Lv26-29)
     { 20, 27, 119, 8 }, { 20, 27, 120, 8 }, { 20, 27, 110, 6 }, { 20, 27, 166, 6 }, -- Meriphataud, Sauromugue, Rolanberry, Ranguemont
