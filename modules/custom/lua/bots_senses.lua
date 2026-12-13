@@ -330,8 +330,8 @@ local function circlesFor(a, b, mobs, probe, skip, extra)
     end
     for _, m in ipairs(mobs) do
         if not (skip and skip[m:getID()]) then
-            local p = m:getPos()
-            if p.x >= minX and p.x <= maxX and p.z >= minZ and p.z <= maxZ and isEnemy(m) and roaming(m) and S.aggroesOn(m, probe) then
+            local p = m:getPos() -- (2026-12-13: nil for a monster that despawned since the list was made)
+            if p and p.x >= minX and p.x <= maxX and p.z >= minZ and p.z <= maxZ and isEnemy(m) and roaming(m) and S.aggroesOn(m, probe) then
                 out[#out + 1] = { x = p.x, z = p.z, r = S.noticeRange(S.info(m)) + MARGIN, mob = m }
             end
         end
