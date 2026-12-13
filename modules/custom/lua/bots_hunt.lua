@@ -1107,6 +1107,19 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
     -- a camp made by day is not in the middle of the undead at night), is kept BEAST_SPACE yalms off as well.
     local beasts = {}
     local soloBeasts = not partyLvl and lvl < 10
+    -- (2026-12-13, Buburimu: Lv14-16 parties camped 12-17 yalms from Goblin spawns Lv17-20, Anil chose goblin-clear
+    -- camps) "its weakest member" for real: lvl is the leader's level, so a Lv16 leader let Lv17 goblins sit by a Lv14
+    -- member's camp. The probe is the party's weakest standing member.
+    local weakLvl = lvl
+    if partyLvl and type(probe) ~= 'number' and probe ~= nil then
+        local okW, wl = pcall(function()
+            return probe:getMainLvl()
+        end)
+        if okW and type(wl) == 'number' and wl < weakLvl then
+            weakLvl = wl
+        end
+    end
+
     if soloBeasts or partyLvl then
         for _, m in ipairs(mobs) do
             local avoid = false
@@ -1114,7 +1127,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
                 avoid = H.isBeast(m)
             elseif senses then
                 local okA, a = pcall(function()
-                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= lvl + 2 and senses.info(m).aggressive == true
+                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= weakLvl + 2 and senses.info(m).aggressive == true
                 end)
                 avoid = okA and a == true
             end
@@ -1125,7 +1138,7 @@ local function findCamp(zoneId, lvl, partyLvl, probe, otherCamps, near)
             local r = nil
             if not avoid and partyLvl and senses and H.isNightSpawner(m) then
                 local okN, n = pcall(function()
-                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= lvl and senses.info(m).aggressive == true
+                    return isEnemy(m) and not m:isNM() and m:getMainLvl() >= weakLvl and senses.info(m).aggressive == true
                 end)
                 if okN and n == true then
                     avoid, r = true, H.NIGHT_SPACE or 60
