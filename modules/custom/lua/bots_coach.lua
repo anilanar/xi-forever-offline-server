@@ -199,12 +199,23 @@ end
 C.json = json
 
 local function prettyName(e)
+    -- (2026-12-13 fix) a player's or bot's own name; getPacketName only for monsters (it is empty for bots)
     local name = try(function()
-        return e.getPacketName and e:getPacketName() or nil
-    end) or try(function()
         return e:getName()
-    end) or '?'
-    return (string.gsub(tostring(name), '_', ' '))
+    end)
+    local isMob = try(function()
+        return e:getObjType() == xi.objType.MOB
+    end)
+    if isMob then
+        local packet = try(function()
+            return e.getPacketName and e:getPacketName() or nil
+        end)
+        if packet and packet ~= '' then
+            name = packet
+        end
+    end
+
+    return (string.gsub(tostring(name or '?'), '_', ' '))
 end
 
 -- ---------------------------------------------------------------- the state file (coach sets' bookkeeping)
@@ -1098,9 +1109,20 @@ function C.apply(player, ls, members, bots, item)
     end
 
     local live = C.mode(player) == 2
-    local byName = {}
+    local byName, jobCount = {}, {}
     for _, b in ipairs(bots) do
         byName[lower(prettyName(b))] = b
+        local job = lower(jobName(b:getMainJob()))
+        jobCount[job] = (jobCount[job] or 0) + 1
+    end
+
+    -- (a model that names a bot by its job, "WHM10", still reaches it when that job is there once)
+    for _, b in ipairs(bots) do
+        local job = lower(jobName(b:getMainJob()))
+        if jobCount[job] == 1 then
+            byName[job] = byName[job] or b
+            byName[string.format('%s%d', job, b:getMainLvl())] = byName[string.format('%s%d', job, b:getMainLvl())] or b
+        end
     end
 
     local fixes = nil
@@ -1352,7 +1374,10 @@ end
 local PLAY_WORDS = { 'stop ', "don't", 'dont ', 'do not', 'never', 'always', 'from now on', 'instead', 'focus', 'save ', 'more ',
                      'less ', 'priorit', 'keep ', 'start ', 'plan', 'rules', 'gambit', 'why did', 'why do', 'why are', 'why is',
                      'back to', 'go back', 'earlier', 'sooner', 'too much', 'too many', 'too often', 'more often', 'less often',
-                     'be careful', 'what are you doing', 'whats your', "what's your", 'strategy', 'your role', 'your job is' }
+                     'be careful', 'what are you doing', 'whats your', "what's your", 'strategy', 'your role', 'your job is',
+                     ' while ', 'whenever', ' when ', ' if you', ' if i', ' if we', ' if someone', ' if anyone', 'between',
+                     'out of combat', 'after each', 'after every', 'before each', 'before every', 'every time', 'each time',
+                     ' until ', 'at least', ' below ', ' above ', ' under ' }
 -- a line that starts with one of these is an order or a request (bots.lua, bots_live_jobtalk.lua), never the coach's
 local ORDER_WORDS = { follow = true, stay = true, attack = true, stop = true, release = true, assist = true, come = true,
                       heal = true, rest = true, cure = true, protect = true, shell = true, haste = true, raise = true, refresh = true,
@@ -1375,7 +1400,8 @@ function C.onParty(player, text)
     local _, bots = C.party(player)
     local who = {}
     for _, b in ipairs(bots) do
-        if low:find(lower(prettyName(b)), 1, true) then
+        local name = lower(prettyName(b))
+        if #name >= 3 and low:find('%f[%w]' .. name .. '%f[%W]') then
             who[#who + 1] = prettyName(b)
         end
     end
@@ -1391,19 +1417,33 @@ function C.onParty(player, text)
         return false
     end
 
-    if ORDER_WORDS[(low:match('^%s*(%a+)'))] then
-        return false
-    end
 
     if xi and xi.squad and type(xi.squad.lineTaken) == 'function' and try(xi.squad.lineTaken, player, text) then
         return false
     end
 
-    local play = false
+    -- (2026-12-13) a standing wish ("... to 80%+ hp while out of combat if you have ample mp") is for the coach too: a
+    -- percent or a when / while / if clause makes it a rule, not a one-off request
+    local policy = low:find('%d+%s*%%') ~= nil or low:find('%%%s*%d+') ~= nil
+    for _, w in ipairs({ ' while ', 'whenever', ' when ', ' if ', 'between', 'out of combat', 'from now on', 'every time',
+                         'each time', ' until ' }) do
+        policy = policy or low:find(w, 1, true) ~= nil
+    end
+
+    -- (a line that starts with an order or a spell is a request now, unless it says when: "heal X to 80% between fights")
+    local first = low:match('^%s*(%a+)')
+    if ORDER_WORDS[first] and not (policy and first ~= 'follow' and first ~= 'stay' and first ~= 'attack' and first ~= 'release') then
+        return false
+    end
+
+    local play = policy
     for _, w in ipairs(PLAY_WORDS) do
+        if play then
+            break
+        end
+
         if low:find(w, 1, true) then
             play = true
-            break
         end
     end
 
