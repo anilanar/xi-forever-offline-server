@@ -1556,6 +1556,18 @@ return {
                 {
                     id = "k6",
                     on = true,
+                    target = "PARTY_LOWEST_HPP",
+                    conds = { { "HPP_LT", 80 }, { "OUT_OF_COMBAT" }, {
+                            [1] = "MPP_GTE",
+                            [2] = 50,
+                            of = "SELF",
+                        } },
+                    action = { "spell", "CURE" },
+                    wake = true,
+                },
+                {
+                    id = "k7",
+                    on = true,
                     target = "PARTY",
                     cond = { "STATUS", "PARALYSIS" },
                     action = { "spell", "PARALYNA" },
@@ -1563,7 +1575,7 @@ return {
                     ooc = true,
                 },
                 {
-                    id = "k7",
+                    id = "k8",
                     on = true,
                     target = "PARTY",
                     cond = { "STATUS", "SILENCE" },
@@ -1572,7 +1584,7 @@ return {
                     ooc = true,
                 },
                 {
-                    id = "k8",
+                    id = "k9",
                     on = true,
                     target = "PARTY",
                     cond = { "STATUS", "POISON" },
@@ -1581,7 +1593,7 @@ return {
                     ooc = true,
                 },
                 {
-                    id = "k9",
+                    id = "k10",
                     on = true,
                     target = "PARTY",
                     cond = { "STATUS", "BLINDNESS" },
@@ -1590,7 +1602,7 @@ return {
                     ooc = true,
                 },
                 {
-                    id = "k10",
+                    id = "k11",
                     on = true,
                     target = "TOP_ENMITY",
                     conds = { { "NOT_STATUS", "REGEN" }, { "HPP_LT", 90 }, {
@@ -1601,7 +1613,7 @@ return {
                     action = { "spell", "REGEN" },
                 },
                 {
-                    id = "k11",
+                    id = "k12",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "PROTECT" },
@@ -1611,7 +1623,7 @@ return {
                     early = true,
                 },
                 {
-                    id = "k12",
+                    id = "k13",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "SHELL" },
@@ -1621,7 +1633,7 @@ return {
                     early = true,
                 },
                 {
-                    id = "k13",
+                    id = "k14",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "PROTECT" },
@@ -1630,7 +1642,7 @@ return {
                     early = true,
                 },
                 {
-                    id = "k14",
+                    id = "k15",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "SHELL" },
@@ -1639,42 +1651,42 @@ return {
                     early = true,
                 },
                 {
-                    id = "k15",
+                    id = "k16",
                     on = true,
                     target = "PARTY_FALLEN",
                     cond = { "OUT_OF_COMBAT" },
                     action = { "family", "RAISE" },
                 },
                 {
-                    id = "k16",
+                    id = "k17",
                     on = true,
                     target = "PARTY",
                     cond = { "STATUS", "PETRIFICATION" },
                     action = { "spell", "STONA" },
                 },
                 {
-                    id = "k17",
+                    id = "k18",
                     on = true,
                     target = "PARTY",
                     cond = { "STATUS", "CURSE_I" },
                     action = { "spell", "CURSNA" },
                 },
                 {
-                    id = "k18",
+                    id = "k19",
                     on = true,
                     target = "SELF",
                     cond = { "ERASABLE" },
                     action = { "spell", "ERASE" },
                 },
                 {
-                    id = "k19",
+                    id = "k20",
                     on = true,
                     target = "PARTY",
                     cond = { "ERASABLE" },
                     action = { "spell", "ERASE" },
                 },
                 {
-                    id = "k20",
+                    id = "k21",
                     on = true,
                     target = "TARGET",
                     conds = { {
