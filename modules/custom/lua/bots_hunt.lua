@@ -3031,14 +3031,10 @@ local function sleepTurn(bot, h, party, target, t)
         return
     end
 
-    -- (2026-12-13, "bind and run") an add STRONG_ADD levels over the weakest member may be bound when no sleep is at hand
-    local weak = senses and senses.probe(party) or bot
-    local weakLvl = weak:getMainLvl()
-    local bindOn = H.bindRunOn(bot) -- (2026-12-14: A/B switch BIND_RUN; off = no Bind, sleeps as before)
+    -- (2026-12-14) no Bind here: a strong add bound mid-fight broke free and killed its binder (A/B 'bindrun', A 13.7
+    -- vs B 9.6 deaths per 100 pulls). Bind is cast only right before the party runs (H.runTurn).
     local ok, err = pcall(sleeper.turn, h, party, foes, target, t, function(line)
         print('[bots] ' .. line)
-    end, function(m)
-        return bindOn and m:getMainLvl() >= weakLvl + H.STRONG_ADD
     end)
     if not ok then
         print('[bots] sleeping adds failed: ' .. tostring(err))
@@ -5474,7 +5470,7 @@ H.STRONG_ADD = 3  -- levels over the weakest member
 H.RUN_OVER   = 5  -- levels over the weakest: a bound add this strong is never fought, the party runs
 H.DRY_MP     = 30 -- pct MP: no healer standing above this, a strong add is not fought
 H.BIND_CLEAR = 12 -- yalms: a bound add this close to the party's target, the fight walks away from it
-H.BIND_WAIT  = 12 -- seconds the party waits for its Bind before it fights after all
+H.BIND_WAIT  = 6  -- seconds the party waits for its Bind before it runs without it
 
 -- (2026-12-14, A/B experiments: bots_ab.lua) groups A/B by party leader; bots_hunt_config.lua BIND_RUN = 'A' turns
 -- bind and run on for group A only (true/false: all). No new file-level local: the main chunk is at the 200-local limit.
@@ -5592,6 +5588,13 @@ function H.runTurn(bot, st, h, party, t)
         return false
     end
 
+    -- (2026-12-14, Thorulag in Buburimu) only the party's own leader runs: a second bot holding a stale lead ran on its
+    -- own to another camp and died walking back to the others
+    local lead = bot:getPartyLeader()
+    if not lead or lead:getID() ~= bot:getID() then
+        return false
+    end
+
     h.runAt = t + 1
     local plvl, mp = H.partyShape(bot, party)
     local strong
@@ -5611,32 +5614,22 @@ function H.runTurn(bot, st, h, party, t)
         return false -- (a healer with MP, and not far too strong: the party fights it, as before)
     end
 
-    -- a new one to run from: H.BIND_WAIT s for a Bind (nobody hits it meanwhile: heldAdd)
+    -- a new one to run from: H.BIND_WAIT s for a Bind (nobody hits it meanwhile: heldAdd). Nobody can bind it, or the
+    -- Bind does not land in time: the party runs all the same (the move is instant, a Bind only buys the cast time)
     if h.runFrom ~= strong:getID() then
-        if h.ranFrom and h.ranFrom[strong:getID()] then
-            return false -- (its Bind did not hold before: fought)
-        end
-
         h.runFrom, h.runUntil = strong:getID(), t + H.BIND_WAIT
     end
 
-    if sleeper.sleepLeft(strong) <= 0 then
-        local trying = t < h.runUntil and sleeper.hold(h, party, strong, t, function(line)
+    local held = sleeper.sleepLeft(strong) > 0
+    if not held and t < h.runUntil then
+        local trying = sleeper.hold(h, party, strong, t, function(line)
             print('[bots] ' .. line)
         end, function()
             return true
         end)
-        if not trying then
-            -- nobody can bind it, or it did not hold: the party fights it after all (not tried again for this one)
-            h.ranFrom = h.ranFrom or {}
-            h.ranFrom[strong:getID()] = true
-            h.runFrom, h.runUntil = nil, nil
-            print(string.format("[bots] %s's party cannot bind %s Lv%d: it fights it (healer MP %s)", bot:getName(),
-                strong:getName(), strong:getMainLvl(), mp and tostring(mp) or 'none'))
-            return false
+        if trying then
+            return true
         end
-
-        return true
     end
 
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
@@ -5655,10 +5648,18 @@ function H.runTurn(bot, st, h, party, t)
         end
     end
 
-    local why = string.format("%s's party runs from %s Lv%d (held; its weakest is Lv%d, healer MP %s)", bot:getName(),
-        strong:getName(), strong:getMainLvl(), plvl, mp and tostring(mp) or 'none')
-    h.runFrom, h.runUntil, h.ranFrom = nil, nil, nil
+    local why = string.format("%s's party runs from %s Lv%d (%s; its weakest is Lv%d, healer MP %s)", bot:getName(),
+        strong:getName(), strong:getMainLvl(), held and 'held' or 'not bound', plvl, mp and tostring(mp) or 'none')
+    h.runFrom, h.runUntil = nil, nil
     H.moveParty(bot, h, party, zoneId, newCamp, why)
+    -- the living members go with it, beside the new camp (left behind, each walked back alone)
+    for i, m in ipairs(party) do
+        if m:getID() ~= bot:getID() and not m:isDead() then
+            BotStop(m:getID())
+            local g = grounded(GetZone(zoneId), { x = newCamp.x + i, y = newCamp.y, z = newCamp.z + 1 })
+            m:setPos(g.x, g.y, g.z, 0, zoneId)
+        end
+    end
     if needsRest(bot, party) then
         h.phase, h.restSince = 'rest', nil -- (it ran with its healer dry: a rest first at the new camp)
     end

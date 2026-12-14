@@ -23,6 +23,10 @@ Bots (`modules/custom/lua/`)
   add 5+ over the weakest) the party binds it and runs, put at a camp in another zone like the cave leave. Pulls
   whose way goes around an aggressive monster 3+ over the weakest are skipped. Tunables: `H.STRONG_ADD`,
   `H.RUN_OVER`, `H.DRY_MP`, `H.BIND_CLEAR`, `H.BIND_WAIT`.
+  Fix (2026-12-14, A/B 'bindrun': group A died more, 13.7 vs 9.6 per 100 pulls): no Bind mid-fight any more (the
+  add broke free and killed its binder); Bind only right before a run, and the party runs even when nobody can bind
+  it or the Bind does not land within `H.BIND_WAIT` (now 6 s). Only the party's own leader starts a run, and the
+  living members are moved to the new camp with it (a run had split a party).
 - `bots_sleep.lua`: Bind as a last-choice hold for strong adds (caller's `strong` test), skips spells on recast,
   `S.hold` for one add outside a fight. Tests in `modules/custom/tests/test_bots_sleep.lua`.
 - `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
