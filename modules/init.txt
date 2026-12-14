@@ -214,6 +214,8 @@ custom/sql/casket_costume_models.sql
 custom/sql/forever_beta_shirt.sql
 custom/lua/forever_beta_shirt.lua
 custom/lua/chocobo_egg_gift.lua
+# Anniversary Ring for every character that has none (Dec 13 2026), once, by delivery box
+custom/lua/anniversary_ring_gift.lua
 # Chocobo Companion: your chocobo follows you, talk to it to ride (Dallan's idea, on Phoenix Chocobo Raising)
 custom/lua/chocobo_companion.lua
 # Mounts: retail /mount with every mount earned in classic content (drops, milestones, battlefields); !mounts
