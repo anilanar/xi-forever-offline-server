@@ -29,4 +29,13 @@ return {
     -- aggressive monster coming its way (sight in front of it, sound all around, low HP), and drags its fight away from
     -- one. false = off. Needs the 2026-12-13 bots_hunt.lua (a restart); ignored before that.
     AGGRO_WATCH = true,
+    -- A/B experiments (2026-12-14): bot parties are split into group A and group B by their leader, and a switch below
+    -- can be on for one group only, so both run side by side and the report compares them. EXPERIMENT names the
+    -- experiment (a new name deals new groups; '' = no experiment). A switch takes true (on for all), false (off for
+    -- all), 'A' or 'B' (on for that group only). Switches: BIND_RUN and AGGRO_WATCH (above). Needs the 2026-12-14
+    -- bots_hunt.lua (a restart); ignored before that.
+    EXPERIMENT = 'bindrun',
+    -- bind and run (2026-12-13): strong adds are bound, the fight walks away from a bound one, the party runs when its
+    -- healer is dry, and pulls next to strong aggressive monsters are passed over. 'A' = group A has it, group B doesn't.
+    BIND_RUN = 'A',
 }

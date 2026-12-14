@@ -3017,10 +3017,11 @@ local function sleepTurn(bot, h, party, target, t)
     -- (2026-12-13, "bind and run") an add STRONG_ADD levels over the weakest member may be bound when no sleep is at hand
     local weak = senses and senses.probe(party) or bot
     local weakLvl = weak:getMainLvl()
+    local bindOn = H.bindRunOn(bot) -- (2026-12-14: A/B switch BIND_RUN; off = no Bind, sleeps as before)
     local ok, err = pcall(sleeper.turn, h, party, foes, target, t, function(line)
         print('[bots] ' .. line)
     end, function(m)
-        return m:getMainLvl() >= weakLvl + H.STRONG_ADD
+        return bindOn and m:getMainLvl() >= weakLvl + H.STRONG_ADD
     end)
     if not ok then
         print('[bots] sleeping adds failed: ' .. tostring(err))
@@ -3996,7 +3997,7 @@ function H.think(bot, st)
         end
 
         -- (2026-12-13) a way around an aggressive monster far over the weakest member: that pull is passed over too
-        if #links == 0 and #adds == 0 and way and #way > 1 and probe then
+        if #links == 0 and #adds == 0 and way and #way > 1 and probe and H.bindRunOn(bot) then
             adds = H.strongDetour(c.mob, mobs, from, probe)
         end
 
@@ -4035,8 +4036,8 @@ function H.think(bot, st)
                 return (sizeProbe or bot):checkDifficulty(best)
             end)
             local CHECK = { [0] = 'too weak', 'incredibly easy prey', 'easy prey', 'decent challenge', 'even match', 'tough', 'very tough', 'incredibly tough' }
-            print(string.format('[bots] %s pulls %s Lv%d (%s, party of %d%s)', bot:getName(), best:getName(), best:getMainLvl(),
-                okC and CHECK[c] or '?', #party, bestWay and #bestWay > 1 and ', around an aggressive one' or ''))
+            print(string.format('[bots] %s pulls %s Lv%d (%s, party of %d%s%s)', bot:getName(), best:getName(), best:getMainLvl(),
+                okC and CHECK[c] or '?', #party, bestWay and #bestWay > 1 and ', around an aggressive one' or '', H.abTag(bot)))
         end
         -- the detours of its way (not the monster's own spot, the way's last point): out in order, back the other way
         h.route, h.routeBack = nil, nil
@@ -4389,6 +4390,9 @@ H.topUp = topUp
 
 function H.tick(onlineIds)
     pcall(H.applyTuning)
+    if H.AB then
+        pcall(H.AB.tick, onlineIds) -- (2026-12-14: A/B experiment bot time, 5-minute line)
+    end
     guardHeal()
     local t = now()
     if t < nextPartyCheck or H.warmingUp() then
@@ -4848,6 +4852,9 @@ function H.applyTuning(force)
     H.BEAST_SPACE = num(c.BEAST_SPACE, 20, 150, 70)
     H.NIGHT_SPACE = num(c.NIGHT_SPACE, 20, 150, 60)
     H.AGGRO_WATCH = c.AGGRO_WATCH ~= false
+    if H.AB then
+        pcall(H.AB.configure, c) -- (2026-12-14: EXPERIMENT and the A/B switches)
+    end
     -- (no percent sign: the map server's log formatter throws on it, as the other bot lines show with "pct")
     local sig = string.format('targets +%d/+%d/+%d/+%d over the highest member (parties of 6/5/4/3), window %d, level spread %d, rest below %d pct HP / %d pct MP until %d pct / %d pct',
         cap[6] or 0, cap[5] or 0, cap[4] or 0, cap[3] or 0, cap.window, PARTY_SPAN, REST_BELOW_HP, REST_BELOW_MP, REST_UNTIL_HP, REST_UNTIL_MP)
@@ -4916,7 +4923,9 @@ function H.deathSnapshot(bot)
         where = w
     end
 
-    print(string.format('[bots] party at the death of %s: %s || %s', bot:getName(), table.concat(parts, ' | '), where))
+    local g = H.abTag(bot) -- (2026-12-14, A/B: ', group A')
+    print(string.format('[bots] party at the death of %s: %s || %s%s', bot:getName(), table.concat(parts, ' | '), where,
+        g ~= '' and (' || ' .. g:sub(3)) or ''))
 end
 
 -- (2026-12-12, solo diagnosis) what a bot hunting alone was doing, noted each think while it is alive: its own target
@@ -5299,7 +5308,7 @@ function H.aggroWatch(bot, h, party, t, memberOf)
         camp, zoneId = memberOf.camp, memberOf.zone
     end
 
-    if not senses or H.AGGRO_WATCH == false or not camp or bot:getZoneID() ~= zoneId or t < (h.watchAt or 0) then
+    if not senses or H.AGGRO_WATCH == false or (H.AB and not H.AB.on('AGGRO_WATCH', bot)) or not camp or bot:getZoneID() ~= zoneId or t < (h.watchAt or 0) then
         return false
     end
 
@@ -5424,6 +5433,33 @@ H.DRY_MP     = 30 -- pct MP: no healer standing above this, a strong add is not 
 H.BIND_CLEAR = 12 -- yalms: a bound add this close to the party's target, the fight walks away from it
 H.BIND_WAIT  = 12 -- seconds the party waits for its Bind before it fights after all
 
+-- (2026-12-14, A/B experiments: bots_ab.lua) groups A/B by party leader; bots_hunt_config.lua BIND_RUN = 'A' turns
+-- bind and run on for group A only (true/false: all). No new file-level local: the main chunk is at the 200-local limit.
+H.AB = (function()
+    local okAB, AB = pcall(require, 'modules/custom/lua/bots_ab')
+    if okAB and type(AB) == 'table' then
+        return AB
+    end
+
+    print('[bots] experiments off: ' .. tostring(AB))
+    return nil
+end)()
+
+-- is bind and run on for this bot's party (BIND_RUN switch, by its group)
+function H.bindRunOn(bot)
+    return not H.AB or H.AB.on('BIND_RUN', bot)
+end
+
+-- ', group A' or '' for a log line
+function H.abTag(bot)
+    if not H.AB then
+        return ''
+    end
+
+    local ok, tag = pcall(H.AB.tag, bot)
+    return ok and tag or ''
+end
+
 -- the level of the party's weakest standing member, and the best MP (pct) among its healers standing here (nil: none)
 function H.partyShape(bot, party)
     local probe = senses and senses.probe(party) or bot
@@ -5457,7 +5493,7 @@ end
 -- in a fight: a strong add bound close to the party's target, the camp steps away from it and the one the target is
 -- on walks it there (as H.chainWatch does). Twice a fight at most.
 function H.bindDrag(bot, h, party, target, t)
-    if not sleeper or not senses or not h.cc or #party < 2 or not h.camp or t < (h.bindDragAt or 0) then
+    if not sleeper or not senses or not h.cc or #party < 2 or not h.camp or t < (h.bindDragAt or 0) or not H.bindRunOn(bot) then
         return false
     end
 
@@ -5505,6 +5541,11 @@ end
 -- over the weakest) is bound, and once it is held the party runs. True when the turn is taken (binding or gone).
 function H.runTurn(bot, st, h, party, t)
     if not sleeper or t < (h.runAt or 0) then
+        return false
+    end
+
+    if not H.bindRunOn(bot) then
+        h.runFrom, h.runUntil = nil, nil -- (2026-12-14: switched off for its group)
         return false
     end
 
