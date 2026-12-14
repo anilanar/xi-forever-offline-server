@@ -658,6 +658,17 @@ function L.dress(bot)
         return 0
     end
 
+    -- (2026-12-14, Anil: Gimli's knuckles kept turning into an Onion Knife) a squad mate whose owner dresses it
+    -- (xi.v2.member.control 'gear' == 'owner') is dressed by squad auto-equip only, as squad_recruit_kit.lua already
+    -- tells bots_gear.lua; otherwise the two routines swap its gear back and forth
+    local v2 = rawget(xi, 'v2')
+    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.control) == 'function' then
+        local okC, who = pcall(v2.member.control, bot, 'gear')
+        if okC and who == 'owner' then
+            return 0
+        end
+    end
+
     local job = JOBS[bot:getMainJob()]
     local lvl = bot:getMainLvl()
     if not job then
