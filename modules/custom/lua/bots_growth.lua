@@ -5,8 +5,8 @@
 -- regular 6-9, hardcore 9-12). At its next log in it catches up on the time it "played" meanwhile (at most
 -- MAX_DAYS days), spent the way its personality likes (bots_craft.lua plan weights + its goal):
 --   hunting  -> experience through the server's own exp gain (real level ups; a subjob being levelled gets its share)
---   crafting -> craft skill at an era pace, rank ups at the caps; materials cost gil
---   gathering / fishing / market -> gil and a little fishing skill
+--   crafting -> real syntheses with real materials, craft skill at an era pace, rank ups at the caps
+--   gathering / fishing / market -> real items (sold to shops or listed later), fishing skill (2026-12-14: no free gil)
 --   quests   -> its next quests / nation missions, done with their real rewards (rank ups included)
 --   jobs     -> the subjob quest at 18, now and then an advanced job from 30
 -- Paces (launcher "Bots grow while you are away", or !bots growth): off / realistic / fast (x3).
@@ -343,65 +343,86 @@ spend = function(bot, hours, days, opts)
         if seals + kindred > 0 then
             parts[#parts + 1] = (seals + kindred) .. ' seal' .. (seals + kindred > 1 and 's' or '')
         end
-    end
 
-    -- crafting: an era pace (slower the higher it gets), materials cost gil
-    local craftH = share('craft')
-    if craftH > 0 and craft then
-        local c, lvl, skill, craftName = craft.craftOf(bot)
-        local gain = craftH * 10 / (1 + lvl / 15) -- tenths of a skill level
-        local cost = math.floor(craftH * 150 * (1 + lvl / 10))
-        if bot:getGil() > cost + 500 then
-            bot:delGil(cost)
-            local ok, real = pcall(function()
-                return bot:getCharSkillLevel(skill)
-            end)
-            real = (ok and real) or 0
-            local rank = 0
-            pcall(function()
-                rank = bot:getSkillRank(skill)
-            end)
-            local cap = (rank + 1) * 100
-            local newReal = math.min(cap, real + math.floor(gain))
-            for _ = 1, 3 do
-                pcall(function()
-                    bot:setSkillLevel(skill, newReal)
-                end)
-                if newReal >= cap and craft.rankUp(bot, c) then
-                    rank = rank + 1
-                    cap = (rank + 1) * 100
-                    newReal = math.min(cap, newReal + math.floor(gain / 3))
-                else
-                    break
-                end
+        -- (2026-12-14) and the crystals they dropped (Signet: about 8 an hour of a random element, x the server's
+        -- crystal drop rate): real items, what offline crafting uses
+        local rate = tonumber(xi.settings and xi.settings.map and xi.settings.map.CRYSTAL_DROP_RATE) or 1
+        local crystals = math.floor(huntH * 8 * rate * (0.7 + math.random() * 0.6))
+        if opts.headStart then
+            crystals = math.min(crystals, rnd(0, 24))
+        end
+
+        if crystals > 0 and craft and craft.offlineBank then
+            local got = {}
+            for _ = 1, crystals do
+                local id = 4096 + math.random(0, 7)
+                got[id] = (got[id] or 0) + 1
             end
 
-            local newLvl = math.floor(newReal / 10)
-            if newLvl > lvl then
-                parts[#parts + 1] = string.format('%s %d', craftName, newLvl)
-                if math.floor(newLvl / 10) > math.floor(lvl / 10) then
-                    addNews(string.format('%s reached %s %d', name, craftName, newLvl))
-                end
+            local cout = {}
+            pcall(craft.offlineBank, bot, got, cout)
+            parts[#parts + 1] = crystals .. ' crystals'
+        end
+    end
+
+    -- (2026-12-14, Anil: "I don't want free gil appearing from nowhere") crafting, gathering, fishing and the market
+    -- with real items (bots_craft.lua C.offline*): gathered and fished items and what it crafted go in its bag, junk is
+    -- sold to a shop, the rest waits for its next market visit (auction house listings). No gil from nowhere: it only
+    -- has gil from those sales. Before: gather/fish/market hours added 250 + 25 x level gil an hour and crafting
+    -- took gil and gave skill with no items.
+    local out = {}
+    local craftH = share('craft')
+    if craftH > 0 and craft and craft.offlineCraft then
+        local ok, res = pcall(craft.offlineCraft, bot, craftH, out)
+        if not ok then
+            print('[bots] offline crafting for ' .. name .. ' failed: ' .. tostring(res))
+        elseif res and res.craftLvl and res.craftLvl > res.craftLvl0 then
+            parts[#parts + 1] = string.format('%s %d', res.craftName, res.craftLvl)
+            if math.floor(res.craftLvl / 10) > math.floor(res.craftLvl0 / 10) then
+                addNews(string.format('%s reached %s %d', name, res.craftName, res.craftLvl))
             end
         end
     end
 
-    -- gathering, fishing, the market: gil (and a bit of fishing skill)
-    local gilH = share('gather') + share('market') + share('fish')
-    if gilH > 0 then
-        local gil = math.floor(gilH * (250 + bot:getMainLvl() * 25) * (0.7 + math.random() * 0.6))
-        bot:addGil(gil)
-        parts[#parts + 1] = gil .. ' gil'
+    local gatherH = share('gather')
+    if gatherH > 0 and craft and craft.offlineGather then
+        local ok, res = pcall(craft.offlineGather, bot, gatherH, days, out)
+        if not ok then
+            print('[bots] offline gathering for ' .. name .. ' failed: ' .. tostring(res))
+        end
     end
 
     local fishH = share('fish')
-    if fishH > 0 then
-        pcall(function()
-            local real = bot:getCharSkillLevel(48)
-            if real < 1000 then
-                bot:setSkillLevel(48, math.min(1000, real + math.floor(fishH * 6 / (1 + real / 300))))
-            end
-        end)
+    if fishH > 0 and craft and craft.offlineFish then
+        local ok, res = pcall(craft.offlineFish, bot, fishH, out)
+        if not ok then
+            print('[bots] offline fishing for ' .. name .. ' failed: ' .. tostring(res))
+        end
+    end
+
+    if share('market') > 0 and craft and craft.offlineMarket then
+        pcall(craft.offlineMarket, bot, out)
+    end
+
+    if (out.synths or 0) > 0 then
+        parts[#parts + 1] = string.format('%d syntheses (%s)', out.synths, #(out.made or {}) > 0 and table.concat(out.made, ', ') or 'nothing made')
+    end
+
+    if (out.gathered or 0) > 0 then
+        parts[#parts + 1] = string.format('%d items %s', out.gathered, ({ mining = 'mined', logging = 'logged', harvesting = 'harvested', excavation = 'dug up' })[out.gatherKind or ''] or 'gathered')
+    end
+
+    if (out.fished or 0) > 0 then
+        parts[#parts + 1] = out.fished .. ' fish'
+    end
+
+    if (out.shopGil or 0) > 0 then
+        parts[#parts + 1] = string.format('%d gil from a shop', out.shopGil)
+    end
+
+    local paid = (out.craftGil or 0) + (out.toolGil or 0) + (out.fishGil or 0)
+    if paid > 0 then
+        parts[#parts + 1] = string.format('%d gil on materials and tools', paid)
     end
 
     -- quests and missions: about one per 1.5 hours given to them, at most 6 per catch-up

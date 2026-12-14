@@ -8,7 +8,8 @@
 --   EXPERIMENT = 'bindrun'   the experiment's name (also the coin: a new name deals new groups); '' or nil = none
 --   BIND_RUN   = 'A'         a switch: true = on for all, false = off for all, 'A' / 'B' = on for that group only
 --
--- Switches known here (and their value when the config leaves them out): BIND_RUN (true), AGGRO_WATCH (true). With no
+-- Switches known here (and their value when the config leaves them out): BIND_RUN (true), AGGRO_WATCH (true), NM_CAMP
+-- (true). With no
 -- EXPERIMENT a switch set to 'A' or 'B' counts as on. A solo bot is its own leader; bots in a real player's party are
 -- in no group (switches at their plain default).
 --
@@ -23,7 +24,9 @@
 -----------------------------------
 local AB = { sw = {}, exp = {}, secs = {}, kills = {} }
 
-local SWITCHES = { BIND_RUN = true, AGGRO_WATCH = true }
+-- (2026-12-14) NM_CAMP: bots camp lottery NMs now and then (bots_nm.lua); a solo bot is its own leader, so 'A' gives the
+-- camps to group A's solo bots and party leaders only
+local SWITCHES = { BIND_RUN = true, AGGRO_WATCH = true, NM_CAMP = true }
 local GROUPS = { 'A', 'B' }
 
 local function hash(s)

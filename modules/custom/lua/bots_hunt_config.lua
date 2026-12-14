@@ -38,4 +38,23 @@ return {
     -- bind and run (2026-12-13): strong adds are bound, the fight walks away from a bound one, the party runs when its
     -- healer is dry, and pulls next to strong aggressive monsters are passed over. 'A' = group A has it, group B doesn't.
     BIND_RUN = 'A',
+    -- NM camps (2026-12-14, bots_nm.lua): now and then a bot that sets out to hunt camps a lottery NM instead, for a drop
+    -- that upgrades its own gear or sells well, when that beats plain hunting. Needs the 2026-12-14 bots_hunt.lua (a
+    -- restart); ignored before that. NM_CAMP: true = on, false = off, 'A' / 'B' = that experiment group only.
+    NM_CAMP = true,
+    -- share of hunts a bot first looks for an NM worth camping (0 = never, 1 = every hunt)
+    NM_CHANCE = 0.12,
+    -- a bot camps an NM alone when it is this many levels over the NM's highest level ...
+    NM_SOLO_OVER = 5,
+    -- ... else with help (lonely bots around its level, as for a mission boss) when the NM is at most this many levels over it
+    NM_PARTY_OVER = 1,
+    -- how long a camp lasts, minutes (from, to); a gear camp also ends once the bot has the piece
+    NM_MINUTES = { 30, 90 },
+    -- worth of plain hunting to a bot, gil an hour per level: a camp must beat it
+    NM_HUNT_GIL = 100,
+    -- worth of a real gear upgrade to a bot, gil per level of the piece
+    NM_GEAR_WORTH = 3000,
+    -- the most NM camps at once (all bots); yalms around the NM's spawn where its placeholders are taken
+    NM_MAX_CAMPS = 40,
+    NM_REACH = 60,
 }

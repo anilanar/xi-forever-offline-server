@@ -1221,6 +1221,16 @@ H.findCamp = findCamp
 
 -- goes out hunting now (alone); returns true when it is on its way (it zones)
 function H.start(bot, st, minutes)
+    -- (2026-12-14, Anil: bots camp NMs now and then, for a reason: gear or gil) bots_nm.lua decides; nil = a plain hunt
+    if H.NM and not minutes then
+        local okN, r = pcall(H.NM.tryStart, bot, st)
+        if not okN then
+            print('[bots] nm camp error: ' .. tostring(r))
+        elseif r ~= nil then
+            return r
+        end
+    end
+
     local lvl = bot:getMainLvl()
     local zoneId = areaFor(lvl, nationOf(bot))
     local extras = xi.bots and xi.bots.extras or nil
@@ -1454,6 +1464,9 @@ end
 local function stopHunt(bot, st, goHome)
     local h = st.hunt
     st.hunt = nil
+    if h and h.nm and H.NM then
+        pcall(H.NM.ended, bot, h) -- (2026-12-14: an NM camp is over, bots_nm.lua)
+    end
     if h and h.target then
         claimed[h.target] = nil
     end
@@ -2756,7 +2769,11 @@ local function handOff(bot, st, h, heir, why)
                  huntLvl = h.huntLvl, size = h.size, passAt = t + PASS_CHECK * 3, turnPulls = rnd(TURN_PULLS[1], TURN_PULLS[2]),
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
-                 tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
+                 tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil,
+                 nm = h.nm } -- (2026-12-14: an NM camp goes with the lead, bots_nm.lua)
+    if h.nm and H.NM then
+        pcall(H.NM.handOff, h.nm, heir:getID())
+    end
     st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
     print(string.format('[bots] %s hands the pull to %s (%s)', bot:getName(), heir:getName(), why))
     return true
@@ -3952,6 +3969,14 @@ function H.think(bot, st)
         return a.d < b.d
     end)
 
+    -- (2026-12-14) an NM camp (bots_nm.lua): its NM first, then the placeholders around its spawn; false = goal reached
+    if h.nm and H.NM then
+        free = H.NM.candidates(bot, h, t, mobs, players, partyIds)
+        if not free then
+            return stopHunt(bot, st, true)
+        end
+    end
+
     -- (2026-12-05) the nearest monster that comes alone: none that would link on the way (its kin around it), none
     -- whose pull walks the puller past an aggressive monster that would add. A risky one is passed over for a while.
     -- (2026-12-05, stage 2) one with an aggressive monster near the straight way is still fine when there is a way
@@ -4001,7 +4026,7 @@ function H.think(bot, st)
             adds = H.strongDetour(c.mob, mobs, from, probe)
         end
 
-        if #links == 0 and #adds == 0 then
+        if (#links == 0 and #adds == 0) or c.nm then -- (2026-12-14: a camped NM is fought anyway)
             best, bestWay = c.mob, way
             break
         end
@@ -4071,6 +4096,15 @@ function H.think(bot, st)
     end
 
     -- nothing here: a new camp sometimes, or walk back to the camp
+    -- (2026-12-14) an NM camp waits at its spot for the placeholders and the NM (bots_nm.lua), it never moves on
+    if h.nm then
+        if d2(bot:getPos(), h.camp) > 10 * 10 then
+            walkSafe(bot, h, h.camp)
+        end
+
+        return
+    end
+
     h.empty = (h.empty or 0) + 1
     -- (2026-12-06) a party that pulled here in the last 4 minutes waits for its monsters to come back (they respawn
     -- where they were) instead of walking off through other monsters to a camp it knows nothing about. Not when every
@@ -4390,6 +4424,9 @@ H.topUp = topUp
 
 function H.tick(onlineIds)
     pcall(H.applyTuning)
+    if H.NM then
+        pcall(H.NM.tick) -- (2026-12-14: NM camps, a summary line every 30 min)
+    end
     if H.AB then
         pcall(H.AB.tick, onlineIds) -- (2026-12-14: A/B experiment bot time, 5-minute line)
     end
@@ -4648,7 +4685,7 @@ local function lonely(id)
     return b
 end
 
-function H.missionParty(leader, minutes, what)
+function H.missionParty(leader, minutes, what, zoneIn, campIn)
     if H.warmingUp() then
         return false
     end
@@ -4684,7 +4721,10 @@ function H.missionParty(leader, minutes, what)
         huntLvl = math.min(huntLvl, m:getMainLvl())
     end
 
-    local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
+    local zoneId, camp = zoneIn, campIn -- (2026-12-14: an NM camp, bots_nm.lua)
+    if not camp then
+        zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
+    end
 
     if not camp then
         return false
@@ -4854,6 +4894,9 @@ function H.applyTuning(force)
     H.AGGRO_WATCH = c.AGGRO_WATCH ~= false
     if H.AB then
         pcall(H.AB.configure, c) -- (2026-12-14: EXPERIMENT and the A/B switches)
+    end
+    if H.NM then
+        pcall(H.NM.configure, c) -- (2026-12-14: NM camps, NM_* settings)
     end
     -- (no percent sign: the map server's log formatter throws on it, as the other bot lines show with "pct")
     local sig = string.format('targets +%d/+%d/+%d/+%d over the highest member (parties of 6/5/4/3), window %d, level spread %d, rest below %d pct HP / %d pct MP until %d pct / %d pct',
@@ -5622,6 +5665,23 @@ function H.runTurn(bot, st, h, party, t)
 
     return true
 end
+
+-- (2026-12-14, Anil: "make bots camp nms ... there should be a purpose behind it") goal-driven NM camps, bots_nm.lua.
+-- What it needs from here goes on H (no new file-level local: the main chunk is at LuaJIT's 200-local limit).
+H.freeMob, H.claimed, H.grounded, H.prepare = freeMob, claimed, grounded, prepare
+H.stateOf = function(id)
+    return state and state[id]
+end
+H.NM = (function()
+    local okN, N = pcall(require, 'modules/custom/lua/bots_nm')
+    if okN and type(N) == 'table' and N.setup then
+        N.setup(H)
+        return N
+    end
+
+    print('[bots] nm camps off: ' .. tostring(N))
+    return nil
+end)()
 
 pcall(H.applyTuning, true)
 
