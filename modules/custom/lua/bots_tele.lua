@@ -447,7 +447,7 @@ local function dealTick(id, deal)
 
     if deal.stage == 'invited' and inParty(bot, p) then
         deal.stage, deal.untilT, deal.castAt = 'joined', now() + 240, now() + 4
-        BotChat(id, 4, string.format('stay close, casting Teleport-%s in a sec', d.name))
+        xi.bots.answer(id, 4, string.format('stay close, casting Teleport-%s in a sec', d.name)) -- (your Teleport: said with QUIET_CHATTER on too)
         return
     end
 
@@ -486,7 +486,7 @@ local function dealTick(id, deal)
         end
 
         if p:getGil() < deal.price then
-            BotChat(id, 4, string.format('you need %s for it, sorry', gilText(deal.price)))
+            xi.bots.answer(id, 4, string.format('you need %s for it, sorry', gilText(deal.price)))
             deal.untilT = now()
             return
         end

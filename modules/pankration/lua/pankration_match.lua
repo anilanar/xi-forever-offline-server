@@ -176,6 +176,37 @@ xi.pankration.sideResult = function(match, loserSide)
     return xi.pankration.result.DRAW
 end
 
+-- Where a trainer stands after the gong: in front of the registrar of the cage they fought in, on the side toward
+-- the cage's command platform, facing the registrar, so each ladder's trainers come back to their own cage (Pochy:
+-- Veteran, Master and Champion matches all sent you to Annihilation's exit). The rival of a co-op match stands a
+-- little further out. If the registrar isn't in the zone, the cage's own exit (pankration_data.lua).
+xi.pankration.EXIT_STAND_DISTANCE = 2
+
+xi.pankration.cageExit = function(player, cage, further)
+    local zone = player.getZone and player:getZone()
+    local npc  = zone and (zone:queryEntitiesByName(cage.registrar) or {})[1]
+    if not npc then
+        return cage.exit
+    end
+
+    local x, y, z  = npc:getXPos(), npc:getYPos(), npc:getZPos()
+    local dx, dz   = cage.platform[1] - x, cage.platform[3] - z
+    local distance = math.sqrt(dx * dx + dz * dz)
+    if distance < 0.01 then
+        dx, dz, distance = 1, 0, 1
+    end
+
+    local stand  = xi.pankration.EXIT_STAND_DISTANCE + (further and 1.5 or 0)
+    local standX = x + dx / distance * stand
+    local standZ = z + dz / distance * stand
+    local angle  = math.floor(math.atan2(z - standZ, x - standX) * -(128 / math.pi))
+    if angle < 0 then
+        angle = angle + 256
+    end
+
+    return { standX, y, standZ, angle % 256 }
+end
+
 -- Ends a match once: decides the result, clears the cage, and tells the trainer if they are online.
 xi.pankration.endMatch = function(playerId, loserSide)
     local match = xi.pankration.matches[playerId]
@@ -250,7 +281,7 @@ xi.pankration.endMatch = function(playerId, loserSide)
     end
 
     if player:getZoneID() == xi.zone.THE_COLOSSEUM then
-        local exit = match.cage.exit
+        local exit = xi.pankration.cageExit(player, match.cage)
         player:setPos(exit[1], exit[2], exit[3], exit[4])
     end
 end
@@ -287,7 +318,7 @@ xi.pankration.finishRival = function(match, result)
     end
 
     if rival:getZoneID() == xi.zone.THE_COLOSSEUM then
-        local exit = match.cage.exit
+        local exit = xi.pankration.cageExit(rival, match.cage, true)
         rival:setPos(exit[1], exit[2], exit[3], exit[4])
     end
 end

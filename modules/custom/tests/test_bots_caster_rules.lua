@@ -117,6 +117,44 @@ blm.p = { x = 50, y = 0, z = 53 }
 xi.bots.casterTurn(blm, st4, mob2, nil)
 check(st4.space.want == 15 and st4.space.foe == 9, 'a new monster: the full range again')
 
+-- 9b. (2026-12-13, Discord tealeah) at a camp: the same distance as anywhere, not its camp spot
+reset()
+do
+    local vars, follows, steps, behind = {}, 0, 0, false
+    local whmFar = entity(7, 3, 0, 3)
+    function whmFar:getLocalVar(k) return vars[k] or 0 end
+    function whmFar:getGambitsEnabled() return true end
+    local you = entity(8, 0, 1, 1)
+    local far = { standOff = function() return 20 end }
+    local camp = { x = 0, y = 0, z = 0, zone = 1 }
+    xi.bots.steppingIn = function() return vars.STEP == 1 end
+    xi.bots.stepIn = function() steps = steps + 1 end
+    xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK == 1 end
+    BotFollow = function() follows = follows + 1 end
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
+    check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 20) < 0.01, 'camp, Range far: 20 yalms from the monster')
+    reset()
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, { standOff = function() return nil end })
+    check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 15) < 0.01, 'camp, Range auto: its job\'s 15 yalms')
+    reset()
+    moving, foes = true, 1
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
+    check(stops == 1 and #moves == 0, 'camp, a monster on it: it stands still')
+    reset()
+    vars.STEP = 1
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
+    check(steps == 0 and #moves == 1, 'camp: it does not walk to you for an area spell')
+    xi.bots.backTurn(whmFar, {}, you, mob, nil, far)
+    check(steps == 1, 'no camp: it does, as before')
+    reset()
+    vars.STEP, vars.SQUAD_POSITION = 0, 3
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
+    check(follows == 1 and #moves == 0, 'camp, position with you: at your side')
+    vars.SQUAD_POSITION, vars.TANK = 4, 1
+    xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
+    check(behind == 20 and #moves == 0, 'camp, position behind the tank: with its own distance')
+end
+
 -- 10. a dead bot back from its Home Point waits for the call timer ([Bot]BackAt) before following again
 reset()
 check(xi.bots.backWaitSec() == 300, 'call timer without squad_config: 5 minutes (' .. tostring(xi.bots.backWaitSec()) .. ')')

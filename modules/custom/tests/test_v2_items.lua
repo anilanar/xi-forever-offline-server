@@ -195,6 +195,24 @@ stray.bag[4151] = 1
 xi.bots.onGift(stray, { from = OWNER, items = { { id = 4151, qty = 1 } } })
 check(stray.bag[4151] == 1 and not IT.unlocked(owner, 4151), 'a bot that is no squad mate: nothing unlocked, nothing taken')
 
+print('== the Supplies perk off: an item given to it stays in its bag')
+local supplies = false
+xi.v2.member.perk = function(_, name) return name == 'supplies' and supplies end
+IT.forget(owner, 4112)
+body.bag[4112] = 3
+local gift = { from = OWNER, items = { { id = 4112, qty = 3 } } }
+xi.bots.onGift(body, gift)
+check(body.bag[4112] == 3 and not IT.unlocked(owner, 4112), 'Potion: all 3 stay, nothing is used up for an unlock it could not use')
+check(#gifts > 0 and gifts[#gifts].info.items[1].qty == 3, 'and the bots module records all 3 as given')
+IT.forget(owner, 4202)
+check(SquadItemMayTradeEx(OWNER, BODY, 4202) == false, 'an Ex item is not handed over (there is no unlock to buy with it)')
+supplies = true
+check(SquadItemMayTradeEx(OWNER, BODY, 4202) == true, 'the perk on: it may be traded')
+xi.bots.onGift(body, { from = OWNER, items = { { id = 4112, qty = 3 } } })
+check(body.bag[4112] == 2 and IT.unlocked(owner, 4112), 'the perk on: the first unlocks and is used up, as before')
+IT.offer(owner, owner, 4202, function() return true end)
+xi.v2.member.perk = nil
+
 -- ---------------------------------------------------------------- the rule names (squad_item_rule.lua)
 print('== a Use item rule may name an unlocked kind of item')
 package.preload['modules/custom/lua/squad_meds'] = function() return { items = { [4151] = { name = 'Echo Drops', cures = { 'SILENCE' } } } } end

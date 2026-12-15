@@ -214,6 +214,9 @@ public:
     std::vector<CMobEntity*>      m_AllyList;
 
 private:
+    // XI: Forever Offline: takes this battlefield off every entity in the zone that still points at it, before it is freed
+    void ForgetInZone();
+
     uint16                 m_ID;
     CZone*                 m_Zone;
     std::string            m_Name;

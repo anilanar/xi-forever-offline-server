@@ -204,15 +204,15 @@ local on = 0
 for name in pairs(M.PERKS) do
     if M.perk(body, name) then on = on + 1 end
 end
-check(on == 0, 'Normal rules: every perk off for a squad mate too')
+check(on == 1 and M.perk(body, 'sharedGear') == true, 'Normal rules: every perk off for a squad mate too, but the squad\'s gear')
 check(preset('nonsense') == 'comforts', 'a preset the server does not know: comforts')
 preset('normal')
 serverVars[M.PERK_VAR .. 'supplies'] = 1
 check(M.perk(body, 'supplies') == true and M.perk(body, 'spells') == false, 'a GM\'s own setting wins over the preset (supplies on)')
 local line = R.perksLine()
-check(line.preset == 'mixed' and line.base == 'normal' and line.on == 'supplies', 'the menu line: mixed, from Normal rules, supplies on')
+check(line.preset == 'mixed' and line.base == 'normal' and line.on == 'supplies,sharedGear', 'the menu line: mixed, from Normal rules, supplies on (and the squad\'s gear)')
 serverVars[M.PERK_VAR .. 'supplies'] = 0
-check(R.perksLine().preset == 'normal' and R.perksLine().on == '-', 'back to the preset: nothing on')
+check(R.perksLine().preset == 'normal' and R.perksLine().on == 'sharedGear', 'back to the preset: only the squad\'s gear')
 owner.getGMLevel = function() return 0 end
 R.command(owner, 'perk', 'spells', 'on')
 check(serverVars[M.PERK_VAR .. 'spells'] == nil and toldAbout('Only a GM'), 'only a GM sets a perk apart')
@@ -360,10 +360,12 @@ check(body.main == 5, 'on: anywhere')
 serverVars[M.PERK_VAR .. 'jobAnywhere'] = 0
 
 -- ------------------------------------------------------------ 8. "Gear" and "Supplies" off
-check(K.sharedGear(body) == false and K.sharedGear(stranger) == false, 'Gear off: nothing issued, it wears what it carries')
-serverVars[M.PERK_VAR .. 'sharedGear'] = 1
-check(K.sharedGear(body) == true, 'Gear on: the squad\'s outfit is issued')
+check(K.sharedGear(body) == true and K.sharedGear(stranger) == false, 'Normal rules: the squad\'s outfit is issued (Yenkei), not to an invited bot')
+serverVars[M.PERK_VAR .. 'sharedGear'] = 2
+M.forget()
+check(K.sharedGear(body) == false, 'a GM turned Gear off: nothing issued, it wears what it carries')
 serverVars[M.PERK_VAR .. 'sharedGear'] = 0
+M.forget()
 check(M.perk(body, 'supplies') == false, 'Supplies off: the bots\' own supply rules (squad_recruit_kit.lua L.supplyMode)')
 
 -- ------------------------------------------------------------ 9. (step 5b) "Level: never above yours"

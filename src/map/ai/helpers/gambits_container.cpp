@@ -25,6 +25,7 @@
 #include "gambits_support.h"
 #include "squad_burst_pick.h"
 #include "squad_cond_subject.h"
+#include "squad_enemy_name.h"
 #include "squad_fallen_target.h"
 #include "squad_pact_rule.h"
 #include "squad_reaction.h"
@@ -46,6 +47,7 @@
 #include "ai/states/weaponskill_state.h"
 #include "enmity_container.h"
 #include "lua/luautils.h"
+#include "mobskill.h"
 #include "notoriety_container.h"
 #include "recast_container.h"
 #include "spell.h"
@@ -561,6 +563,102 @@ void CGambitsContainer::RemoveAllGambits()
     m_sataUsedAbility = 0;
 }
 
+// XI: Forever Offline (2026-12-13, gambits_rule_note.h) why a rule's action cannot start now, worked out when it is asked for
+auto CGambitsContainer::NoteDetail(const Gambit_t& gambit) -> note::Detail
+{
+    if (gambit.actions.empty())
+    {
+        return note::Detail::None;
+    }
+
+    const auto& action = gambit.actions.front();
+    if (action.reaction == G_REACTION::WS)
+    {
+        return POwner->health.tp < 1000 ? note::Detail::Tp : note::Detail::None;
+    }
+
+    if (action.select != G_SELECT::SPECIFIC)
+    {
+        return note::Detail::None; // (a spell picked from several: no single reason to name)
+    }
+
+    if (action.reaction == G_REACTION::JA)
+    {
+        const auto abilityId = static_cast<uint16>(action.select_arg);
+        if (m_Host->HasAbilityRecast(abilityId))
+        {
+            return note::Detail::Recast;
+        }
+
+        const bool sata = abilityId == ABILITY_SNEAK_ATTACK || abilityId == ABILITY_TRICK_ATTACK;
+        return sata && POwner->GetLocalVar("SQUAD_SATA_MANAGED") != 0 ? note::Detail::Prepare : note::Detail::None;
+    }
+
+    if (action.reaction == G_REACTION::MA)
+    {
+        const auto spellId = static_cast<xi::Spell>(action.select_arg);
+        if (Spells() == nullptr || spell::GetSpell(spellId) == nullptr || Spells()->GetAvailable(spellId).has_value())
+        {
+            return note::Detail::None;
+        }
+
+        // (CMobSpellContainer::GetAvailable refuses a spell for one of these two)
+        return POwner->PRecastContainer->Has(xi::RecastType::Magic, static_cast<xi::Recast>(spellId)) ? note::Detail::Recast : note::Detail::Mp;
+    }
+
+    return note::Detail::None;
+}
+
+// XI: Forever Offline (2026-12-13) every rule's state now, for the Gambits editor. Read only: nothing is checked again, so a
+// "once every n seconds" condition or a random one is not used up by somebody looking.
+auto CGambitsContainer::RuleReports() -> std::vector<RuleReport_t>
+{
+    const auto now   = timer::now();
+    const auto since = [now](const timer::time_point when) -> uint32
+    {
+        return now > when ? static_cast<uint32>(timer::count_seconds(now - when)) : 0;
+    };
+
+    std::vector<RuleReport_t> reports;
+    reports.reserve(gambits.size());
+    for (const auto& gambit : gambits)
+    {
+        RuleReport_t report;
+        report.identifier = gambit.identifier;
+        report.reason     = gambit.note_reason;
+        if (report.reason != note::Reason::NotLooked)
+        {
+            report.checkedSeconds = since(gambit.note_checked);
+        }
+
+        if (report.reason == note::Reason::Condition)
+        {
+            report.group = gambit.note_group;
+        }
+
+        if (report.reason == note::Reason::NotReady || report.reason == note::Reason::Refused || report.reason == note::Reason::Turn)
+        {
+            report.detail = NoteDetail(gambit);
+        }
+
+        if (gambit.note_used != timer::time_point{})
+        {
+            report.usedSeconds = since(gambit.note_used);
+            report.target      = gambit.note_target;
+        }
+
+        const auto ready = gambit.last_used + std::chrono::seconds(gambit.retry_delay);
+        if (gambit.retry_delay != 0 && now < ready)
+        {
+            report.waitSeconds = static_cast<uint32>(timer::count_seconds(ready - now)) + 1;
+        }
+
+        reports.emplace_back(std::move(report));
+    }
+
+    return reports;
+}
+
 // XI: Forever Offline (2026-11-30, squad_reaction.h): true while the mate's own target is casting, readying a TP move or weapon
 // skill, or using an ability, the mate has a rule that reacts to that, and the mate has not acted since that enemy action began
 auto CGambitsContainer::ReactionPassDue(const bool busy) -> bool
@@ -756,6 +854,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // (2026-12-13) a Raise rule too: a resting mate gets up for a fallen member (it stays seated when the spell cannot start)
         if (wakeOnly ? !(IsWakeGambit(gambit) || IsFallenGambit(gambit)) : (supportOnly && !IsSupportGambit(gambit)))
         {
+            gambit.Note(wakeOnly ? note::Reason::Resting : note::Reason::OnlyFight, tick);
             continue;
         }
 
@@ -764,6 +863,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // a walking party, out of range by the time they land. A status cure (Sleep -> Cure) is not held back.
         if (supportOnly && !wakeOnly && MasterMoving && IsOutOfCombatGambit(gambit))
         {
+            gambit.Note(note::Reason::Moving, tick);
             continue;
         }
 
@@ -771,6 +871,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // spot in a fight a squad mate only cures and fixes (the support rules); nukes, enfeebles and abilities wait until it is there
         if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))
         {
+            gambit.Note(note::Reason::OutOfPlace, tick);
             continue;
         }
 
@@ -1048,18 +1149,28 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         }
 
         // For each potential target, check if the predicates resolves
+        note::ClosestMiss miss; // (XI: Forever Offline: which condition to name when none does, gambits_rule_note.h)
         for (auto& potentialTarget : potentialTargets)
         {
             // All predicate groups must resolve successfully for the target to be considered
-            bool targetMatchAllPredicates = true;
+            bool   targetMatchAllPredicates = true;
+            size_t groupsMet                = 0;
+            size_t firstFailed              = note::ClosestMiss::None;
             for (size_t predicateGroupIndex = 0; predicateGroupIndex < gambit.predicate_groups.size(); ++predicateGroupIndex)
             {
                 auto& predicateGroup = gambit.predicate_groups[predicateGroupIndex];
                 if (!CheckTrigger(potentialTarget, gambit, predicateGroupIndex, predicateGroup))
                 {
+                    firstFailed              = targetMatchAllPredicates ? predicateGroupIndex : firstFailed;
                     targetMatchAllPredicates = false;
                 }
+                else
+                {
+                    ++groupsMet;
+                }
             }
+
+            miss.Take(groupsMet, firstFailed);
 
             // XI: Forever Offline (2026-12-10, the owner: "Remove ailment" only ever cleansed the player) a rule whose spell is
             // picked for its target (Cure to fit, Remove ailment, Erase: G_SELECT::SQUAD_PICK) and has nothing to cast on this
@@ -1102,6 +1213,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // No target matched, continue to next gambit
         if (!target)
         {
+            gambit.Note(note::WhenNoTarget(miss), tick, miss.group);
             continue;
         }
 
@@ -1339,6 +1451,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                                                  });
         if (!anyExecutable)
         {
+            gambit.Note(note::Reason::NotReady, tick);
             continue;
         }
 
@@ -1387,6 +1500,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     {
                         if (controller->WalkToFallen(target, resolvedSpells[i].value()))
                         {
+                            gambit.Note(note::Reason::Walking, tick);
                             co_return;
                         }
 
@@ -1982,6 +2096,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             target->SetLocalVar(at::VarBy, POwner->id);
             target->SetLocalVar(at::VarUntil, static_cast<uint32>(now + at::ReserveSeconds));
             m_AddTries[target->id] = at::RecordTry(m_AddTries[target->id], now);
+        }
+
+        // XI: Forever Offline (2026-12-13): the rule's status for the Gambits editor (gambits_rule_note.h)
+        const auto tried = note::WhenTried(executedAnyAction, passActed);
+        if (tried == note::Reason::Used)
+        {
+            gambit.NoteUsed(tick, target != nullptr ? target->getName() : "");
+        }
+        else
+        {
+            gambit.Note(tried, tick);
         }
 
         // If we executed any action and the gambit has a retry_delay, set last_used
@@ -2821,6 +2946,77 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() && PEnemy->m_Family == static_cast<uint16>(predicate.condition_arg & 0xFFFF));
                 continue;
             }
+            case G_CONDITION::HATE_LT:
+            case G_CONDITION::HATE_GTE:
+            case G_CONDITION::ENEMY_NAMED:
+            case G_CONDITION::NOT_ENEMY_NAMED:
+            case G_CONDITION::ENEMY_MOVE:
+            {
+                // (2026-12-13) as ENEMY_FAMILY: the rule's target when it is a monster, else the enemy this mate fights. A trust is
+                // a CMobEntity too, so the type decides. No enemy = false for all of them.
+                auto* PEnemy = dynamic_cast<CMobEntity*>(const_cast<CBattleEntity*>(triggerTarget));
+                if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB)
+                {
+                    PEnemy = dynamic_cast<CMobEntity*>(POwner->GetBattleTarget());
+                }
+
+                if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB || PEnemy->isDead())
+                {
+                    predicateResults.push_back(false);
+                    continue;
+                }
+
+                if (predicate.condition == G_CONDITION::HATE_LT || predicate.condition == G_CONDITION::HATE_GTE)
+                {
+                    int64 mine    = 0;
+                    int64 highest = 0;
+                    if (PEnemy->PEnmityContainer != nullptr)
+                    {
+                        for (const auto& [id, entry] : *PEnemy->PEnmityContainer->GetEnmityList())
+                        {
+                            if (!entry.active)
+                            {
+                                continue;
+                            }
+
+                            const int64 enmity = static_cast<int64>(entry.CE) + entry.VE;
+                            highest            = std::max(highest, enmity);
+                            if (id == POwner->id)
+                            {
+                                mine = enmity;
+                            }
+                        }
+                    }
+
+                    const auto percent = squad::enemyname::HatePercent(mine, highest);
+                    const auto limit   = static_cast<int32>(predicate.condition_arg);
+                    predicateResults.push_back(predicate.condition == G_CONDITION::HATE_LT ? percent < limit : percent >= limit);
+                }
+                else if (predicate.condition == G_CONDITION::ENEMY_MOVE)
+                {
+                    bool seen = false;
+                    if (PEnemy->PAI->IsCurrentState<CMobSkillState>())
+                    {
+                        const auto* PSkill = static_cast<CMobSkillState*>(PEnemy->PAI->GetCurrentState())->GetSkill();
+                        seen               = PSkill != nullptr && squad::enemyname::IsNamed(const_cast<CMobSkill*>(PSkill)->getName(), predicate.condition_arg);
+                    }
+                    else if (PEnemy->PAI->IsCurrentState<CWeaponSkillState>())
+                    {
+                        const auto* PSkill = static_cast<CWeaponSkillState*>(PEnemy->PAI->GetCurrentState())->GetSkill();
+                        seen               = PSkill != nullptr && squad::enemyname::IsNamed(const_cast<CWeaponSkill*>(PSkill)->getName(), predicate.condition_arg);
+                    }
+
+                    predicateResults.push_back(seen);
+                }
+                else
+                {
+                    const bool named = squad::enemyname::IsNamed(PEnemy->packetName, predicate.condition_arg) ||
+                                       squad::enemyname::IsNamed(PEnemy->name, predicate.condition_arg);
+                    predicateResults.push_back(predicate.condition == G_CONDITION::ENEMY_NAMED ? named : !named);
+                }
+
+                continue;
+            }
             case G_CONDITION::ENEMY_ECOSYSTEM:
             case G_CONDITION::NOT_ENEMY_ECOSYSTEM:
             {
@@ -3470,9 +3666,27 @@ auto CGambitsContainer::InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, con
     return distance(POwner->loc.p, target->loc.p) <= PWeaponSkill->getRange() + target->modelHitboxSize + POwner->modelHitboxSize;
 }
 
+// XI: Forever Offline (2026-12-13, Discord Jaymz: a Bard at mid range counted as a skillchain partner): can this member hit the
+// enemy with one of its weapon skills from where it stands? A bow or gun reaches from afar, a melee weapon does not.
+// Many Trusts have only monster-style skills (G_REACTION::MS): those count by their own distance.
+auto CGambitsContainer::ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool
+{
+    return std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+    {
+        if (skill.skill_type == G_REACTION::MS)
+        {
+            const auto* PMobSkill = battleutils::GetMobSkill(static_cast<xi::MobSkill>(skill.skill_id));
+            return PMobSkill != nullptr && target != nullptr &&
+                   distance(POwner->loc.p, target->loc.p) <= PMobSkill->getDistance() + target->modelHitboxSize + POwner->modelHitboxSize;
+        }
+
+        return skill.skill_type == G_REACTION::WS && InWeaponSkillRange(battleutils::GetWeaponSkill(skill.skill_id), target);
+    });
+}
+
 // XI: Forever Offline (Gambits weapon skill settings): is another party member ready to follow an opening weapon skill?
 // Alive, in the same zone, within 20 yalms of the enemy, with at least 1000 TP, and - for a Trust or squad mate - with
-// weapon skills and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
+// a weapon skill that reaches the enemy and a TP setting that closes (not an opener: OPENER / OPEN_AT_TP; AT_TP only once its own threshold is
 // reached). Players (and bots) count when they have the TP: they choose their own weapon skills.
 auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const -> bool
 {
@@ -3509,7 +3723,7 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             {
                 // (2026-12-08, the owner) and only with a row that closes ("a skillchain is open"): a member that uses its
                 // weapon skill by itself is not a partner
-                ready = other.HasClosingWeaponSkillRule() && !other.tp_skills.empty();
+                ready = other.HasClosingWeaponSkillRule() && other.ReachesWithWeaponSkill(target);
                 return;
             }
 
@@ -3519,6 +3733,11 @@ auto CGambitsContainer::PotentialCloserReady(const CBattleEntity* target) const 
             }
 
             if ((other.tp_trigger == G_TP_TRIGGER::AT_TP || other.tp_trigger == G_TP_TRIGGER::RANDOM) && PMember->health.tp < other.tp_value)
+            {
+                return;
+            }
+
+            if (!other.ReachesWithWeaponSkill(target))
             {
                 return;
             }
@@ -3902,6 +4121,8 @@ auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
             if (fire)
             {
                 gambit.last_used = now;
+                const auto* PTarget = POwner->GetBattleTarget();
+                gambit.NoteUsed(now, PTarget != nullptr ? PTarget->getName() : "");
             }
 
             return true;

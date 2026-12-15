@@ -83,6 +83,8 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/roam_region_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/scheduler_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_burst_pick_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/gambits_rule_note_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_enemy_name_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_weakness_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_follow_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_position_tests.cpp

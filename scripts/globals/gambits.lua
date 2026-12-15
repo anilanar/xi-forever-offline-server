@@ -147,6 +147,11 @@ ai.condition =
     UNDER_TWO_HOUR          = 83, -- (XI: Forever Offline, 2026-12-10) the target has the effect of a 2-hour ability on (Chainspell, Mighty Strikes ...)
     WEAK_TO            = 84, -- (XI: Forever Offline, 2026-12-10) the target (a monster) takes more of a damage type: argument 1-13 (squad_weakness.h)
     RESISTS_TO         = 85, -- (XI: Forever Offline, 2026-12-10) ... takes less of it
+    HATE_LT            = 86, -- (XI: Forever Offline, 2026-12-13) the member's enmity is below N % of the highest on its enemy
+    HATE_GTE           = 87, -- (XI: Forever Offline, 2026-12-13) ... at least N % of it (100 = it has the most)
+    ENEMY_NAMED        = 88, -- (XI: Forever Offline, 2026-12-13) the enemy has this name: argument squad_rulesets.lua R.nameHash
+    NOT_ENEMY_NAMED    = 89, -- (XI: Forever Offline, 2026-12-13) ... has another name
+    ENEMY_MOVE         = 90, -- (XI: Forever Offline, 2026-12-13) the enemy is readying or using this move: argument R.nameHash
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

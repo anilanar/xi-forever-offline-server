@@ -1648,6 +1648,21 @@ K.wrap = function()
             return base(bot, ...)
         end
     end
+
+    -- (2026-12-13, Discord blitz: a level 1 hat and body on a mate that was given a cloak) bots_live_keep.lua L.dress puts the
+    -- best piece it carries in every slot after a level change and every few minutes. The head slot is empty on purpose under a
+    -- cloak: the hat it put there took the cloak off. Its owner dresses it, so this keeps off like bots_gear.lua above.
+    if okL and type(L) == 'table' and type(L.dress) == 'function' and not L._recruitDress then
+        L._recruitDress = true
+        local dress = L.dress
+        L.dress = function(bot, ...)
+            if outfitted(bot) then
+                return 0
+            end
+
+            return dress(bot, ...)
+        end
+    end
 end
 
 pcall(K.wrap)

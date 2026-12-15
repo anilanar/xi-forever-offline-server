@@ -160,6 +160,13 @@ local function loadRates()
             row[key] = value
         end
 
+        -- (2026-12-14, Hurami: "the crystal rates should reflect those rates", Discord Mike: few crystals on Iron) a mode's
+        -- elemental crystal rate is its item drop rate (Iron 1.2, Steel 2, Silver 3, Randomized 3, permadeath 3.5), so a
+        -- hardcore or Randomized character no longer gets the session's 1x crystals (hardcoreutils::rate reads this row)
+        if tonumber(row['map.DROP_RATE_MULTIPLIER']) ~= nil then
+            row['map.CRYSTAL_DROP_RATE'] = tonumber(row['map.DROP_RATE_MULTIPLIER'])
+        end
+
         rates[mode] = row
     end
 

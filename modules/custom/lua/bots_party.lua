@@ -1962,16 +1962,37 @@ local function provokeReady(bot)
     return level >= 5 and not (recastId ~= nil and bot:hasRecast(xi.recast.ABILITY, recastId))
 end
 
+-- what it is doing now (xi.action.category), or 0
+local function doing(bot)
+    local ok, action = pcall(bot.getCurrentAction, bot)
+    return ok and tonumber(action) or 0
+end
+
+-- the server's own line of sight test, which refuses a shot or a spell (no answer: seen, the server decides)
+local function inSight(bot, mob)
+    local ok, seen = pcall(bot.canSee, bot, mob)
+    return not ok or seen ~= false
+end
+
+local CASTING, SHOOTING = 30, 12 -- (xi.action.category MAGIC_CASTING, RANGED_START)
+local PULL_CLOSER_S = 2          -- seconds it walks closer after an opener the server refused
+
 function P.pullOpen(bot, leader, mob, p)
     local id, t = bot:getID(), os.time()
     local away = bot:checkDistance(mob)
-    if away > PULL_SHOOT_RANGE or xi.bots.isCasting(bot) then
-        return xi.bots.isCasting(bot) -- (casting its opener: it stands; farther: it walks on)
+    if xi.bots.isCasting(bot) or doing(bot) == SHOOTING then
+        return true -- (its opener is under way: it stands)
+    end
+
+    -- (2026-12-13, Discord Jaymz: it stood still behind a tree, then went in and swung) the monster out of sight: the server
+    -- refuses every opener, so it walks on until it sees it, and no try is used up. The same for a moment after a refusal.
+    if away > PULL_SHOOT_RANGE or t < (p.closerTill or 0) or not inSight(bot, mob) then
+        return false
     end
 
     local choice = leader:getCharVar('SQUAD_PULLOPEN_' .. settingsId(bot, leader))
     local spell, shoot = pullSpell(bot, leader), canShoot(bot) and BotShoot ~= nil
-    local useProvoke = choice == 3 and provokeReady(bot)
+    local useProvoke = choice == 3 and provokeReady(bot) and (p.provokes or 0) < 3 -- (refused each time: as Auto)
     local useSpell = not useProvoke and spell ~= nil and not (choice == 1 and shoot) and (p.casts or 0) < 3
     local useShot = not useProvoke and shoot and not (choice == 2 and spell ~= nil) and (p.shots or 0) < 3
 
@@ -1993,18 +2014,28 @@ function P.pullOpen(bot, leader, mob, p)
         bot:lookAt(mob:getPos())
     end)
 
-    p.tryAt = t + PULL_TRY_S
+    -- (2026-12-13) only an opener that really began counts as one of the 3 tries; refused: closer, then again
+    local began = true
     if useProvoke then
+        p.provokes = (p.provokes or 0) + 1
         BotAbility(id, xi.jobAbility.PROVOKE, mob)
     elseif useSpell and away <= PULL_CAST_RANGE then
-        -- (at most 3 tries at one monster, as shots: out of sight, or refused, it then walks in and swings, as before)
-        p.casts = (p.casts or 0) + 1
+        -- (at most 3 at one monster, as shots: when none of them brought it, it walks in and swings, as before)
         BotCast(id, spell, mob)
+        began = doing(bot) == CASTING
+        p.casts = (p.casts or 0) + (began and 1 or 0)
     else
-        p.shots = (p.shots or 0) + 1
         BotShoot(id, mob)
+        began = doing(bot) == SHOOTING
+        p.shots = (p.shots or 0) + (began and 1 or 0)
     end
 
+    if not began then
+        p.closerTill = t + PULL_CLOSER_S
+        return false
+    end
+
+    p.tryAt = t + PULL_TRY_S
     return true
 end
 

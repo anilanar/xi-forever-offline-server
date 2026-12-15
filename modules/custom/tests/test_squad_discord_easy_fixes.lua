@@ -494,6 +494,37 @@ do
         local me = holder(xi.objType.PC)
         xi.job_utils.thief.useSteal(me, mob, ability, action)
         check(#me.items == 1, 'your own Steal: unchanged')
+
+        -- (2026-12-13, Discord Altair) a mate out as a character: to its owner when squad_recruits.lua says so
+        local T, body, boss = xi.job_utils.thief, holder(xi.objType.PC), holder(xi.objType.PC)
+        local gives, free = true, { [body] = 10, [boss] = 10 }
+        for _, h in ipairs({ body, boss, me }) do function h:getFreeSlotsCount() return free[self] or 10 end end
+        function body:getDespoilDebuff() return 1 end
+        function me:getDespoilDebuff() return 1 end
+        function mob:getDespoilItem() return 6666 end
+        function mob:itemDespoiled() end
+        function mob:addStatusEffect() end
+        function mob:getStat() return 10 end
+        function body:getStat() return 10 end
+        function me:getStat() return 10 end
+        rawset(xi, 'recruits', { lootOwner = function(who) return who == body and gives and boss or nil end })
+        T.useSteal(body, mob, ability, action)
+        check(#body.items == 0 and boss.items[1] == 5555, 'Steal by a New mate: the item is its owner\'s')
+        T.useDespoil(body, mob, ability, action)
+        check(#body.items == 0 and boss.items[2] == 6666, 'Despoil by a New mate: the item is its owner\'s')
+        GetItemFlagsByID = function() return 0x8000 end
+        check(T.useSteal(body, mob, ability, action) == 0 and #boss.items == 2 and #body.items == 0, 'a Rare item its owner holds: not stolen')
+        GetItemFlagsByID = function() return 0 end
+        free[boss] = 0
+        check(T.checkSteal(body, mob, ability) == xi.msg.basic.FULL_INVENTORY and T.checkDespoil(body, mob, ability) == xi.msg.basic.FULL_INVENTORY
+            and #boss.items == 2, 'its owner\'s inventory is full: refused')
+        gives = false
+        T.useSteal(body, mob, ability, action)
+        check(body.items[1] == 5555 and #boss.items == 2, '"Gil and drops" off: the mate keeps it')
+        rawset(xi, 'recruits', { lootOwner = function() error('broken') end })
+        T.useSteal(me, mob, ability, action)
+        T.useDespoil(me, mob, ability, action)
+        check(#me.items == 3, 'the owner lookup fails: the thief keeps it, nothing is lost')
     end
 end
 

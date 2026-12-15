@@ -350,5 +350,57 @@ check(p.event and p.event[1] == 1234 and xi.pankration.matches[p.id] == nil, 'an
 call(KANAWAWA .. '.onEventFinish', p, 1234, 4, npc)
 check(p.lines[#p.lines]:find('finish: option 4'), 'the probe reports Kanawawa\'s answers')
 
+-----------------------------------
+-- After the gong you stand by your own cage's registrar (Pochy, Dec 13: every cage sent you to Annihilation's exit)
+-----------------------------------
+local registrars = {}
+local function registrarAt(name, x, y, z)
+    registrars[name] = { getXPos = function() return x end, getYPos = function() return y end, getZPos = function() return z end }
+end
+registrarAt('Kaheema', -560.0, -5.0, 52.0)
+registrarAt('Rayeewa', -560.0, -5.0, -52.0)
+registrarAt('Tadeewa', -496.0, -5.0, 52.0)
+registrarAt('Salyadh', -496.0, -5.0, -52.0)
+local pitQuery = zone.queryEntitiesByName
+zone.queryEntitiesByName = function(self, name)
+    if registrars[name] then return { registrars[name] } end
+    return pitQuery(self, name)
+end
+
+local function near(spot, x, z, within)
+    return math.abs(spot[1] - x) <= within and math.abs(spot[3] - z) <= within
+end
+
+local exitPlayer = newPlayer(nil, 31)
+for key, cage in pairs(xi.pankration.cages) do
+    local reg  = registrars[cage.registrar]
+    local spot = xi.pankration.cageExit(exitPlayer, cage)
+    local dist = math.sqrt((spot[1] - reg.getXPos()) ^ 2 + (spot[3] - reg.getZPos()) ^ 2)
+    check(math.abs(dist - xi.pankration.EXIT_STAND_DISTANCE) < 0.01 and spot[2] == reg.getYPos(), key .. ': you stand 2 yalms from its own registrar')
+    local toPlatform = math.sqrt((spot[1] - cage.platform[1]) ^ 2 + (spot[3] - cage.platform[3]) ^ 2)
+    local regToPlatform = math.sqrt((reg.getXPos() - cage.platform[1]) ^ 2 + (reg.getZPos() - cage.platform[3]) ^ 2)
+    check(toPlatform < regToPlatform, key .. ': on the side toward the cage')
+    check(spot[4] >= 0 and spot[4] <= 255, key .. ': a facing the game takes')
+    local rivalSpot = xi.pankration.cageExit(exitPlayer, cage, true)
+    local rivalDist = math.sqrt((rivalSpot[1] - reg.getXPos()) ^ 2 + (rivalSpot[3] - reg.getZPos()) ^ 2)
+    check(math.abs(rivalDist - xi.pankration.EXIT_STAND_DISTANCE - 1.5) < 0.01, key .. ': a co-op rival stands a little further out')
+end
+
+local annihilationExit = xi.pankration.cages.annihilation.exit
+for _, key in ipairs({ 'bloodlust', 'carnage', 'diablo' }) do
+    local spot = xi.pankration.cageExit(exitPlayer, xi.pankration.cages[key])
+    check(not near(spot, annihilationExit[1], annihilationExit[3], 5), key .. ': not sent to the Novice cage\'s exit')
+end
+
+-- Facing: standing east of the registrar you face west (128), north of it (+z) you face 192.
+registrarAt('Rayeewa', -560.0, -5.0, -43.0)
+local west = xi.pankration.cageExit(exitPlayer, xi.pankration.cages.bloodlust)
+check(west[4] == 128 and math.abs(west[1] - (-558.0)) < 0.01 and math.abs(west[3] - (-43.0)) < 0.01, 'east of the registrar, facing west toward them')
+
+-- No registrar in the zone: the cage's own exit.
+registrars = {}
+check(xi.pankration.cageExit(exitPlayer, xi.pankration.cages.carnage) == xi.pankration.cages.carnage.exit, 'no registrar: the cage\'s exit')
+zone.queryEntitiesByName = pitQuery
+
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -325,9 +325,18 @@ clear(p)
 C.checkMilestones(p)
 check(p.items[10112] == 1 and #p.lines == 0, 'not again while the Cipher is in the bags')
 p.items[10112] = 0
+clear(p)
+C.checkMilestones(p)
+check((p.items[10112] or 0) == 0 and #p.lines == 0, 'a Cipher thrown away does not come back when you change areas (Discord tealeah_)')
+check(p.vars[C.VAR_GIVEN .. 'zeid'] == 1, 'and the hand-over is kept per look')
 UnlockSquadItem(p.id, 10112)
 C.checkMilestones(p)
 check((p.items[10112] or 0) == 0, 'not again once the squad has the look')
+p = newPlayer()
+quest(p, 'BASTOK', 'bastok', 'BLADE_OF_DARKNESS')
+p.items[10112] = 1
+C.checkMilestones(p)
+check(p.vars[C.VAR_GIVEN .. 'zeid'] == 1 and p.items[10112] == 1, 'a Cipher already in the bags counts as handed over')
 
 p = newPlayer({ free = 0 })
 quest(p, 'BASTOK', 'bastok', 'CIDS_SECRET')

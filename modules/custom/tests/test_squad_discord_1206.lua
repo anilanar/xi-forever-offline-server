@@ -15,6 +15,7 @@
 --   R19 under a Level Sync, Dual Wield at the synced levels: no second weapon without it (a shield, or empty) - blitz
 -- squad_jobs.lua runs on stand-ins; the rest is read from the sources.
 --   luajit test_squad_discord_1206.lua <server folder>
+function squadAutoAnimatorFits() return true end -- (squad.lua: a Puppetmaster's animator; not tested here)
 local SERVER = assert(arg[1], 'usage: test_squad_discord_1206.lua <server folder>')
 local passed, failed = 0, 0
 local function check(c, label) if c then passed = passed + 1 else failed = failed + 1 io.write('FAIL: ', label, '\n') end end

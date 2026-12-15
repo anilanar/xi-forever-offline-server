@@ -128,6 +128,9 @@ local env = setmetatable({
 }, { __index = _G })
 setfenv(assert(loadstring(squad:sub(a, b - 1), '=squad.lua gear')), env)()
 
+-- (2026-12-13) the bots' own dressing from everything they carry (bots_live_keep.lua): the kit keeps it off a squad mate
+local DRESSED = 0
+require('modules/custom/lua/bots_live').dress = function() DRESSED = DRESSED + 1 return 3 end
 assert(loadfile(ROOT .. '/modules/custom/lua/squad_recruit_kit.lua'))()
 local K = xi.recruits.kit
 xi.recruits.mateOf = function(id) return id == BODY and MATE or nil end
@@ -181,6 +184,15 @@ check(PICKS == 0, 'a job change that waits for a town: not chosen for yet')
 body.job = 2
 look('apply')
 check(body.worn[0] == 120 and mate.savedJob == 2, 'on the new job: chosen for it')
+
+print('== the bots\' own dressing (Discord blitz: a level 1 hat took the cloak off)')
+do
+    local dress = require('modules/custom/lua/bots_live').dress
+    world(20, true, { [0] = 100, [5] = 200 })
+    look('apply')
+    check(dress(body) == 0 and DRESSED == 0, 'a mate with an outfit: kept off')
+    check(dress(character(STRAY, 20)) == 3 and DRESSED == 1, 'an invited bot: as before')
+end
 
 print('== Level Sync')
 world(30, false, { [0] = 130, [5] = 230, [4] = 310 })

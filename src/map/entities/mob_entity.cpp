@@ -1213,13 +1213,16 @@ void CMobEntity::DropItems(CCharEntity* PChar)
                 if (dropRateMultiplier != 1.0 && dropRateMultiplier > 0.0 && group.Items.size() > 1)
                 {
                     std::vector<uint16> weights;
+                    std::vector<bool>   nothing; // (a "nothing" share, item 0, keeps its weight)
                     weights.reserve(group.Items.size());
+                    nothing.reserve(group.Items.size());
                     for (const DropItem_t& item : group.Items)
                     {
                         weights.push_back(item.DropRate);
+                        nothing.push_back(item.ItemID == 0);
                     }
 
-                    const int picked = dropshare::pick(weights, dropRateMultiplier, xirand::GetRandomNumber<double>(0.0, 1.0));
+                    const int picked = dropshare::pick(weights, dropRateMultiplier, xirand::GetRandomNumber<double>(0.0, 1.0), nothing);
                     if (picked >= 0)
                     {
                         AddItemToPool(group.Items[static_cast<std::size_t>(picked)].ItemID);

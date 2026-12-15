@@ -832,6 +832,7 @@ public:
     auto addGambit(uint16 targ, const sol::table& predicates, const sol::table& reactions, const sol::object& retry) -> std::string;
     void removeGambit(const std::string& id);
     void removeAllGambits();
+    auto getGambitReports() -> sol::table; // XI: Forever Offline (gambits_rule_note.h)
     void setTrustTPSkillSettings(uint16 trigger, uint16 select, const sol::object& value);
     void setGambitsEnabled(bool enabled, const sol::object& leader); // XI: Forever Offline (unified gambits)
     auto getGambitsEnabled() -> bool;

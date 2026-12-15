@@ -20,6 +20,7 @@ function squadWeaponType() return 0, 0 end
 function squadSubConflict() return nil end
 function squadCanDualWield() return false end
 function squadRaceFits() return true end -- (2026-11-30: the race check, tested in test_squad_race_gear.lua)
+function squadAutoAnimatorFits() return true end
 SQUAD_TWO_HANDED = {}
 xi = xi or {}; xi.squad = xi.squad or {} -- (2026-12-06: squad bags level 3 is off here)
 SQUAD_SHELVED_GEAR = {} -- (gear taken out of the game; none here)
@@ -54,5 +55,75 @@ check(e[5] == 100 and e[4] == nil, 'a locked robe: no hat is put on')
 -- a robe worn with a hat from before the fix: the hat comes off
 e = run({ [100] = item(40, BODY, HEAD), [200] = item(45, HEAD, 0) }, { [4] = 200, [5] = 100 })
 check(e[5] == 100 and e[4] == nil and SET[4] == 0, 'an old hat under a robe is taken off')
+
+-- (2026-12-13, Discord Jaymz) locked ammunition decides what Ranged may hold
+local RANGED, AMMO = 2 ^ 2, 2 ^ 3
+local function weapon(level, slot, skill, kind)
+    local w = item(level, slot, 0)
+    w.skill, w.subskill = skill, kind
+    return w
+end
+local things = { [1] = weapon(50, RANGED, 25, 0), [2] = weapon(1, AMMO, 0, 0), [3] = weapon(40, AMMO, 25, 0),
+    [4] = weapon(45, RANGED, 26, 1), [5] = weapon(30, RANGED, 26, 0), [6] = weapon(20, AMMO, 26, 0), [7] = weapon(10, RANGED, 25, 4) }
+local comesNew = true
+xi.recruits = { comesNew = function() return comesNew end }
+e = run(things, { [3] = 2 }, 2 ^ 3)
+check(e[2] == nil and e[3] == 2, 'stat ammunition locked: no bow beside it')
+e = run(things, { [2] = 1, [3] = 2 }, 2 ^ 3)
+check(e[2] == nil and SET[2] == 0 and e[3] == 2, 'stat ammunition locked: the bow worn from before comes off')
+e = run(things, { [2] = 1, [3] = 2 }, 2 ^ 2 + 2 ^ 3)
+check(e[2] == 1 and e[3] == 2, 'both locked: both stay, your choice')
+e = run(things, { [3] = 3 }, 2 ^ 3)
+check(e[2] == 1 and e[3] == 3, 'arrows locked: the bow')
+e = run({ [3] = things[3], [7] = things[7] }, { [3] = 3 }, 2 ^ 3)
+check(e[2] == 7, 'arrows locked: a bow of the other kind too')
+e = run(things, { [3] = 6 }, 2 ^ 3)
+check(e[2] == 5, 'bolts locked: the crossbow, not the gun of a higher level')
+e = run({ [3] = things[3], [4] = things[4] }, { [2] = 4, [3] = 3 }, 2 ^ 3)
+check(e[2] == 4, 'arrows locked and no bow: Ranged stays as it is')
+e = run(things, {})
+check(e[2] == 1 and e[3] == 3, 'nothing locked: the best bow and its arrows, as before')
+-- a Classic mate is a Trust and wears both, as before 2026-12-13
+comesNew = false
+local harp = { [2] = things[2], [8] = weapon(40, RANGED, 41, 0), [9] = weapon(20, RANGED, 41, 0) }
+e = run(harp, { [2] = 8, [3] = 2 }, 2 ^ 3)
+check(e[2] == 8 and e[3] == 2, 'Classic, stat ammunition locked: a Bard keeps its instrument')
+e = run(harp, { [3] = 2 }, 2 ^ 3)
+check(e[2] == 8 and e[3] == 2, 'Classic, stat ammunition locked: the best instrument is still put on')
+e = run({ [3] = things[3], [4] = things[4] }, { [2] = 4, [3] = 3 }, 2 ^ 3)
+check(e[2] == 4, 'Classic, arrows locked and no bow: Ranged stays as it is')
+e = run(things, { [3] = 3 }, 2 ^ 3)
+check(e[2] == 1, 'Classic, arrows locked: the bow')
+xi.recruits = nil
+e = run(harp, { [2] = 8, [3] = 2 }, 2 ^ 3)
+check(e[2] == 8, 'a server without recruits: as Classic')
+comesNew, xi.recruits = true, { comesNew = function() return true end }
+e = run(harp, { [2] = 8, [3] = 2 }, 2 ^ 3)
+check(e[2] == nil and SET[2] == 0, 'New, stat ammunition locked: the instrument comes off')
+-- which mates come as New: the real R.comesNew and R.newBodies, cut out of squad_recruits.lua
+do
+    local h = assert(io.open(SERVER .. '/modules/custom/lua/squad_recruits.lua', 'rb')); local recruits = h:read('*a'); h:close()
+    local function piece(from, to)
+        local first = assert(recruits:find(from, 1, true), from)
+        return recruits:sub(first, assert(recruits:find(to, first, true), to) - 1)
+    end
+    local R, entry, converted, chosen, isReady = { BODY_VAR = 'SQUAD_BODYMODE' }, nil, false, 0, true
+    R.convertedOn = function() return converted end
+    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVar(player)', '-- the names of the player')
+        .. piece('R.comesNew = function(player, mate)', '-- what the conversion would do with each')
+    assert(loadstring(chunk, 'comesNew'))(R, function() return isReady end, function() if entry then return 77, entry end end,
+        function() return entry and { [77] = entry } or {} end)
+    local player = { getID = function() return 1 end, getCharVar = function() return chosen end }
+    local function is(want, label) check(R.comesNew(player, { id = 5 }) == want, 'comesNew: ' .. label) end
+    is(false, 'never chosen, no recruit: a Trust')
+    chosen = 2; is(true, 'New chosen, not enlisted yet')
+    chosen = 1; is(false, 'Classic chosen')
+    entry = { owner = 1, out = 0 }; is(false, 'Classic chosen, a recruit at home: a Trust')
+    entry.out = 1; is(true, 'Classic chosen, but out as its character now')
+    chosen, entry.out = 0, 0; is(true, 'never chosen, a recruit')
+    entry, converted = nil, true; is(true, 'the world\'s conversion is on')
+    isReady = false; is(false, 'a server without bots')
+    check(R.comesNew(player, nil) == false, 'comesNew: no mate')
+end
 io.write(string.format('passed %d, failed %d\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -86,7 +86,8 @@ xi.pankration.vars =
 -- in The Colosseum. A guess: the command platform is where the speaking tubes stand (-556.5, -5.6, 43), and the cage
 -- the doors at x -568 close (z 11 to 69). Annihilation is the north-west cage; phase 5 part 2 put Bloodlust south-west
 -- and Carnage north-east, and part 3 (Dec 12) Diablo south-east. Which registrar and official serve which of the other
--- three cages is a guess too (EVENTS.md lists them in no order). Every cage sends you back to Annihilation's exit.
+-- three cages is a guess too (EVENTS.md lists them in no order). After a match you stand by the cage's own registrar
+-- (xi.pankration.cageExit in pankration_match.lua); exit is only used if that registrar isn't in the zone.
 -- Move any of these if a monster, you or an NPC is in the wrong place.
 xi.pankration.cages =
 {

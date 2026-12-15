@@ -93,7 +93,8 @@ R.SUBJECT_STEP = 0x1000
 R.SUBJECTLESS = { ALWAYS = true, RANDOM = true, TIMER = true, PARTY_COUNT = true, ENEMY_COUNT = true, ENEMY_FAMILY = true,
                   PT_HAS_TANK = true, NOT_PT_HAS_TANK = true, JA_ON_COOLDOWN = true, ENEMY_ECOSYSTEM = true,
                   OUT_OF_COMBAT = true, NOT_ENEMY_ECOSYSTEM = true, SC_PARTNER_READY = true,
-                  NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true }
+                  NOT_IN_MELEE_REACH = true, IN_MELEE_REACH = true,
+                  HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
 
 -- (Gambits-only plan, phase 2c / 2b) true when xi_map has the pet rows (squad.cpp registers SquadPetRuleEngine) / the weapon
 -- skill rows (SquadWsRuleEngine)
@@ -316,6 +317,7 @@ function R.expandRules(rules)
                     copy[k] = v
                 end
 
+                copy._row = rule -- (which row it is a part of, for the editor's status: squad_rule_notes.lua)
                 local conds = {}
                 for _, c in ipairs(R.condList(rule)) do
                     conds[#conds + 1] = c
@@ -520,7 +522,45 @@ R.CONDITIONS =
     -- from its family's data; many families have none, then both are false. R.suggestReady
     -- (2026-12-10, the owner) which 2-hour: { 'UNDER_TWO_HOUR', 'CHAINSPELL' } or 'ANY' (R.TWO_HOUR_TYPES; none given = ANY)
     UNDER_TWO_HOUR = 'twohour', WEAK_TO = 'dmgtype', RESISTS_TO = 'dmgtype',
+    -- (2026-12-13) the mate's own hate on its enemy in percent of the highest there (100 = it has the most): "my hate is below
+    -- 80% -> Thunder III". The enemy's name / the move it is readying or using, written plainly (R.plainName): { 'ENEMY_NAMED',
+    -- 'MAAT' }, { 'ENEMY_MOVE', 'HUNDRED_FISTS' }. The enemy as for ENEMY_FAMILY, so a rule for yourself can ask. R.hateNameReady
+    HATE_LT = { 1, 100 }, HATE_GTE = { 1, 100 },
+    ENEMY_NAMED = 'name', NOT_ENEMY_NAMED = 'name', ENEMY_MOVE = 'name',
 }
+
+R.HATENAME_NAMES = { HATE_LT = true, HATE_GTE = true, ENEMY_NAMED = true, NOT_ENEMY_NAMED = true, ENEMY_MOVE = true }
+R.MAX_NAME = 40
+-- true when xi_map has them (squad.cpp registers SquadHateNameEngine)
+function R.hateNameReady()
+    return type(rawget(_G, 'SquadHateNameEngine')) == 'function'
+end
+
+-- "Selh'teus" -> "SELHTEUS", "Goblin Thug" -> "GOBLIN_THUG": capitals and digits, every run of other characters one "_",
+-- apostrophes left out
+function R.plainName(text)
+    local plain = string.upper(tostring(text or '')):gsub("'", ''):gsub('[^A-Z0-9]+', '_'):gsub('^_', ''):gsub('_$', '')
+    return plain
+end
+
+-- a name as Rule Sets keep it (already plain, with a letter in it: the wire reads digits alone as a number)
+function R.isPlainName(text)
+    return type(text) == 'string' and text ~= '' and #text <= R.MAX_NAME and string.match(text, '[A-Z]') ~= nil and R.plainName(text) == text
+end
+
+-- the engine's number for a name (squad_enemy_name.h HashName: change both or neither), or nil
+function R.nameHash(text)
+    if not R.isPlainName(text) then
+        return nil
+    end
+
+    local hash = 7
+    for i = 1, #text do
+        hash = (hash * 31 + string.byte(text, i)) % 2147483647
+    end
+
+    return hash
+end
 
 -- (2026-12-10) the 2-hours of UNDER_TWO_HOUR, as their effect ids (squad_weakness.h TwoHourEffects); ANY = 0 = any of them
 R.TWO_HOUR_TYPES = { ANY = 0, MIGHTY_STRIKES = 44, HUNDRED_FISTS = 46, MANAFONT = 47, CHAINSPELL = 48, PERFECT_DODGE = 49,
@@ -955,6 +995,10 @@ local function conditionProblem(cond)
         return name .. ' needs the updated map server (xi_map, 2026-12-10)'
     end
 
+    if R.HATENAME_NAMES[name] and not R.hateNameReady() then
+        return name .. ' needs the updated map server (xi_map, 2026-12-13)'
+    end
+
     if name == 'SC_PARTNER_READY' and not R.wsReady() then
         return name .. ' needs the updated map server (xi_map, Gambits-only plan: weapon skills)'
     end
@@ -1082,6 +1126,10 @@ local function conditionProblem(cond)
 
         if known('ecosystem', arg.ecosystem) == false then
             return 'unknown ecosystem ' .. arg.ecosystem
+        end
+    elseif spec == 'name' then
+        if not R.isPlainName(arg) then
+            return name .. ' needs a name like ' .. (name == 'ENEMY_MOVE' and 'HUNDRED_FISTS' or 'GOBLIN_THUG')
         end
     elseif spec == 'ja' then
         if not isName(arg) then
@@ -1824,9 +1872,15 @@ function R.unusableReason(rule, m)
 end
 
 -- The rules of a set this mate can use now: usable, dropped ({ index, reason })
+-- (2026-12-13) R.rowOf[rule] = its row in the set (squad_rule_notes.lua: the rules left out are gone from the list after this)
+R.rowOf = setmetatable({}, { __mode = 'k' })
 function R.usableRules(set, m)
     local usable, dropped = {}, {}
     for i, rule in ipairs(set.rules) do
+        if type(rule) == 'table' then
+            R.rowOf[rule] = i
+        end
+
         local reason = R.unusableReason(rule, m)
         if reason == nil then
             usable[#usable + 1] = rule
@@ -2106,6 +2160,7 @@ function R.stockFor(m)
     end
 
     local usable, dropped = R.usableRules(stock, m)
+    stock.total = #stock.rules
     stock.rules = usable
     return stock, #dropped
 end
@@ -2182,6 +2237,7 @@ function R.forMob(mob)
         copy[k] = v
     end
 
+    copy.total = #set.rules
     copy.rules = usable
     return copy
 end

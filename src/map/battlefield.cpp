@@ -575,6 +575,16 @@ auto CBattlefield::RemoveEntity(CBaseEntity* PEntity, uint8 leavecode) -> bool
             petutils::DetachPet(PChar);
         }
 
+        // (XI: Forever Offline, 2026-12-13, Rysan: R0 on leaving BCNM 40 in Qu'Bia Arena as a Beastmaster with two
+        // Beastmaster squad mates) The player's own pet was put in the battlefield when they entered (InsertEntity) or
+        // called inside it (petutils::SpawnPet), and nothing took it back out: once the last player left, the battlefield
+        // was freed on the next tick, and the pet's ~CBaseEntity (dismissed, killed or zoned later) called RemoveEntity on
+        // freed memory. The pet leaves with its master, as the squad mates below do.
+        if (PChar->PPet && PChar->PPet->PBattlefield == this)
+        {
+            PChar->PPet->PBattlefield = nullptr;
+        }
+
         // Remove Battlefield effect from Trusts
         if (!PChar->PTrusts.empty())
         {
@@ -899,7 +909,43 @@ auto CBattlefield::Cleanup(timer::time_point time, bool force) -> bool
         }
     }
 
+    ForgetInZone();
     return true;
+}
+
+// The battlefield handler frees this battlefield as soon as Cleanup returns true. An entity left pointing at it (a
+// squad mate's pet the mate no longer holds, a pet or mate on its way out, anything a leave path missed) would call
+// RemoveEntity on freed memory from ~CBaseEntity, or read it on its next tick, and take the map server down with an
+// access violation (Rysan, Dec 13: std::__non_rtti_object right after "cleaned up Battlefield undying_promise").
+// The players, mobs, NPCs and allies were taken out above; this catches the rest in this zone.
+void CBattlefield::ForgetInZone()
+{
+    if (!m_Zone)
+    {
+        return;
+    }
+
+    uint32 forgotten = 0;
+    auto   forget    = [&](CBaseEntity* PEntity)
+    {
+        if (PEntity && PEntity->PBattlefield == this)
+        {
+            PEntity->PBattlefield = nullptr;
+            ++forgotten;
+        }
+    };
+
+    m_Zone->ForEachChar([&](CCharEntity* PChar) { forget(PChar); });
+    m_Zone->ForEachMob([&](CMobEntity* PMob) { forget(PMob); });
+    m_Zone->ForEachNpc([&](CNpcEntity* PNpc) { forget(PNpc); });
+    m_Zone->ForEachPet([&](CPetEntity* PPet) { forget(PPet); });
+    m_Zone->ForEachTrust([&](CTrustEntity* PTrust) { forget(PTrust); });
+    m_Zone->ForEachAlly([&](CMobEntity* PAlly) { forget(PAlly); });
+
+    if (forgotten > 0)
+    {
+        ShowDebug("[CBattlefield]ForgetInZone: %u entities still pointed at battlefield %s", forgotten, GetName().c_str());
+    }
 }
 
 auto CBattlefield::CheckInProgress() -> bool

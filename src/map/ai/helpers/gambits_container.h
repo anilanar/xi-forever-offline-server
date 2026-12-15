@@ -28,6 +28,7 @@
 
 #include "gambits_backoff.h"
 #include "gambits_host.h"
+#include "gambits_rule_note.h"
 #include "squad_add_target.h"
 
 #include "ai/ai_container.h"
@@ -232,6 +233,18 @@ enum class G_CONDITION : uint16
     // *_SDT mods, UDMGMAGIC, and the elemental resistance rank). Not a monster: both false.
     WEAK_TO    = 84,
     RESISTS_TO = 85,
+    // XI: Forever Offline (2026-12-13) how close this member is to taking the monster's attention: its enmity is below / at least
+    // condition_arg percent of the highest on the monster's list (it has the most itself = 100). The monster as for ENEMY_FAMILY:
+    // the rule's target when it is one, else the member's battle target. Both false with no enemy.
+    HATE_LT  = 86,
+    HATE_GTE = 87,
+    // XI: Forever Offline (2026-12-13) that monster has / does not have this name; condition_arg = the name's hash
+    // (squad_enemy_name.h HashName). The name players see, or the one in the data files. Both false with no enemy.
+    ENEMY_NAMED     = 88,
+    NOT_ENEMY_NAMED = 89,
+    // XI: Forever Offline (2026-12-13) that monster is readying or using this move (hash of the move's name): from "readies" until
+    // the move's animation is over, so an instant move (a monster's Hundred Fists) is seen too.
+    ENEMY_MOVE = 90,
 };
 
 enum class G_REACTION : uint16
@@ -395,11 +408,45 @@ struct Gambit_t
     // high byte (squad Rule Sets: target | include << 8 | exclude << 12).
     uint8                         role_include{ 0 };
     uint8                         role_exclude{ 0 };
+    // XI: Forever Offline (2026-12-13, gambits_rule_note.h): what happened when the engine last looked at this rule, when it
+    // last acted and on whom (RuleReports). Nothing in the engine reads them.
+    note::Reason      note_reason{ note::Reason::NotLooked };
+    uint8             note_group{ note::ClosestMiss::None };
+    timer::time_point note_checked;
+    timer::time_point note_used;
+    std::string       note_target;
+
+    void Note(const note::Reason reason, const timer::time_point when, const uint8 group = note::ClosestMiss::None)
+    {
+        note_reason  = reason;
+        note_group   = group;
+        note_checked = when;
+    }
+
+    void NoteUsed(const timer::time_point when, const std::string& targetName)
+    {
+        Note(note::Reason::Used, when);
+        note_used   = when;
+        note_target = targetName;
+    }
 
     Gambit_t()
     : retry_delay(0)
     {
     }
+};
+
+// XI: Forever Offline (2026-12-13): the state of one rule, for the Gambits editor (CGambitsContainer::RuleReports)
+struct RuleReport_t
+{
+    std::string           identifier;
+    note::Reason          reason{ note::Reason::NotLooked };
+    note::Detail          detail{ note::Detail::None };
+    std::optional<uint8>  group;            // the condition group that does not hold (0 = the first)
+    std::optional<uint32> checkedSeconds;   // since the engine looked at it
+    std::optional<uint32> usedSeconds;      // since it acted
+    uint32                waitSeconds{ 0 }; // of its own wait (retry) left
+    std::string           target;           // whom it acted on
 };
 
 // TODO
@@ -463,6 +510,8 @@ public:
     auto AddGambit(const Gambit_t& gambit) -> std::string;
     void RemoveGambit(const std::string& id);
     void RemoveAllGambits();
+    // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
+    auto RuleReports() -> std::vector<RuleReport_t>;
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
@@ -525,6 +574,7 @@ public:
     uint16                    tp_value{};
 
 private:
+    auto NoteDetail(const Gambit_t& gambit) -> note::Detail; // XI: Forever Offline: why its action cannot start (RuleReports)
     auto InRole(const CBattleEntity* PMember, uint8 bit) const -> bool; // XI: Forever Offline: role bit 1 tank, 2 melee, 4 caster, 8 ranged
     auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
@@ -550,6 +600,7 @@ private:
     auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
+    auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
     // the player, the only one in the list, is always allowed); (2026-12-06, Discord Rysan) out of melee reach, also false for
     // a melee weapon's weapon skill when the list has ranged ones (bow, gun, throwing)

@@ -111,7 +111,8 @@ B.pay = function(member, mob, result)
 end
 
 -- (2026-12-12, Discord Zathura) the owner's bonuses. What the calculation asks of the body is answered by the body, except:
---   the exp ring (Dedication)     the owner's, as a copy that never runs out: the owner's own ring is not used up by it
+--   the exp ring (Dedication)     the owner's, as a copy: the owner's own ring is not used up by it. (2026-12-13, Discord
+--                                 Leith Valkyrian) never more than was left in it before the kill, as for the owner
 --   Signet, Sanction              the owner's or its own
 --   the Rhapsodies                the owner's or its own
 --   exp gear, food and rolls      the better of the two (a roll is on both: it counts once)
@@ -132,34 +133,38 @@ end
 
 local function ringOf(player)
     local ring = xi.effect and ask(player, 'getStatusEffect', xi.effect.DEDICATION)
-    return ring and tonumber(ask(ring, 'getPower')) or nil
+    if not ring then
+        return nil
+    end
+
+    return tonumber(ask(ring, 'getPower')), tonumber(ask(ring, 'getSubPower'))
 end
 
 -- the ring an owner had when its own share of a kill was worked out: that may have used the ring up, and the squad
 -- still earns with it on that kill
-B.rings = B.rings or {} -- [owner id] = { mob = id, power = n, at = os.time() }
+B.rings = B.rings or {} -- [owner id] = { mob = id, power = n, left = the bonus left in it, at = os.time() }
 
 B.noteRing = function(player, mob)
     local id = player:getID()
-    local power = ringOf(player)
-    B.rings[id] = power and { mob = ask(mob, 'getID'), power = power, at = os.time() } or nil
+    local power, left = ringOf(player)
+    B.rings[id] = power and { mob = ask(mob, 'getID'), power = power, left = left, at = os.time() } or nil
 end
 
 local function ringFor(owner, mob)
     local noted = B.rings[owner:getID()]
     if noted and noted.mob ~= nil and noted.mob == ask(mob, 'getID') and os.time() - noted.at <= 3 then
-        return noted.power
+        return noted.power, noted.left
     end
 
     return ringOf(owner)
 end
 
 B.withOwner = function(owner, member, mob)
-    local power = ringFor(owner, mob)
+    local power, left = ringFor(owner, mob)
     local ring = power and
     {
         getPower    = function() return power end,
-        getSubPower = function() return 1000000000 end,
+        getSubPower = function() return left or 1000000000 end,
         setSubPower = function() end,
     } or nil
 
@@ -254,8 +259,42 @@ B.share = function(calc, member, mob, data)
     return calc(member, mob, data)
 end
 
+-- (2026-12-13, Discord blitz) its place in an EXP chain. The game counts a chain on only when a kill gives the character exp
+-- (charutils AddExperiencePoints), and a body gets 0: it stayed at chain 1 (+20%, and the longest time limit) while its owner
+-- went on. So it is counted here, by the game's rules: a kill that starts a chain makes it 1, each one in time adds 1. The
+-- game still keeps the time limit (data.chainActive), from the window worked out here.
+B.chains = {}
+B.chainData = function(member, data)
+    local number = xi.v2.member.cardOf(member) and data.chainActive and B.chains[member:getID()] or nil
+    if not number then
+        return data
+    end
+
+    local own = {}
+    for key, value in pairs(data) do
+        own[key] = value
+    end
+
+    own.chainNumber = number
+    return own
+end
+
+B.chainCount = function(member, data, result)
+    if type(result) ~= 'table' or not xi.v2.member.cardOf(member) then
+        return
+    end
+
+    if result.chainActive then
+        B.chains[member:getID()] = math.max(tonumber(data.chainNumber) or 0, 1) + 1
+    elseif (tonumber(result.chainWindow) or 0) > 0 then
+        B.chains[member:getID()] = 1
+    end
+end
+
 m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
+    data = B.chainData(member, data)
     local result = B.share(super, member, mob, data)
+    B.chainCount(member, data, result)
     if type(result) ~= 'table' or (tonumber(result.exp) or 0) <= 0 then
         return result
     end
@@ -275,7 +314,7 @@ m:addOverride('xi.experiencePoints.calculate', function(member, mob, data)
         kept[key] = value
     end
 
-    kept.exp = 0 -- (the record has it; the chain goes on as for any member)
+    kept.exp = 0 -- (the record has it; its place in the chain: B.chainCount)
     return kept
 end)
 

@@ -1061,9 +1061,11 @@ end
 -- ---- delivery (as bots_chat: a typing delay, then the tell or party line) -------------------------------------
 local outbox = {}
 local lastChannel = {} -- ['botId:player'] = 'party' | 'tell': where the follow-up of a later change goes
-local function queue(bot, to, channel, text, after)
+-- chatter: a line the bot says by itself (a full bag, a drop it wants, a thank-you), not an answer to something the player
+-- said. "No squad or bot chatter" (QUIET_CHATTER) drops it; an answer still goes out (xi.bots.answer, bots.lua).
+local function queue(bot, to, channel, text, after, chatter)
     outbox[#outbox + 1] = { at = os.time() + (after or 0) + math.max(1, math.floor(#text / TYPE_CPS)), botId = bot:getID(), to = to,
-        channel = channel, text = text }
+        channel = channel, text = text, chatter = chatter }
 end
 
 L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
@@ -1072,7 +1074,7 @@ L.extend(xi.bots, 'onTick', 'jobtalk', function(onTick, ...)
         for _, o in ipairs(outbox) do
             if o.at <= t then
                 if o.channel == 'party' then
-                    pcall(BotChat, o.botId, 4, o.text)
+                    pcall(o.chatter and BotChat or xi.bots.answer, o.botId, 4, o.text)
                 else
                     pcall(BotTell, o.botId, o.to, o.text)
                 end
@@ -1212,7 +1214,7 @@ local function supplyCheck()
                         confirms[bagKey] = { sell = true, at = os.time(), line = lastLine[name] }
                         local text = line(bot, 'bagfull', { time = api.tripText() })
                         L.log('jobtalk', string.format('%s (party) -> %s: bags full -> says: %s', bot:getName(), name, text))
-                        queue(bot, name, 'party', text, math.random(1, 3))
+                        queue(bot, name, 'party', text, math.random(1, 3), true)
                         return
                     end
                 end
@@ -1280,7 +1282,7 @@ local function supplyCheck()
                     text = line(bot, 'supplylow', { what = what, n = n, time = api.tripText() })
                 end
                 L.log('jobtalk', string.format('%s (party) -> %s: low on %s (%d) -> says: %s', bot:getName(), from, what, n, text))
-                queue(bot, from, 'party', text, math.random(1, 3))
+                queue(bot, from, 'party', text, math.random(1, 3), true)
             end)
         end
     end
@@ -1321,7 +1323,7 @@ local function offerCheck()
                 ask(bot, r.from, { main = r.main, sub = r.sub, at = os.time(), friend = true })
                 local text = line(bot, 'nowok', { job = string.lower(api.NAMES[r.main] or '?') })
                 L.log('jobtalk', string.format('%s (party) -> %s: now a friend, offers the job it declined -> says: %s', bot:getName(), r.from, text))
-                queue(bot, r.from, 'party', text, math.random(1, 3))
+                queue(bot, r.from, 'party', text, math.random(1, 3), true)
             end)
         end
     end
@@ -1374,7 +1376,7 @@ function L.lootSay(kind, d)
         confirms[string.format('%d:%s', bot:getID(), tostring(d.player))] = c
         local text = line(bot, what, vars)
         L.log('jobtalk', string.format('%s (party) -> %s: wants %s -> says: %s', bot:getName(), d.player, name, text))
-        queue(bot, d.player, 'party', text, math.random(1, 3) + (d.others or 0))
+        queue(bot, d.player, 'party', text, math.random(1, 3) + (d.others or 0), true)
         return
     end
 
@@ -1387,7 +1389,7 @@ function L.lootSay(kind, d)
 
         local text = line(bot, d.why == 'pool' and 'countpool' or 'countdown', { item = name, secs = d.secs or 15 })
         L.log('jobtalk', string.format('%s (party) -> %s: countdown %s (%s) -> says: %s', bot:getName(), d.player, name, tostring(d.why), text))
-        queue(bot, d.player, 'party', text, 0)
+        queue(bot, d.player, 'party', text, 0, true)
         return
     end
 
@@ -1399,7 +1401,7 @@ function L.lootSay(kind, d)
     if what and (d.big or math.random() < (OUTCOME_CHANCE[kind] or 1)) then
         local text = line(bot, what, { item = name })
         L.log('jobtalk', string.format('%s (party) -> %s: %s %s -> says: %s', bot:getName(), d.player, kind, name, text))
-        queue(bot, d.player, 'party', text, math.random(1, 4))
+        queue(bot, d.player, 'party', text, math.random(1, 4), true)
     end
 end
 
@@ -1423,7 +1425,7 @@ if type(INVL) == 'table' then
         if L.mode('jobtalk') == 'on' then
             local text = line(bot, 'learned', { spell = spellName })
             L.log('jobtalk', string.format('%s (party) -> %s: learned %s -> says: %s', bot:getName(), from.player, spellName, text))
-            queue(bot, from.player, 'party', text, math.random(1, 3))
+            queue(bot, from.player, 'party', text, math.random(1, 3), true)
         end
 
         if not shown then

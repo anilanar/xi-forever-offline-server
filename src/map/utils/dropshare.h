@@ -7,6 +7,8 @@
 //   Fafnir at 1x: 95 / 5 (5%). At 2x: 95 / 10 (9.5%). At 10x: 95 / 50 (34%). At 100x: 95 / 500 (84%).
 // At 1 nothing changes, and the caller keeps the game's own integer pick there. A slot whose items all weigh the same
 // has no rare item and is left as it is. Below 1 the rare items get rarer, as the whole setting does.
+// (2026-12-13, SprinklesAK) A "nothing" share (one_of member `nothing`, item 0) is not an item: it keeps its weight, so a
+// higher setting never makes the slot give nothing more often. Sewer Syrup's Jelly Ring (95 / nothing 5) fell to 65% at 10x.
 #pragma once
 
 #include <cstddef>
@@ -16,7 +18,8 @@
 namespace dropshare
 {
     // The index of the item that `roll01` (0 <= roll01 < 1) picks, or -1 when there is nothing to pick.
-    inline auto pick(const std::vector<std::uint16_t>& weights, const double rate, const double roll01) -> int
+    // `nothing[i]` marks a "nothing" share, which keeps its weight (shorter than `weights`: the rest are items).
+    inline auto pick(const std::vector<std::uint16_t>& weights, const double rate, const double roll01, const std::vector<bool>& nothing = {}) -> int
     {
         std::uint16_t most = 0;
         for (const auto weight : weights)
@@ -38,7 +41,12 @@ namespace dropshare
         double              total = 0.0;
         for (std::size_t i = 0; i < weights.size(); ++i)
         {
-            shares[i] = weights[i] == most ? static_cast<double>(weights[i]) : static_cast<double>(weights[i]) * factor;
+            shares[i] = static_cast<double>(weights[i]);
+            if (weights[i] != most && !(i < nothing.size() && nothing[i]))
+            {
+                shares[i] *= factor;
+            }
+
             total += shares[i];
         }
 

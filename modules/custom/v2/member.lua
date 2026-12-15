@@ -9,8 +9,8 @@
 --     SQUAD_AUTOG_<mate id> (gear) and SQUAD_AUTOL_<mate id> (away), 0 = the owner decides (the default), 1 = itself.
 --     Nothing sets them yet (no menu); they are named like every per-mate setting, so backups and co-op visits carry them.
 --   * perks: comforts a squad mate gets (3.3). xi.v2.member.perk(entity, name) -> true | false
---     World options (step 5): the preset "Squadmate comforts" (all on) or "Normal rules" (all off), and a GM's setting
---     per perk (M.worldOn). Always OFF for everyone who is not a squad mate's body. A name not on the list is false, with
+--     World options (step 5): the preset "Squadmate comforts" (all on) or "Normal rules" (all off but M.IN_EVERY_PRESET),
+--     and a GM's setting per perk (M.worldOn). Always OFF for everyone who is not a squad mate's body. A name not on the list is false, with
 --     one line in the log.
 -- And where its settings live: xi.v2.member.settingsId(entity, leader) -> the id the leader's SQUAD_*_<id> settings for
 -- this member are stored under: a squad mate's card (squad_mate.id), so the card and the body read ONE set of
@@ -62,6 +62,10 @@ M.PRESETS =
     comforts = 'Squadmate comforts',
     normal   = 'Normal rules',
 }
+-- (2026-12-13, Discord Yenkei) which gear a squad mate may wear is the world's gear mode and nothing else: all gear, the
+-- gear you gave the squad, or Squad bags (its own bag; squad_recruit_kit.lua asks K.levelThree first). With "Normal rules"
+-- a trade still unlocked gear for the squad, but no squad mate's body ever put it on. Only a GM's own setting turns it off.
+M.IN_EVERY_PRESET = { sharedGear = true }
 M.CONFIG_PATH = M.CONFIG_PATH or 'modules/custom/lua/perks_config'
 M.PERK_VAR = '[V2]Perk_'
 
@@ -129,7 +133,7 @@ M.worldOn = function(name)
         return own == 'on'
     end
 
-    local on = M.preset() == 'comforts'
+    local on = M.preset() == 'comforts' or M.IN_EVERY_PRESET[name] == true
     if name == 'unseen' and notice then
         return false
     end

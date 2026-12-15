@@ -48,6 +48,7 @@ constexpr auto IsReactionCondition(const uint16_t condition) -> bool
         case 29: // CASTING_ELEMENT_MA
         case 30: // CAST_ELE_MA_SELF
         case 31: // CASTING_ELE_MA_AOE
+        case 90: // ENEMY_MOVE
             return true;
         default:
             return false;

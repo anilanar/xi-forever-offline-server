@@ -39,6 +39,7 @@ local C = {}
 
 C.VAR_STORY      = '[Cipher]Story' -- the story looks this character has earned: a bit per look (C.LOOKS bit)
 C.VAR_MATE       = 'SQUAD_CIPHER_' -- .. mate id: the model the mate is drawn as (0 = its own look)
+C.VAR_GIVEN      = '[Cipher]Given_' -- .. look key: 1 = this quest or mission Cipher was put in the bags once (Discord tealeah_)
 C.ITEM_FIRST     = 10112           -- retail's Cipher items
 C.ITEM_LAST      = 10193
 C.VENTURE_CHANCE = 2               -- percent for each hour a venture lasted (settings main.CIPHER_VENTURE_CHANCE overrides it)
@@ -473,8 +474,13 @@ C.checkMilestones = function(player)
     local unlocks = unlocksOf(player)
     for _, look in ipairs(C.LOOKS) do
         local cond = C.EARNED[look.key]
-        if look.item > 0 and cond ~= nil and not unlocks[look.item] and C.done(player, cond) then
-            C.award(player, look, (look.how:gsub('^finish ', 'for ')), nil, unlocks)
+        -- (2026-12-14, Discord tealeah_: "I keep tossing them and then when I zone, I get them back") a quest or mission
+        -- Cipher is handed over once. One that was thrown away stays away; trading it to a mate is still how the look is
+        -- unlocked, and the NM, battlefield and venture Ciphers can still be found again.
+        if look.item > 0 and cond ~= nil and not unlocks[look.item] and player:getCharVar(C.VAR_GIVEN .. look.key) == 0 and C.done(player, cond) then
+            if C.award(player, look, (look.how:gsub('^finish ', 'for ')), nil, unlocks) == 'item' or holds(player, look.item) then
+                player:setCharVar(C.VAR_GIVEN .. look.key, 1)
+            end
         end
     end
 end

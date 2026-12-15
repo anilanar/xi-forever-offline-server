@@ -257,6 +257,50 @@ check(body:getMainLvl() == 32, 'the sync ends: it plays at its own level (32)')
 jobs[7][5] = { level = 31, exp = 150 }
 R.rebuild(body)
 body.jobs[5].level = 75
+do -- (2026-12-13, Discord blitz) the chain: the game's own script, and the game's part of it (charutils) as a stand-in
+    local old, was = super, { level = body.jobs[5].level, n = #grants, row = jobs[7][5] }
+    body.jobs[5].level = 31
+    local seen = {}
+    local MULT, WINDOW = { 1.0, 1.2, 1.25, 1.3, 1.4, 1.5 }, { 350, 280, 210, 140, 70 }
+    super = function(_, _, d)
+        seen[#seen + 1] = d.chainActive and d.chainNumber or 0
+        if d.weak then return { exp = 50, chainActive = false, chainWindow = 0 } end
+        if not d.chainActive then return { exp = 100, chainActive = false, chainWindow = 350 } end
+        return { exp = math.floor(100 * MULT[math.min(d.chainNumber + 1, 6)]), chainActive = true,
+            chainWindow = WINDOW[math.min(d.chainNumber + 1, 5)] }
+    end
+    local game = {}
+    local function kill(who, late, weak)
+        local id = who:getID()
+        local g = game[id] or { number = 0, active = false }
+        game[id] = g
+        local data = { chainNumber = g.number, chainActive = g.active and not late, weak = weak }
+        local before = #grants
+        local r = calc(who, mob, data)
+        if r.chainWindow > 0 then
+            g.active = true
+            if not r.chainActive then g.number = 1 end
+        end
+        if r.exp > 0 and r.chainActive then g.number = g.number + 1 end
+        return grants[before + 1] or r.exp, r.chainWindow, data
+    end
+    local got, windows = {}, {}
+    for i = 1, 7 do got[i], windows[i] = kill(body) end
+    check(table.concat(got, ' ') == '100 120 125 130 140 150 150', 'the body goes up the chain: ' .. table.concat(got, ' '))
+    check(table.concat(windows, ' ') == '350 280 210 140 70 70 70', 'with the time limits of each step: ' .. table.concat(windows, ' '))
+    local weak = kill(body, false, true)
+    check(weak == 50 and kill(body) == 150, 'an easy monster in between does not break it')
+    check(kill(body, true) == 100 and kill(body) == 120 and kill(body) == 125, 'too late: a new chain from the start')
+    local _, _, sent = kill(body)
+    check(sent.chainNumber == 1, 'the game\'s own data is not changed')
+    got = {}
+    for i = 1, 4 do got[i] = kill(stranger) end
+    check(table.concat(got, ' ') == '100 120 125 130', 'an invited bot: by the game\'s count, as before')
+    check(bodyModule ~= nil and #seen > 0, '(the calculation ran)')
+    super = old
+    while #grants > was.n do table.remove(grants) end
+    jobs[7][5], body.jobs[5].level = { level = 31, exp = 150 }, was.level
+end
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')
 body.jobs[5].level = 31
@@ -311,6 +355,13 @@ do
     check(paid() == 450, 'the body still has it on that kill')
     here.getID = function() return 556 end
     check(paid() == 300, 'the next kill: no ring, no bonus')
+    -- (2026-12-13, Discord Leith Valkyrian) only 10 left in it: the body gets no more from it than its owner
+    has.ring, cap = true, 10
+    here.getID = function() return 557 end
+    check(paid() == 310 and cap == 10, 'the body worked out first: the 10 that are left: ' .. tostring(paid()))
+    mine = calc(owner, here, {})
+    check(mine.exp == 310 and has.ring == false, 'the owner gets 10 as well')
+    check(paid() == 310, 'the body worked out after its owner: the same 10: ' .. tostring(paid()))
     has.ring = true
     here.getZoneID = function() return 101 end
     owner.getZoneID = function() return 102 end
@@ -355,6 +406,41 @@ R.sync(body, owner, e)
 R.maxSkills(body)
 check(memCap[16000020] == 75 and dbWrites.levelCap == 0, 'the owner\'s level cap is laid over in memory, not written')
 check(memSkill['16000020:1'] == 31 * 3 * 10 and dbWrites.skill == 0, 'max skills in memory, not written')
+-- (2026-12-13, Discord blitz) the weapon skill list is built again after a raise, once, and not when nothing was raised
+local rebuilt, skillsThen = 0, nil
+body.recalculateSkillsTable = function() rebuilt = rebuilt + 1; skillsThen = memSkill['16000020:3'] end
+memSkill = {}
+R.maxSkills(body)
+check(rebuilt == 1 and skillsThen == 31 * 3 * 10, 'skills raised: the weapon skills are built again once, after the last raise')
+check(body:getLocalVar('SQUAD_WSP_REV') == 1, 'and its Gambits read the new list at once')
+local ownSkill = body.getCharSkillLevel
+body.getCharSkillLevel = function() return 31 * 3 * 10 end
+R.maxSkills(body)
+check(rebuilt == 1, 'skills at their caps already: nothing built again')
+body.getCharSkillLevel = ownSkill
+
+-- (2026-12-13, Discord Altair) what it steals goes to its owner: "Gil and drops" on, one party, one area
+do
+    local perk, seen, zone, members = M.perk, GetPlayerByID, owner.getZoneID, owner.getParty
+    local on, together = true, true
+    M.perk = function(_, name) return name ~= 'noShare' or on end
+    GetPlayerByID = function(id) return id == owner:getID() and owner or nil end
+    owner.getZoneID = function() return 100 end
+    owner.getParty = function() return together and { owner, body } or { owner } end
+    check(R.lootOwner(body) == owner, 'stolen: to the owner')
+    on = false
+    check(R.lootOwner(body) == nil, 'stolen, "Gil and drops" off: its own')
+    on, together = true, false
+    check(R.lootOwner(body) == nil, 'stolen, not in the owner\'s party: its own')
+    together = true
+    owner.getZoneID = function() return 101 end
+    check(R.lootOwner(body) == nil, 'stolen, the owner in another area: its own')
+    owner.getZoneID = function() return 100 end
+    check(R.lootOwner({ getID = function() return 16000030 end }) == nil, 'stolen by a bot that is nobody\'s: its own')
+    GetPlayerByID = function() return nil end
+    check(R.lootOwner(body) == nil, 'stolen, the owner offline: its own')
+    M.perk, GetPlayerByID, owner.getZoneID, owner.getParty = perk, seen, zone, members
+end
 V2BodyEngine = nil
 R.sync(body, owner, e)
 R.maxSkills(body)

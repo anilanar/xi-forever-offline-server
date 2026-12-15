@@ -150,9 +150,12 @@ local to = select(2, source:find('\nend\n', order, true))
 local state, talked = {}, 0
 xi.bots.isCasting = function(b) return b.casting ~= nil end
 xi.bots.partyMember = function(_, id) return all[id] end
-assert(loadstring('local state, chat, talk, MELEE_STOP, tele, teleOk = ...\n' .. source:sub(from, to)))(state, function(b, _, text)
+-- (2026-12-13) a request's answers are said through answer() (QUIET_CHATTER keeps them): the same record as chat()
+local function record(b, _, text)
     said[#said + 1] = b.name .. ': ' .. text
-end, { onParty = function() talked = talked + 1 end }, 3, nil, false)
+end
+assert(loadstring('local state, chat, talk, MELEE_STOP, tele, teleOk, answer = ...\n' .. source:sub(from, to)))(state, record,
+    { onParty = function() talked = talked + 1 end }, 3, nil, false, record)
 
 local you, mira, lina, sten
 local function world()

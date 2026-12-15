@@ -8,7 +8,8 @@
 --   * Using it: a squad mate's body uses an unlocked item through its Gambits "Use item" rules, for real (the game's item
 --     use: its own check, target, distance, zone and recast). With the "Supplies" perk at world levels 1 and 2 it is free
 --     (squad_recruit_kit.lua K.supplyFor / K.supplies); a Rare one is filled up only out of combat (one per fight, as the
---     Promyvion Animas). Perk off: what it carries. Level 3: its own bags, nothing free.
+--     Promyvion Animas). Perk off: what it carries, so an item given to it stays in its bag and unlocks nothing
+--     (2026-12-13: it was used up for an unlock nobody could use). Level 3: its own bags, nothing free.
 --   * Gear (2026-12-12, Discord MisterProfane): given to a squad mate's body it is unlocked for the squad by Classic's rules
 --     (squad.lua gearOffer): you keep one-of-a-kind pieces, and every piece with the launcher's "you keep the item" switch
 --     on; otherwise one is used up. What you keep never leaves your bag: xi.bots.onTradeOffer takes it out of the trade
@@ -332,6 +333,12 @@ end
 
 IT.bodyOwner = bodyOwner
 
+-- are unlocked items free for this body (the "Supplies" perk)? Off: it uses what it carries, an unlock would do nothing
+local function suppliesOn(botId)
+    local member = rawget(xi.v2, 'member')
+    return type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(botId, 'supplies') == true
+end
+
 -- (C++, bots.cpp) may this Ex item be given to this bot? Only to a squad mate's body, only an item that can be unlocked
 -- and is not yet; gear the same (2026-12-12: Classic takes Ex gear too)
 function SquadItemMayTradeEx(fromId, toId, itemId)
@@ -345,7 +352,7 @@ function SquadItemMayTradeEx(fromId, toId, itemId)
             return GetSquadItemInfo(itemId).valid == true and not GetSquadUnlocks(owner:getID())[itemId]
         end
 
-        return IT.why(itemId) == nil and not IT.unlocked(owner, itemId)
+        return IT.why(itemId) == nil and suppliesOn(toId) and not IT.unlocked(owner, itemId)
     end)
 
     return ok and yes == true
@@ -445,7 +452,7 @@ function IT.oldGear(bot, owner)
 end
 
 -- items given to a squad mate's body (bots.cpp gift trade, after it closed): the first of an item that can be unlocked
--- unlocks it for the squad and is used up; the rest stay in its bag
+-- unlocks it for the squad and is used up; the rest stay in its bag. The Supplies perk off: all of them stay in its bag
 function IT.onBodyGift(bot, info)
     local owner = bodyOwner(bot:getID())
     if owner == nil or type(info) ~= 'table' or type(info.items) ~= 'table' then
@@ -456,7 +463,7 @@ function IT.onBodyGift(bot, info)
     local party = rawget(xi.v2, 'party')
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
-        if id and IT.why(id) == nil and not IT.unlocked(owner, id) then
+        if id and IT.why(id) == nil and suppliesOn(bot:getID()) and not IT.unlocked(owner, id) then
             IT.offer(giver, owner, id, function()
                 return takeOne(bot, id)
             end)
@@ -540,7 +547,9 @@ end
 local function say(bot, text)
     if type(BotChat) == 'function' then
         bot:timer(math.random(600, 1200), function(b)
-            BotChat(b:getID(), 4, text)
+            -- (2026-12-13) an answer to your item request: said with "No squad or bot chatter" on too (bots.lua xi.bots.answer)
+            local answer = type(xi.bots) == 'table' and xi.bots.answer or BotChat
+            answer(b:getID(), 4, text)
         end)
     end
 end

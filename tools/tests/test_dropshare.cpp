@@ -49,6 +49,29 @@ int main()
     check(dropshare::pick(fafnir, 100.0, 1.0) == 1 && dropshare::pick(fafnir, 100.0, -1.0) == 0, "rolls at the edges stay inside");
     check(near(share(fafnir, 0.0, 1), 0.05) && near(share(fafnir, -3.0, 1), 0.05), "a rate of 0 or less counts as 1");
 
+    // (2026-12-13) a "nothing" share keeps its weight: a higher setting never makes the slot give nothing more often
+    const std::vector<std::uint16_t> syrup = { 95, 5 }; // Sewer Syrup: Jelly Ring 95 / nothing 5
+    const std::vector<bool>          syrupNothing = { false, true };
+    auto shareWith = [](const std::vector<std::uint16_t>& w, const std::vector<bool>& n, double rate, int index)
+    {
+        const int steps = 200000;
+        int       hits  = 0;
+        for (int i = 0; i < steps; ++i)
+        {
+            if (dropshare::pick(w, rate, (i + 0.5) / steps, n) == index) { ++hits; }
+        }
+        return static_cast<double>(hits) / steps;
+    };
+    check(near(shareWith(syrup, syrupNothing, 10.0, 0), 0.95) && near(shareWith(syrup, syrupNothing, 100.0, 0), 0.95), "Jelly Ring stays 95% at 10x and 100x");
+    check(near(share(syrup, 10.0, 0), 95.0 / 145.0), "without the mark the 5 is boosted, as before (95 / 50 at 10x)");
+
+    const std::vector<std::uint16_t> mostlyNothing = { 20, 80 }; // a rare item, nothing the rest
+    check(near(shareWith(mostlyNothing, { false, true }, 2.0, 0), 40.0 / 120.0), "a nothing share that is the most common: the item is boosted");
+
+    const std::vector<std::uint16_t> threeWay = { 60, 30, 10 }; // two items and nothing
+    check(near(shareWith(threeWay, { false, false, true }, 2.0, 1), 60.0 / 130.0) && near(shareWith(threeWay, { false, false, true }, 2.0, 2), 10.0 / 130.0),
+          "with nothing beside two items: the rarer item is boosted, nothing keeps its 10");
+
     std::printf("%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

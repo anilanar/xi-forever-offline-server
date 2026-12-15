@@ -30,6 +30,7 @@
 --                                       (check = G.check over every "kind:entry" in order: the addon rejects a catalog
 --                                       with a missing, repeated, reordered, cut or changed line)
 --   chk   <n> <slot> <num>           -> GSQ|n|chk|i|why ... GSQ|n|end|count   (the mate must be out)
+--   rst   <n> <slot>                 -> GSQ|n|rst|row:state:argument:used:target;... GSQ|n|end|count|set|rules|looked
 --   w     <token> <seq> <total> <data>  a save in 1..total parts (see below) -> GSQ|token|ack|seq|total, at the end
 --                                       GSQ|token|ok|num|rev|id  or  GSQ|token|err|code|text
 --   x     <token> <seq> <total> <chunk>  (version 2) the same save as one text stream cut into 1..total chunks at any
@@ -1193,6 +1194,12 @@ end
 -- (slot = the bot's character id), so the editor's member screens (Rule Set, weapon skills, party role) work for them as for a mate
 local function squadOf(player)
     local list = (GetSquad and GetSquad(player:getID())) or {}
+    -- (2026-12-13, Discord blitz) in your call order, as the Squads menu lists them
+    if xi and xi.squad and type(xi.squad.orderedSquad) == 'function' then
+        local okO, ordered = pcall(xi.squad.orderedSquad, player, list)
+        list = okO and type(ordered) == 'table' and ordered or list
+    end
+
     -- (review #68 S6) members1: gambits_member.lua is loaded; the member list itself is only sent to an editor that asks
     if xi and xi.squad and type(xi.squad.extraMembers) == 'function' then
         local copy = {}
@@ -1438,6 +1445,12 @@ function G.capsMore()
     return #words > 0 and table.concat(words, ',') or '-'
 end
 
+-- squad_rule_notes.lua as squad.lua loaded it (it holds what was put in at each call), nil without it or on an older map server
+function G.ruleNotes()
+    local notes = xi and xi.squad and rawget(xi.squad, 'ruleNotes') or nil
+    return type(notes) == 'table' and notes.ready() and notes or nil
+end
+
 -- (Squadmates V2, 2026-12-11) a second caps line: the first one (G.capsMore) is full (REPLY_MAX). The editor reads every
 -- caps line sent before the hello line (squad_editor.lua, 0.4.13).
 function G.capsMore2()
@@ -1471,6 +1484,17 @@ function G.capsMore2()
     -- an older editor would offer it without knowing it; the one that knows this word adds it itself
     if R and type(R.fallenReady) == 'function' and R.fallenReady() then
         words[#words + 1] = 'fallen1'
+    end
+
+    -- (2026-12-13) rulestat1: request rst, what each rule of a member out is doing now (squad_rule_notes.lua)
+    if G.ruleNotes() ~= nil then
+        words[#words + 1] = 'rulestat1'
+    end
+
+    -- (2026-12-13) hatename1: the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE; offered in catm
+    -- "jmfsohgw" (w = a plain name, squad_rulesets.lua R.plainName)
+    if R ~= nil and type(R.hateNameReady) == 'function' and R.hateNameReady() then
+        words[#words + 1] = 'hatename1'
     end
 
     -- (2026-12-11, Discord thecursedcometh / Jaymz) pact3: the pact names WEAK_PHYSICAL / WEAK_ELEMENT ("Weakness pact": the
@@ -1651,7 +1675,8 @@ end
 -- IMMUNE_TO / NOT_IMMUNE_TO (catm "jmfsoh"); offered with this map server (R.healerReady)
 -- (Gambits-only plan) withGo: the addon knows pet rows and weapon skill rows (catm "jmfsohg"): the pet conditions and
 -- SC_PARTNER_READY are offered, with this map server (R.petReady / R.wsReady)
-local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo)
+-- (2026-12-13) withName: the addon knows the hate conditions and the name argument (w) (catm "jmfsohgw"); R.hateNameReady
+local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHealer, withGo, withName)
     local engineOk = R.engineReady == nil or R.engineReady()
     local healerOk = withHealer and R.healerReady ~= nil and R.healerReady()
     local engine2Ok = R.engine2Ready == nil or R.engine2Ready()
@@ -1693,6 +1718,7 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-05) takes physical / magic damage: with the editor that knows the immunity conditions and this map server
             or (R.DMGTAKE_NAMES ~= nil and R.DMGTAKE_NAMES[name] and not (healerOk and R.dmgTakeReady ~= nil and R.dmgTakeReady()))
             or (R.PET_COND_NAMES ~= nil and R.PET_COND_NAMES[name] and not (withGo and R.petReady ~= nil and R.petReady()))
+            or (R.HATENAME_NAMES ~= nil and R.HATENAME_NAMES[name] and not (withName and R.hateNameReady ~= nil and R.hateNameReady()))
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
             or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
             -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
@@ -1730,6 +1756,8 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             -- (2026-12-10) k = a name from a list the editor knows for that condition: a damage type (R.WEAKNESS_TYPES:
             -- SLASHING ... DARK) or a 2-hour (R.TWO_HOUR_TYPES: ANY, CHAINSPELL ...)
             lists.c[#lists.c + 1] = name .. ':k'
+        elseif spec == 'name' then
+            lists.c[#lists.c + 1] = name .. ':w' -- (2026-12-13) w = a monster's or a move's plain name
         elseif type(spec) == 'table' then
             lists.c[#lists.c + 1] = string.format('%s:r:%d:%d', name, spec[1], spec[2])
         end
@@ -2006,12 +2034,14 @@ requests.catm = function(player, w)
     -- (2026-12-03) "jmfsoh": as jmfso, and the addon knows the Healer role, the target HEALER and the immunity argument (i)
     -- (Gambits-only plan) "jmfsohg": as jmfsoh, and the addon knows pet rows and weapon skill rows
     local flags = w[4] or ''
-    local go = flags == 'jmfsohg'
+    -- (2026-12-13) "jmfsohgw": as jmfsohg, and the addon knows the hate conditions and the name argument (w)
+    local names = flags == 'jmfsohgw'
+    local go = flags == 'jmfsohg' or names
     local healer = flags == 'jmfsoh' or go
     local v12 = flags == 'jmfs' or flags == 'jmfso' or healer
     local v11 = flags == 'jmf' or v12
     local lists = baseLists(R, flags == 'j' or flags == 'jm' or v11, flags == 'jm' or v11, v11, v12, flags == 'jmfso' or healer,
-        healer, go)
+        healer, go, names)
     lists.j = G.mateAbilities(player, mate.mjob, main, sub, subLevel)
     lists.s, lists.u = G.mateSpells(player, mate.mjob, main, sub, subLevel, (mate.bot or mate.me) and mate.entity or nil)
     replyCatalog(player, w[2], lists, CATM_KINDS)
@@ -2071,6 +2101,31 @@ local function mateInSlot(player, slotText)
     end
 
     return nil
+end
+
+-- (2026-12-13, cap rulestat1) what each rule of a member out is doing now; the editor asks every few seconds while the running
+-- set is shown. rst lines of "row:state:argument:used:target;..." (squad_rule_notes.lua), then the number of the set that
+-- runs (0 = the Stock set, '-' = not known), how many rules it has and the seconds since the engine looked at them ('-' = never)
+requests.rst = function(player, w)
+    local notes, mate = G.ruleNotes(), mateInSlot(player, w[3])
+    if notes == nil or mate == nil then
+        G.reply(player, w[2], 'err', 'badreq', 'rst needs the slot of a squad mate and the updated map server')
+        return
+    end
+
+    local mob = mateOut(player, mate.id)
+    local now = mob ~= nil and notes.read(mob) or nil
+    if now == nil then
+        G.reply(player, w[2], 'err', 'notout', 'no rules are known for this squad mate now')
+        return
+    end
+
+    local lines = notes.lines(now.rows, REPLY_MAX - #string.format('GSQ|%s|rst|', w[2]))
+    for _, line in ipairs(lines) do
+        G.reply(player, w[2], 'rst', line)
+    end
+
+    G.reply(player, w[2], 'end', #lines, mob:getLocalVar('SQUAD_RS_LIVE'), now.total, now.looked or '-')
 end
 
 -- (owner, 2026-12-07, the sweep) the Weapon Skills settings are gone (Control, Mode, TP, the chosen weapon skill; the file

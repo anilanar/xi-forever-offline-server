@@ -533,6 +533,22 @@ xi.bots.casterTurn = function(bot, st, target, keep)
     end
 end
 
+-- Where one that stays back stands in a fight. (2026-11-30) the squad mates' rules (casterTurn above): its job's squad range, or
+-- the distance you chose; it stands still while a monster is on it. (2026-12-13, Discord tealeah) at a camp too, as a Classic mate:
+-- it stood on its camp spot, 2-4 yalms from the middle of the camp, whatever its Range was. After the fight it goes back there.
+xi.bots.backTurn = function(bot, st, leader, target, camp, play)
+    local keep = play.standOff and play.standOff(bot) or nil
+    if not camp and xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
+        xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...; one that holds a camp does not)
+    elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
+        BotFollow(bot:getID(), leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
+    elseif xi.bots.behindTankTurn(bot, target, keep or (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
+        -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
+    else
+        xi.bots.casterTurn(bot, st, target, keep)
+    end
+end
+
 -- (2026-11-30, Discord SprinklesAK) a bot that died with you and went to its Home Point waits there for the squad call
 -- timer (the launcher's "Squad call timer", squad_config.lua call_cooldown_min, 0-30 minutes, default 5) before it
 -- follows you again, as a dead squad mate cannot be called again at once. 0 minutes: it comes back as before.
@@ -763,6 +779,26 @@ xi.bots.toSquad = toSquad
 
 local function chat(bot, kind, text)
     BotChat(bot:getID(), kind, text)
+    if kind == 4 then
+        toSquad(bot, text)
+    end
+end
+
+-- (2026-12-13, SprinklesAK) "No squad or bot chatter" (QUIET_CHATTER, squad.lua xi.squad.quietBots) drops every line a bot
+-- says. An answer to something you asked or ordered ("can't get to Mira", "you need 400 gil for it", "k, staying here") is
+-- not chatter: without it a request that cannot be done fails without a word. Answers go out with the rule on too, through
+-- the game's own BotChat that the rule wraps (BotChatLoud, set at the first log in). With the rule off nothing changes.
+xi.bots.answer = function(botId, kind, text)
+    local say = rawget(_G, 'BotChatLoud')
+    if type(say) ~= 'function' then
+        say = BotChat
+    end
+
+    return say(botId, kind, text)
+end
+
+local function answer(bot, kind, text)
+    xi.bots.answer(bot:getID(), kind, text)
     if kind == 4 then
         toSquad(bot, text)
     end
@@ -1260,6 +1296,29 @@ xi.bots.holdForPull = function(bot, out)
     end
 end
 
+-- (2026-12-13, Discord blitz: a puller stood still for a minute, "Pulling") the seconds it has stood on one spot on its way out.
+-- Counted from where it stands, not from how near the monster is: a long way round takes it away from the monster first. Its
+-- opener and Utsusemi / Monomi do not count (p.stillAt is set anew there). At REPLAN it plans its way again, at GIVE_UP it
+-- leaves this monster alone. Each gives a log line with the spot.
+xi.bots.PULL_STILL = { move = 2, replan = 8, giveUp = 16 }
+xi.bots.pullStill = function(bot, p, mob, t)
+    local at, R = bot:getPos(), xi.bots.PULL_STILL
+    if not p.stillFrom or (at.x - p.stillFrom.x) ^ 2 + (at.z - p.stillFrom.z) ^ 2 > R.move * R.move then
+        p.stillFrom, p.stillAt, p.replanned = { x = at.x, z = at.z }, t, nil
+        return false
+    end
+
+    local still = t - p.stillAt
+    if still >= R.replan and not p.replanned then
+        p.replanned = true
+        BotStop(bot:getID()) -- (the walk below plans a new way)
+        print(string.format('[bots] pull: %s has stood still for %d s at %.1f, %.1f, %.1f, %.0f yalms from %s; planning its way again', bot:getName(),
+            still, at.x, at.y, at.z, bot:checkDistance(mob), mob:getName()))
+    end
+
+    return still >= R.giveUp
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -1324,9 +1383,11 @@ local function campPullTurn(bot, st, leader, c)
             return false
         end
 
-        -- (2026-12-12) too far round, or the camp is attacked: it gives the pull up and comes back (the rest of this turn)
+        -- (2026-12-12) too far round, or the camp is attacked: it gives the pull up and comes back (the rest of this turn).
+        -- (2026-12-13) the same when it stands still on its way
         local okS, stop = pcall(function()
-            return xi.v2.party.campPullStop and xi.v2.party.campPullStop(leader, bot, mob)
+            local stuck = not mob:isEngaged() and xi.bots.pullStill(bot, p, mob, t)
+            return xi.v2.party.campPullStop and xi.v2.party.campPullStop(leader, bot, mob, stuck)
         end)
         if okS and stop then
             st.pull = nil
@@ -1341,6 +1402,7 @@ local function campPullTurn(bot, st, leader, c)
         if not mob:isEngaged() then
             local okP, busy = pcall(xi.bots.pullPrep, bot, p)
             if okP and busy then
+                p.stillAt = t
                 return true
             end
         end
@@ -1356,7 +1418,9 @@ local function campPullTurn(bot, st, leader, c)
             p.phase = 'back'
         elseif partyPlay and partyPlay.pullOpen then
             -- (unified AI, B10) it opens as a squad mate puller: your opener for it, Provoke, a pull spell, a real ranged weapon
-            if not partyPlay.pullOpen(bot, leader, mob, p) then
+            if partyPlay.pullOpen(bot, leader, mob, p) then
+                p.stillAt = t
+            else
                 if d <= 3 then
                     BotAttack(id, mob)
                 else
@@ -2016,35 +2080,7 @@ think = function(bot, token)
                     st.attacking = BotAttack(id, target) and target:getID() or nil
                 end
 
-                if camp then
-                    local spot = campSpot(bot, st, camp) -- (at camp: casts from its spot, not next to you)
-                    local bp = bot:getPos()
-                    if type(BotFoesOn) == 'function' and BotFoesOn(id) > 0 then
-                        -- (2026-11-30) a monster on it: it stands and casts, as a squad mate does
-                        if BotIsMoving(id) then
-                            BotStop(id)
-                        end
-                    elseif type(BotCombatMoveTo) == 'function' then
-                        if not xi.bots.isCasting(bot) then
-                            BotCombatMoveTo(id, spot.x, spot.y, spot.z)
-                        end
-                    elseif (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2 > 2.5 * 2.5 and not BotIsMoving(id) then
-                        BotMoveTo(id, spot.x, spot.y, spot.z)
-                    end
-                else
-                    -- (2026-11-30) the squad mates' rules (xi.bots.casterTurn above): its job's squad range, or the mid / far
-                    -- distance set in the Bots tab (2026-11-27); it stands still while a monster is on it
-                    if xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
-                        xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...)
-                    elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
-                        BotFollow(id, leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
-                    elseif xi.bots.behindTankTurn(bot, target, (partyPlay.standOff and partyPlay.standOff(bot)) or
-                        (xi.bots.CASTER.rows[bot:getMainJob()] or xi.bots.CASTER.default)[1], false) then
-                        -- (2026-12-10) !squad position <bot> tank: behind the tank, on the line from the monster
-                    else
-                        xi.bots.casterTurn(bot, st, target, partyPlay.standOff and partyPlay.standOff(bot))
-                    end
-                end
+                xi.bots.backTurn(bot, st, leader, target, camp, partyPlay)
             else
                 -- (the attack is sent again until the server really has it engaged: a refused packet used to
                 --  leave the bot standing next to the monster, sure it was already fighting)
@@ -4133,7 +4169,7 @@ local function spellRequest(player, read)
         if target:isAlive() then
             if asked then
                 asked:timer(math.random(800, 1600), function(b)
-                    chat(b, 4, target:getID() == player:getID() and 'you are standing, nobody needs a raise' or (target:getName() .. ' is standing'))
+                    answer(b, 4, target:getID() == player:getID() and 'you are standing, nobody needs a raise' or (target:getName() .. ' is standing'))
                 end)
             end
 
@@ -4148,7 +4184,7 @@ local function spellRequest(player, read)
     then
         if asked then
             asked:timer(math.random(800, 1600), function(b)
-                chat(b, 4, spellName .. ' only works on myself')
+                answer(b, 4, spellName .. ' only works on myself')
             end)
         end
 
@@ -4163,7 +4199,7 @@ local function spellRequest(player, read)
             return false
         elseif target == nil then
             if asked or not classicHeard(player) then
-                chat(asked or bots[1], 4, 'no enemy targeted for ' .. spellName)
+                answer(asked or bots[1], 4, 'no enemy targeted for ' .. spellName)
             end
 
             return true
@@ -4198,7 +4234,7 @@ local function spellRequest(player, read)
 
             if n == 1 then
                 bot:timer(math.random(700, 1500), function(b)
-                    chat(b, 4, string.format('%s on %s', spellName, target:getName()))
+                    answer(b, 4, string.format('%s on %s', spellName, target:getName()))
                 end)
             end
         end
@@ -4236,7 +4272,7 @@ local function spellRequest(player, read)
         BotFollow(far:getID(), target, 8)
         claimForRequest(far, spellId, { target }, 10)
         far:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'on my way, ' .. spellName .. ' in a moment')
+            answer(b, 4, 'on my way, ' .. spellName .. ' in a moment')
         end)
 
         local playerId, targetId, targetName = player:getID(), target:getID(), target:getID() == player:getID() and 'you' or target:getName()
@@ -4246,7 +4282,7 @@ local function spellRequest(player, read)
             if t and b:isAlive() and t:isAlive() and b:checkDistance(t) <= 20 then
                 BotCast(b:getID(), spellId, t)
             else
-                chat(b, 4, "can't get to " .. targetName)
+                answer(b, 4, "can't get to " .. targetName)
             end
         end)
 
@@ -4263,7 +4299,7 @@ local function spellRequest(player, read)
                             recast = 'not ready yet, gimme a sec', unknown = "don't have " .. spellName })[why or 'far'] or
                 'too far away for ' .. spellName
             speaker:timer(math.random(800, 1600), function(b)
-                chat(b, 4, line)
+                answer(b, 4, line)
             end)
         end
 
@@ -4284,7 +4320,7 @@ local function spellRequest(player, read)
         if fee ~= nil then
             if player:getGil() < fee then
                 caster:timer(math.random(800, 1600), function(b)
-                    chat(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
+                    answer(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
                 end)
 
                 return true
@@ -4313,7 +4349,7 @@ local function spellRequest(player, read)
         requestLog('%s asks %s, %s: an area spell from %s (%.0f yalms from you)', player:getName(), spellName, caster:getName(),
             caster:getName(), caster:checkDistance(player))
         caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, string.format('sure, %s for everyone near me', spellName))
+            answer(b, 4, string.format('sure, %s for everyone near me', spellName))
         end)
 
         local casterId, playerId = caster:getID(), player:getID()
@@ -4350,7 +4386,7 @@ local function spellRequest(player, read)
         claimForRequest(caster, spellId, list, 6 * #list + 10)
         requestLog('%s asks %s for everyone, %s: %s', player:getName(), spellName, caster:getName(), table.concat(names, ', '))
         caster:timer(math.random(700, 1500), function(b)
-            chat(b, 4, 'sure, ' .. spellName .. ' on everyone')
+            answer(b, 4, 'sure, ' .. spellName .. ' on everyone')
         end)
 
         local okS, spell = pcall(GetSpell, spellId)
@@ -4373,7 +4409,7 @@ local function spellRequest(player, read)
     claimForRequest(caster, spellId, { target }, 20)
     requestLog('%s asks %s on %s, %s (%.0f yalms)', player:getName(), spellName, target:getName(), caster:getName(), caster:checkDistance(target))
     caster:timer(math.random(700, 1500), function(b)
-        chat(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
+        answer(b, 4, forYou and ('sure, ' .. spellName .. ' coming') or (spellName .. ' on ' .. target:getName()))
     end)
 
     local okS, spell = pcall(GetSpell, spellId)
@@ -4501,11 +4537,11 @@ local function abilityRequest(player, read)
                 after.bot = there
                 ask(n + 1)
             else
-                chat(b, 4, "can't do that right now")
+                answer(b, 4, "can't do that right now")
             end
         end)
         row.bot:timer(math.random(300, 700), function(b)
-            chat(b, 4, waits and 'ok, right after this' or 'ok')
+            answer(b, 4, waits and 'ok, right after this' or 'ok')
         end)
     end
 
@@ -4522,7 +4558,7 @@ local function abilityRequest(player, read)
     local speaker = named or (known and not read.vague and not classicHeard(player) and bots[1]) or nil
     if speaker then
         speaker:timer(math.random(800, 1600), function(b)
-            chat(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
+            answer(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
         end)
 
         return true
@@ -4555,7 +4591,7 @@ local function bodyRequest(player, text)
         canCast = requestCanCast,
         busy = xi.v2.requests.busy,
         say = function(bot, line)
-            chat(bot, 4, line)
+            answer(bot, 4, line)
         end,
         start = function(run, target)
             local caster = GetPlayerByID(run.casterId)
@@ -4638,7 +4674,7 @@ xi.bots.partyOrder = function(player, text)
 
         if speaker ~= nil then
             speaker:timer(math.random(700, 1500), function(b)
-                chat(b, 4, read.problem)
+                answer(b, 4, read.problem)
             end)
         end
 
@@ -4711,7 +4747,7 @@ xi.bots.partyOrder = function(player, text)
                                 release = b:isDead() and 'ok, see you back in town' or nil })[word]
                 if line and not (oneVoice and answered) then
                     answered = true
-                    chat(b, 4, line)
+                    answer(b, 4, line)
                 end
             end)
         end

@@ -17062,6 +17062,54 @@ void CLuaBaseEntity::removeAllGambits()
 }
 
 /************************************************************************
+ *  Function: getGambitReports()
+ *  Purpose : XI: Forever Offline (2026-12-13): what each gambit did the last time the engine looked at it, in their order.
+ *            Empty for an entity no gambit engine runs.
+ *  Example : for _, r in ipairs(trust:getGambitReports()) do print(r.id, r.reason) end
+ *  Notes   : id = what addGambit returned; reason, detail = the numbers of gambits_rule_note.h; group = the condition group
+ *            that does not hold (0 = the first; nil = none); checked, used = seconds ago (nil = never); wait = seconds of
+ *            its retry left; target = whom it was last used on. Nothing is checked again by asking.
+ ************************************************************************/
+
+auto CLuaBaseEntity::getGambitReports() -> sol::table
+{
+    auto  table      = lua.create_table();
+    auto* PContainer = gambits::ContainerOf(m_PBaseEntity);
+    if (PContainer == nullptr)
+    {
+        return table;
+    }
+
+    for (const auto& report : PContainer->RuleReports())
+    {
+        auto row      = lua.create_table();
+        row["id"]     = report.identifier;
+        row["reason"] = static_cast<uint8>(report.reason);
+        row["detail"] = static_cast<uint8>(report.detail);
+        row["wait"]   = report.waitSeconds;
+        if (report.group.has_value())
+        {
+            row["group"] = report.group.value();
+        }
+
+        if (report.checkedSeconds.has_value())
+        {
+            row["checked"] = report.checkedSeconds.value();
+        }
+
+        if (report.usedSeconds.has_value())
+        {
+            row["used"]   = report.usedSeconds.value();
+            row["target"] = report.target;
+        }
+
+        table.add(row);
+    }
+
+    return table;
+}
+
+/************************************************************************
  *  Function: setTrustTPSkillSettings(trigger, select, value)
  *  Purpose :
  *  Example : mob:setTrustTPSkillSettings(ai.tp.CLOSER_UNTIL_TP, ai.s.HIGHEST, 1500)
@@ -22188,6 +22236,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("addGambit", CLuaBaseEntity::addGambit);
     SOL_REGISTER("removeGambit", CLuaBaseEntity::removeGambit);
     SOL_REGISTER("removeAllGambits", CLuaBaseEntity::removeAllGambits);
+    SOL_REGISTER("getGambitReports", CLuaBaseEntity::getGambitReports);
     SOL_REGISTER("setTrustTPSkillSettings", CLuaBaseEntity::setTrustTPSkillSettings);
     SOL_REGISTER("setGambitsEnabled", CLuaBaseEntity::setGambitsEnabled);
     SOL_REGISTER("getGambitsEnabled", CLuaBaseEntity::getGambitsEnabled);

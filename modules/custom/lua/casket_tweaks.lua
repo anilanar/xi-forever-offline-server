@@ -118,16 +118,73 @@ end
 
 -- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
 -- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
-local function newCosmeticFor(player)
+-- (2026-12-14, Jaymz: a golden casket held an Aldo Unity shirt he already had in Wardrobe 8, and opening it gave him
+-- nothing) the piece was picked against whoever landed the killing blow, which can be a squadmate, so it is now picked
+-- against every real player in the killer's party, and checked again against whoever opens the casket.
+local isCosmetic = {}
+for _, itemId in ipairs(loot.cosmetics) do
+    isCosmetic[itemId] = true
+end
+
+local function owns(player, itemId)
+    local ok, has = pcall(function() return player:hasItem(itemId) end)
+    return ok and has
+end
+
+local function isBot(entity)
+    return type(BotIsBot) == 'function' and BotIsBot(entity:getID()) and true or false
+end
+
+-- The real players who can open the killer's casket; the killer alone in a group of bots
+local function openersOf(killer)
+    local people = {}
+    local ok, alliance = pcall(function() return killer:getAlliance() end)
+    for _, member in pairs(ok and alliance or {}) do
+        if member:getObjType() == xi.objType.PC and not isBot(member) then
+            people[#people + 1] = member
+        end
+    end
+
+    if #people == 0 then
+        people[1] = killer
+    end
+
+    return people
+end
+
+local function newCosmeticFor(players)
     local fresh = {}
     for _, itemId in ipairs(loot.cosmetics) do
-        local ok, has = pcall(function() return player:hasItem(itemId) end)
-        if not (ok and has) then
+        local ownedBy = false
+        for _, player in ipairs(players) do
+            if owns(player, itemId) then
+                ownedBy = true
+                break
+            end
+        end
+
+        if not ownedBy then
             fresh[#fresh + 1] = itemId
         end
     end
 
     return #fresh > 0 and utils.randomEntry(fresh) or nil
+end
+
+-- Swaps a costume piece the opener already owns for one they don't, or empties the slot when they own them all
+local function checkCosmeticFor(player, npc)
+    local query  = '[caskets]ITEM1'
+    local itemId = npc:getLocalVar(query)
+    if itemId == 0 or not isCosmetic[itemId] or not owns(player, itemId) then
+        return
+    end
+
+    local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
+    local swapped = newCosmeticFor({ player })
+    npc:setLocalVar(query, swapped or 0)
+    if not swapped then
+        player:printToPlayer('You already own every costume piece, so this casket holds only gil.', channel)
+    end
 end
 
 local function tweakNewCaskets(player, zone, since)
@@ -142,7 +199,7 @@ local function tweakNewCaskets(player, zone, since)
             local level  = npc:getLocalVar('[caskets]MOBLVL')
             local locked = npc:getLocalVar('[caskets]LOCKED') == 1
 
-            local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(player)
+            local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(openersOf(player))
             if cosmetic then
                 npc:setModelId(SUPER_MODEL)
                 npc:setLocalVar('[caskets]LOCKED', 0)
@@ -170,6 +227,10 @@ end)
 
 -- The casket was touched: after the game has handled it, pay out the gil the first time it is open
 m:addOverride('xi.caskets.onTrigger', function(player, npc)
+    if npc:getLocalVar('[caskets]SUPER') == 1 and player:getLeaderID() == npc:getLocalVar('[caskets]PARTYID') then
+        checkCosmeticFor(player, npc)
+    end
+
     super(player, npc)
 
     if

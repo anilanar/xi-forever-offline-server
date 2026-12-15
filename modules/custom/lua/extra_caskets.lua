@@ -140,6 +140,61 @@ local function removeCasket(npc)
     end)
 end
 
+-- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
+-- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
+-- (2026-12-14, Jaymz: a golden casket held an Aldo Unity shirt he already had in Wardrobe 8, and opening it gave him
+-- nothing) the piece was picked against whoever landed the killing blow, which can be a squadmate, so it is now picked
+-- against every real player in the killer's party, and checked again against whoever opens the casket.
+local isCosmetic = {}
+for _, itemId in ipairs(loot.cosmetics) do
+    isCosmetic[itemId] = true
+end
+
+local function owns(player, itemId)
+    local ok, has = pcall(function() return player:hasItem(itemId) end)
+    return ok and has
+end
+
+local function isBot(entity)
+    return type(BotIsBot) == 'function' and BotIsBot(entity:getID()) and true or false
+end
+
+-- The real players who can open the killer's casket; the killer alone in a group of bots
+local function openersOf(killer)
+    local people = {}
+    local ok, alliance = pcall(function() return killer:getAlliance() end)
+    for _, member in pairs(ok and alliance or {}) do
+        if member:getObjType() == xi.objType.PC and not isBot(member) then
+            people[#people + 1] = member
+        end
+    end
+
+    if #people == 0 then
+        people[1] = killer
+    end
+
+    return people
+end
+
+local function newCosmeticFor(players)
+    local fresh = {}
+    for _, itemId in ipairs(loot.cosmetics) do
+        local ownedBy = false
+        for _, player in ipairs(players) do
+            if owns(player, itemId) then
+                ownedBy = true
+                break
+            end
+        end
+
+        if not ownedBy then
+            fresh[#fresh + 1] = itemId
+        end
+    end
+
+    return #fresh > 0 and utils.randomEntry(fresh) or nil
+end
+
 local function onCasketTrigger(player, npc)
     if npc:getLocalVar('GONE') == 1 or npc:getLocalVar('OPENED') == 1 then
         return
@@ -156,6 +211,13 @@ local function onCasketTrigger(player, npc)
 
     for slot = 1, 4 do
         local itemId = npc:getLocalVar('ITEM' .. slot)
+        if itemId > 0 and isCosmetic[itemId] and owns(player, itemId) then
+            itemId = newCosmeticFor({ player }) or 0
+            if itemId == 0 then
+                player:printToPlayer('You already own every costume piece, so this casket holds only gil.', channel())
+            end
+        end
+
         if itemId > 0 then
             player:addTreasure(itemId, npc)
         end
@@ -172,20 +234,6 @@ local function onCasketTrigger(player, npc)
     end)
 end
 
--- (2026-12-01, Hasuko: "Golden caskets dropping dupe items") a super casket's costume piece is one you don't own yet
--- (Rare: you couldn't take a second one). nil when you own them all: then it is an ordinary casket.
-local function newCosmeticFor(player)
-    local fresh = {}
-    for _, itemId in ipairs(loot.cosmetics) do
-        local ok, has = pcall(function() return player:hasItem(itemId) end)
-        if not (ok and has) then
-            fresh[#fresh + 1] = itemId
-        end
-    end
-
-    return #fresh > 0 and utils.randomEntry(fresh) or nil
-end
-
 local function spawnCasket(player, x, y, z, rot, level)
     local zone = player:getZone()
     local zoneId = player:getZoneID()
@@ -194,7 +242,7 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     local model, items, gil
-    local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(player)
+    local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(openersOf(player))
     if cosmetic then
         model, items, gil = MODEL_SUPER, { cosmetic }, rollGil(level, SUPER_GIL)
     elseif math.randomFloat(0, 1) < BROWN_CHANCE then

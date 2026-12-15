@@ -2815,6 +2815,10 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadSataStackEngine", []() -> int32 { return 1; });
         // (2026-12-13) the target PARTY_FALLEN (a knocked out member for a Raise rule, squad_fallen_target.h)
         ::lua.set_function("SquadFallenEngine", []() -> int32 { return 1; });
+        // (2026-12-13) getGambitReports: what each rule did the last time the engine looked at it (gambits_rule_note.h)
+        ::lua.set_function("SquadRuleNoteEngine", []() -> int32 { return 1; });
+        // (2026-12-13) the conditions HATE_LT / HATE_GTE, ENEMY_NAMED / NOT_ENEMY_NAMED and ENEMY_MOVE (squad_enemy_name.h)
+        ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-09) the selection SQUAD_PICK: "Cure to fit" and "Remove ailment" (gambits_container.cpp SquadPickSpell)
         ::lua.set_function("SquadSmartPickEngine", []() -> int32 { return 1; });
         // (2026-12-10, Discord #suggestions) the conditions UNDER_TWO_HOUR, WEAK_TO / RESISTS_TO (squad_weakness.h), out of combat
