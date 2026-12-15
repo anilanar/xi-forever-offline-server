@@ -74,6 +74,22 @@ auto merits(uint32 bodyId, uint32 ownerId) -> bool
     charutils::BuildingCharAbilityTable(PChar);
     charutils::BuildingCharTraitsTable(PChar);
     charutils::BuildingCharWeaponSkills(PChar);
+
+    // (2026-12-14, Discord tealeah) the new Max HP and Max MP count at once, not at the next buff or change of gear. One that
+    // was full stays full: a Monk's first MP would otherwise read as 0 percent, and its party's rules look at that.
+    const bool fullHP = PChar->health.hp > 0 && PChar->health.hp >= PChar->GetMaxHP();
+    const bool fullMP = PChar->health.hp > 0 && PChar->health.mp >= PChar->GetMaxMP();
+    PChar->UpdateHealth();
+    if (fullHP)
+    {
+        PChar->addHP(PChar->GetMaxHP());
+    }
+
+    if (fullMP)
+    {
+        PChar->addMP(PChar->GetMaxMP());
+    }
+
     PChar->updatemask |= UPDATE_HP;
 
     if (ownerId != 0)

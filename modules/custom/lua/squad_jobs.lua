@@ -860,6 +860,19 @@ function J.clearJobSettings(player, mateId)
 end
 
 -- ---------------------------------------------------------------- Sneak Attack / Trick Attack under the Rule Set
+-- (2026-12-14, the owner's Thief on a Greater Manticore: the weapon skill only) near enough for Sneak / Trick Attack without
+-- the positions: 4 yalms, or as far as its swing reaches when that is more. A character stands at the enemy's hitbox + 0.8
+-- yalms (bots.cpp reserveCombatPosition): 4.0 from a monster that size, so "below 4" was never true there.
+function J.inSwingReach(mob, target)
+    local d = mob:checkDistance(target)
+    if d < 4 then
+        return true
+    end
+
+    local ok, reach = pcall(function() return mob:getMeleeRange(target) end)
+    return ok and type(reach) == 'number' and d <= reach
+end
+
 -- squadThiefTick's branch for a thief whose Rule Set uses SA/TA. The engine asks (SQUAD_SATA_REQ = the ability) when a
 -- rule decides to use one; this moves the thief (SQUAD_FLANK, the trust controller), says when the position is right
 -- (SQUAD_SATA_READY), keeps the position until the hit or weapon skill used the effect, and cancels a request that cannot
@@ -909,7 +922,7 @@ function J.thiefManaged(mob, lvl, target, now)
             -- engine picks the receiver by role: the tank, else the enemy's target, else the most enmity)
             if (req == J.SA and lvl < 15) or (req == J.TA and (lvl < 30 or tank == nil)) then
                 cancel(true)
-            elseif mob:checkDistance(target) < 4 then
+            elseif J.inSwingReach(mob, target) then
                 ready = req
             end
         elseif req == J.SA then

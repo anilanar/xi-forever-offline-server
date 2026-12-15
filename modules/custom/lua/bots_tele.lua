@@ -121,7 +121,7 @@ end
 -- a bot white mage can take this job: with "spells from scrolls" on it has to really know the spell (bought the
 -- scroll); off, it learns it when it takes the job, as before
 local function botKnows(b, d)
-    if xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn() then
+    if xi.bots and xi.bots.scrollsOn and xi.bots.scrollsOn(b) then
         local sid = spellId(d)
         return sid ~= nil and b:hasSpell(sid)
     end

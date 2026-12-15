@@ -27,6 +27,7 @@
 namespace hardcoreutils
 {
     inline const std::string ModeVar = "[HC]Mode";
+    inline const std::string ModdedVar = "[HC]Modded"; // (2026-12-14, Hurami) played with launcher mods on: no shield, for good
     inline const std::string PermaVar = "[HC]Perma"; // (2026-11-25) a Randomized character made with permadeath
 
     inline auto cleanMode(int32 value) -> int32
@@ -216,6 +217,13 @@ namespace hardcoreutils
         const bool perma = marks.mode == 4 && PChar->getCharVar(PermaVar) == 1;
         marks.recruit    = marks.mode == 4 && !perma;
         marks.away       = perma;
+        // (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
+        // character that was played with a launcher mod on (launcher_mods.py, hardcore.lua) keeps its mode and rules,
+        // but shows none of the four shields (nor the permadeath one) from then on
+        if (marks.mode != 0 && PChar->getCharVar(ModdedVar) > 0)
+        {
+            marks.pol = marks.trial = marks.mentor = marks.recruit = marks.away = false;
+        }
         return marks;
     }
 

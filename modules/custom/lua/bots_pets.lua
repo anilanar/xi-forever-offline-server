@@ -234,7 +234,7 @@ local function avatarHas(bot)
     if
         xi.bots and
         xi.bots.scrollsOn and
-        xi.bots.scrollsOn() and
+        xi.bots.scrollsOn(bot) and -- (2026-12-14: a squad mate's own player's rule)
         xi.magic and
         type(xi.magic.spell) == 'table'
     then
@@ -499,6 +499,7 @@ local function nextManeuver(bot, puppet, element)
 
     return nil
 end
+Pets.nextManeuver = nextManeuver -- (player_pets.lua: your own character's Maneuver rules)
 
 Pets.REWARD_LEVEL = 12
 

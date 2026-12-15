@@ -22,6 +22,7 @@ local function char(id, base)
     function c:inMogHouse() return self.flags.mog == true end
     function c:isDead() return self.flags.dead == true end
     function c:isEngaged() return self.flags.engaged == true end
+    function c:getTarget() return self.mob end
     function c:isInEvent() return self.flags.event == true end
     function c:hasStatusEffect(e) return e == 252 and self.flags.mounted == true end
     function c:getBaseSpeed() return self.base end
@@ -120,14 +121,16 @@ local function seconds(n) for _ = 1, n do clock = clock + 1; P.tick(a, st, you, 
 moving = false
 ledge(5, 6); seconds(4)
 check(a.x == 94 and a.y == 0, 'on the ledge for a few seconds: it waits')
-seconds(1)
+seconds(2)
 check(a.y == 5 and a.x > 94, 'still there: put behind you, below the ledge')
 a.x, a.y = 94, 0; seconds(10)
 check(a.y == 0, 'once per place: it is not fetched again and again')
 you.x = 110; seconds(5)
 check(a.y == 5, 'you went on: again')
 you.x = 100
-ledge(5, 6); moving = true; seconds(10)
+ledge(5, 6); moving = true
+for _ = 1, 10 do a.z = a.z + 3; seconds(1) end
+a.z = you.z
 check(a.y == 0, 'it is on its way round: left alone')
 moving = false
 ledge(5, 6); clear = true; seconds(10)
@@ -135,10 +138,63 @@ check(a.y == 0, 'a slope (a straight way between you): its place in the line')
 clear = false
 ledge(1, 12); seconds(10)
 check(a.x == 88, 'the same level: its place in the line, also round a corner')
-ledge(0, 22); seconds(5)
+ledge(0, 22); seconds(6)
 check(a.x > 94, 'standing still 22 yalms behind: put behind you')
-ledge(5, 6); you.flags.engaged = true; seconds(10); you.flags.engaged = nil
-check(a.y == 0, 'not while you fight')
+
+-- (2026-12-14, Discord Quaiton) in a fight too
+local mob = char(9, 60)
+local function fights(dy, mobY) ledge(dy, 6); you.flags.engaged, a.flags.engaged, a.mob = true, true, mob; mob.x, mob.y = 102, mobY end
+ledge(5, 6); you.flags.engaged = true; seconds(6)
+check(a.y == 5, 'you fight below and it has not joined: put behind you')
+fights(5, 5); seconds(6)
+check(a.y == 5, 'it cannot get down to its monster: put behind you')
+fights(5, 0); seconds(10)
+check(a.y == 0, 'its monster is up there with it: it fights on')
+fights(0, 5); seconds(10)
+check(a.x == 94, 'on your level, the monster above: left alone')
+fights(5, 5); casting = true; seconds(10); casting = false
+check(a.y == 0, 'not while it casts')
+you.flags.engaged, a.flags.engaged, a.mob = nil, nil, nil
+-- at an edge its route starts over again and again: "moving", but on the spot
+ledge(5, 6); moving = true; seconds(6); moving = false
+check(a.y == 5, 'moving on the spot counts as standing still')
+-- the same place again, after a while
+a.x, a.y = 94, 0; seconds(10)
+check(a.y == 0, 'not again at once')
+seconds(12)
+check(a.y == 5, 'but again after a while')
+
+-- the real map test (nav_guard.lua): upper floor up to x = 0, the lower one H yalms further down, no map 0.4 yalms from the edge
+local NG = assert(loadfile(ROOT .. '/modules/custom/lua/nav_guard.lua'))()
+local function floors(height) -- height(x) -> y, or nil where there is no map
+    local z = { isNavigablePoint = function(_, p) local y = height(p.x); return y ~= nil and math.abs(p.y - y) <= 1 end }
+    function z:findClosestNavPoint(p)
+        local best, bd
+        for x = p.x - 6, p.x + 6, 0.1 do
+            local y = height(x)
+            if y then
+                local d = (x - p.x) ^ 2 + (y - p.y) ^ 2
+                if not bd or d < bd then best, bd = { x = x, y = y, z = p.z }, d end
+            end
+        end
+        return best
+    end
+    return z
+end
+for _, H in ipairs({ 2, 3, 4, 5, 8, -3 }) do
+    local z = floors(function(x) if math.abs(x) < 0.4 then return nil end return x < 0 and 0 or H end)
+    for _, at in ipairs({ { -0.5, 6 }, { -3, 3 }, { -5, 5 }, { -1, 10 } }) do
+        check(NG.walkClear(z, { x = at[1], y = 0, z = 0 }, { x = at[2], y = H, z = 0 }) == false, 'a drop of ' .. H .. ' from ' .. at[1] .. ' to ' .. at[2] .. ' is seen')
+    end
+end
+for _, slope in ipairs({ 0.2, 0.5, 1 }) do
+    local z = floors(function(x) return x * slope end)
+    check(NG.walkClear(z, { x = -5, y = -5 * slope, z = 0 }, { x = 5, y = 5 * slope, z = 0 }) == true, 'a slope of ' .. slope .. ' is a way')
+end
+local stairs = floors(function(x) return math.floor(x) * 0.5 end)
+check(NG.walkClear(stairs, { x = -5, y = -2.5, z = 0 }, { x = 5, y = 2.5, z = 0 }) == true, 'stairs are a way')
+local none = { isNavigablePoint = function() return true end, findClosestNavPoint = function() return nil end }
+check(NG.walkClear(none, { x = 0, y = 0, z = 0 }, { x = 5, y = 5, z = 0 }) == nil, 'an area without a walking map: cannot be told')
 
 io.write(string.format('test_v2_pace: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

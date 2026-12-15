@@ -21,7 +21,7 @@ xi = {
     mod = { MND = 1, VIT = 2, CURE_POTENCY = 3, CURE_POTENCY_II = 4, CURE_POTENCY_RCVD = 5 },
     skill = { HEALING_MAGIC = 33 },
     effect = { DIVINE_SEAL = 78, PETRIFICATION = 7, SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193, SILENCE = 6, PARALYSIS = 4, DOOM = 15,
-               CURSE_I = 9, CURSE_II = 20, BANE = 30, BLINDNESS = 5, POISON = 3, DISEASE = 8, PLAGUE = 31,
+               ADDENDUM_WHITE = 401, ENLIGHTENMENT = 416, CURSE_I = 9, CURSE_II = 20, BANE = 30, BLINDNESS = 5, POISON = 3, DISEASE = 8, PLAGUE = 31,
                -- (2026-12-10) the effects of the Erase action
                SLOW = 13, BIND = 11, WEIGHT = 12, ELEGY = 194, ADDLE = 21, NOCTURNE = 223, MAX_HP_DOWN = 144, MAX_MP_DOWN = 145,
                MAX_TP_DOWN = 189, BIO = 135, DIA = 134, REQUIEM = 192, BURN = 128, FROST = 129, CHOKE = 130, RASP = 131, SHOCK = 132,
@@ -34,6 +34,7 @@ xi = {
     settings = { main = { CURE_POWER = 1, USE_OLD_CURE_FORMULA = false } },
     weaponskill = { RAGING_AXE = 34, SMASH_AXE = 33, GALE_AXE = 35, TACHI_ENPI = 144, TACHI_GEKKO = 149, TACHI_YUKIKAZE = 148 },
     objType = { PC = 1 },
+    job = { SCH = 20 },
 }
 
 local function entity(t)
@@ -254,6 +255,47 @@ do
     check(S.spell(broken, t, arg, 1) == 0, 'an error inside is caught: 0 (the rule does not act)')
 end
 
+-- ---------------------------------------------------------------- what the caster has (2026-12-14, Discord Syfin)
+section('Only spells the caster has')
+do
+    -- job -> level, as data/spells.yaml (WHM 3, RDM 5, PLD 7, SCH 20)
+    local levels = { [1] = { [3] = 1, [5] = 3, [7] = 5, [20] = 5 }, [2] = { [3] = 11, [5] = 14, [7] = 17, [20] = 17 },
+        [3] = { [3] = 21, [5] = 26, [7] = 30, [20] = 30 }, [4] = { [3] = 41, [5] = 48, [7] = 55, [20] = 55 }, [5] = { [3] = 61 },
+        [6] = { [3] = 80 }, [14] = { [3] = 6, [20] = 10 }, [15] = { [3] = 9, [20] = 12 }, [143] = { [3] = 32, [20] = 39 } }
+    GetSpell = function(id) return { getLevel = function(_, job) return (levels[id] or {})[job] or 0 end } end
+    local function healer(main, mlvl, sub, slvl, unlearned)
+        local e = entity({ id = 70, stats = { [1] = 80, [2] = 60 }, skill = 200 })
+        function e:getObjType() return unlearned and 1 or 2 end
+        function e:hasSpell(id) assert(unlearned, 'a Trust has no list') return not unlearned[id] end
+        function e:getMainJob() return main end
+        function e:getMainLvl() return mlvl end
+        function e:getSubJob() return sub end
+        function e:getSubLvl() return slvl end
+        return e
+    end
+    local t = entity({ id = 71, hp = 32, maxhp = 1205 })
+    local function list(caster, arg)
+        local out = {}
+        for n = 1, 12 do out[#out + 1] = S.spell(caster, t, arg, n) ~= 0 and S.spell(caster, t, arg, n) or nil end
+        return table.concat(out, ' ')
+    end
+    local fit, all = S.arg(S.KIND.CUREFIT, 0), S.arg(S.KIND.CLEANSE, S.MASK_ALL)
+    check(list(healer(5, 75, 4, 37, {}), fit) == '4 3 2 1', '32 of 1205 HP, a Red Mage: Cure IV, not VI')
+    check(list(healer(3, 75, 4, 37, {}), fit) == '5 4 3 2 1', 'a White Mage 75: Cure V')
+    check(list(healer(3, 60, 4, 30, {}), fit) == '4 3 2 1', 'a White Mage 60: Cure IV')
+    check(list(healer(3, 75, 4, 37, { [5] = true }), fit) == '4 3 2 1', 'Cure V not learned: Cure IV')
+    check(list(healer(5, 75, 4, 37), fit) == '4 3 2 1', 'a Trust: by its level, no list is asked')
+    check(list(healer(1, 75, 3, 37, {}), fit) == '3 2 1', 'support job White Mage 37: Cure III')
+    check(list(healer(1, 75, 4, 37, {}), fit) == '', 'no healer: nothing')
+    t.effects = { [4] = true, [3] = true }
+    check(list(healer(3, 8, 4, 4, {}), all) == '14', 'Remove ailment without Paralyna: the next one it can, Poisona')
+    local sch = healer(20, 75, 5, 37, {})
+    check(list(sch, all) == '' and list(sch, fit) == '4 3 2 1', 'a Scholar without Addendum: White: cures only')
+    sch.effects[401] = true
+    check(list(sch, all) == '15 14', 'with it: Paralyna, Poisona')
+    GetSpell = nil
+end
+
 -- ---------------------------------------------------------------- preferred weapon skills
 section('Preferred weapon skills: stored per mate and job, checked, put on the mate')
 do
@@ -303,7 +345,7 @@ do
     check(gh:find('SQUAD_PICK          = 21,', 1, true) ~= nil, 'G_SELECT::SQUAD_PICK = 21')
     check(gc:find('return SquadPickSpell(resolvedTarget, action.select_arg);', 1, true) ~= nil
         and gc:find('luautils::callGlobal<uint32>("xi.squad.smartSpell", POwner, target, arg, n)', 1, true) ~= nil
-        and gc:find('Spells()->GetAvailable(static_cast<SpellID>(id))', 1, true) ~= nil,
+        and gc:find('Spells()->GetAvailable(static_cast<xi::Spell>(id))', 1, true) ~= nil,
         'the engine asks xi.squad.smartSpell for candidates and takes the first it can cast')
     local gl = readAll(ROOT .. '/scripts/globals/gambits.lua') or ''
     check(gl:find('SQUAD_PICK          = 21,', 1, true) ~= nil, 'gambits.lua: ai.s.SQUAD_PICK = 21')

@@ -25,6 +25,7 @@
 
 #include "map/ai/helpers/gambits_sata.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
@@ -671,4 +672,124 @@ TEST_CASE("AttackPauseOver: the swings come back with the weapon skill, and alwa
     CHECK(AttackPauseOver(true, true, true));         // whatever happened: never longer than the limit
     // two abilities (2 s each), the ticks between and after them (WsLatencyMs each) and a tick to spare fit in the limit
     CHECK(AttackPauseMs >= 2 * (AnimationMs + gambits::sata::WsLatencyMs) + TickMs);
+}
+
+// ---------------------------------------------------------------- (2026-12-14, Discord Jaymz) weapon skills by rules
+TEST_CASE("RuleCloseWaits: the close waits for the ability its rule asked for, while there is time", "[gambits][sata]")
+{
+    using gambits::sata::RuleCloseWaits;
+    CHECK(RuleCloseWaits(true, true, false, 3000, 10000, 2000));
+    CHECK(RuleCloseWaits(true, true, false, 5200, 10000, 2000));
+    CHECK_FALSE(RuleCloseWaits(true, true, false, 5201, 10000, 2000));  // no room left: it closes alone
+    CHECK_FALSE(RuleCloseWaits(false, true, false, 4000, 10000, 2000)); // the weapon skill settings: as before
+    CHECK_FALSE(RuleCloseWaits(true, false, false, 4000, 10000, 2000)); // nothing asked for (on recast, no rule)
+    CHECK_FALSE(RuleCloseWaits(true, true, true, 4000, 10000, 2000));   // the squad could not place it
+    CHECK_FALSE(RuleCloseWaits(true, true, false, 2999, 10000, 2000));  // no window yet
+}
+
+TEST_CASE("RuleClosePassDue: one pass at once when the window opens", "[gambits][sata]")
+{
+    using gambits::sata::RuleClosePassDue;
+    CHECK(RuleClosePassDue(true, false, 1000, 3001, 10000));
+    CHECK_FALSE(RuleClosePassDue(true, true, 1000, 3001, 10000));   // it had that pass
+    CHECK_FALSE(RuleClosePassDue(false, false, 1000, 3001, 10000)); // no paired rule
+    CHECK_FALSE(RuleClosePassDue(true, false, 999, 3001, 10000));   // no weapon skill TP
+    CHECK_FALSE(RuleClosePassDue(true, false, 1000, 3000, 10000));  // not open yet
+    CHECK_FALSE(RuleClosePassDue(true, false, 1000, 10000, 10000)); // over
+}
+
+TEST_CASE("StackLeavesClose: both abilities before a close only when the close still lands", "[gambits][sata]")
+{
+    using gambits::sata::StackLeavesClose;
+    CHECK(StackLeavesClose(true, 5200, 10000, 2000));
+    CHECK_FALSE(StackLeavesClose(true, 5201, 10000, 2000));
+    CHECK_FALSE(StackLeavesClose(false, 4000, 10000, 2000)); // the weapon skill settings: one ability, as before
+}
+
+TEST_CASE("Sequence: by rules, the close always lands in the window, with the ability when it can be used in time", "[gambits][sata]")
+{
+    using namespace gambits::sata;
+    constexpr int64_t Effect = 10000;
+    constexpr int64_t Anim   = 2000;
+    for (int64_t phase = 0; phase < TickMs; phase += 50) // where the ticks fall against the opening
+    {
+        for (int64_t ready = 0; ready <= 12000; ready += 200) // the squad has the thief in position from here
+        {
+            int64_t usedAt   = -1;
+            int64_t closedAt = -1;
+            bool    asked    = false;
+            bool    passed   = false;
+            int64_t heldAt   = -1;
+            for (int64_t t = phase; t < Effect && closedAt < 0; t += TickMs)
+            {
+                if (usedAt >= 0)
+                {
+                    closedAt = t > usedAt + Anim && t > CloseWindowDelayMs ? t : -1;
+                    continue;
+                }
+
+                const auto step = CloserSaStep(t, Effect, Anim);
+                if (UseWhenReady(asked, t >= ready, true, false, false, false, false, step))
+                {
+                    usedAt = t;
+                    continue;
+                }
+
+                const bool due = (heldAt >= 0 && t >= heldAt) || RuleClosePassDue(true, passed, 1000, t, Effect);
+                if (!due)
+                {
+                    continue;
+                }
+
+                heldAt = -1;
+                passed = true;
+                asked  = step != CloseSa::TooLate;
+                if (RuleCloseWaits(true, asked, false, t, Effect, Anim))
+                {
+                    heldAt = t + RuleHoldPassMs;
+                    continue;
+                }
+
+                closedAt = t;
+            }
+
+            REQUIRE(closedAt > CloseWindowDelayMs);
+            REQUIRE(closedAt <= Effect - CloseSafetyMarginMs);
+            if (ready <= 4800)
+            {
+                REQUIRE(usedAt >= 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("A position-free Sneak/Trick Attack reaches as far as the swing, on large monsters too")
+{
+    using gambits::sata::InSwingReach;
+    REQUIRE(InSwingReach(3.9f, 3.0f));        // a small monster: 4 yalms, as before
+    REQUIRE_FALSE(InSwingReach(4.0f, 3.2f));
+    REQUIRE(InSwingReach(4.0f, 5.2f));        // Greater Manticore (hitbox 3.2): where a character stands
+    REQUIRE(InSwingReach(8.8f, 10.0f));       // hitbox 8
+    REQUIRE_FALSE(InSwingReach(5.3f, 5.2f));  // too far to swing
+    for (int hitbox = 0; hitbox <= 100; ++hitbox)
+    {
+        const float size  = static_cast<float>(hitbox) / 10.0f;
+        const float stand = std::max(1.8f, size + 0.8f); // bots.cpp reserveCombatPosition
+        REQUIRE(InSwingReach(stand, size + 2.0f));
+    }
+}
+
+TEST_CASE("The second of Sneak/Trick Attack: sooner than the animation for a character, never at once")
+{
+    using gambits::sata::StackDue;
+    using gambits::sata::StackMinGapMs;
+
+    REQUIRE_FALSE(StackDue(true, true, true, true, 0));
+    REQUIRE_FALSE(StackDue(true, true, true, true, 400)); // the tick after it acted: too fast
+    REQUIRE_FALSE(StackDue(true, true, true, true, StackMinGapMs - 1));
+    REQUIRE(StackDue(true, true, true, true, 800));
+    REQUIRE_FALSE(StackDue(false, true, true, true, 800)); // a Trust waits for the animation, as before
+    REQUIRE_FALSE(StackDue(true, false, true, true, 800)); // another ability
+    REQUIRE_FALSE(StackDue(true, true, false, true, 800)); // it has not acted yet
+    REQUIRE_FALSE(StackDue(true, true, true, false, 800)); // paralyzed, or used up
 }

@@ -35,7 +35,8 @@ G.kinds =
                CURE_POTENCY = 3, FASTCAST = 2, CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, MACC = 0.3, ENMITY = -0.8,
                SPELLINTERRUPT = 0.2 },
     nuker  = { INT = 1.0, MP = 0.15, MND = 0.2, MATT = 2.5, MACC = 1.5, ELEM = 0.6, DARK = 0.3, ENFEEBLE = 0.2, FASTCAST = 2,
-               CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, ENMITY = -0.5, SPELLINTERRUPT = 0.2 },
+               CONSERVE_MP = 0.5, REFRESH = 12, MPHEAL = 0.5, ENMITY = -0.2, SPELLINTERRUPT = 0.2 },
+               -- (2026-12-15, Discord Jaymz) a nuker's enmity counts less than its INT: Baron's Chapeau (+2 INT, +2 enmity) beats a Silver Hairpin at 20
     ranged = { AGI = 1.0, STR = 0.6, DEX = 0.2, RACC = 0.8, RATT = 0.5, ACC = 0.2, ATT = 0.1, STORETP = 1, ENMITY = -0.3,
                RAPID_SHOT = 1, weapon = 4, ranged = 12, ammo = 0.6 },
     singer = { CHR = 1.0, SINGING = 0.8, STRING = 0.8, WIND = 0.8, MACC = 0.8, ALL_SONGS_EFFECT = 8, MP = 0.02, DEX = 0.2,

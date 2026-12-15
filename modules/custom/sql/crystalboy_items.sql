@@ -24,6 +24,10 @@ REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8109,'dragonland5',1,0,0,0,0,0,0,0);
 REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8110,0,'duel_recollection','duel_recollection','Duel Recollection',5,1,63040,0,0);
 REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8110,'duel_recollection',1,0,0,0,0,0,0,0);
+REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8111,0,'moogle_recollection','moogle_recollection','Moogle Recollection',5,1,63040,0,0);
+REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8111,'moogle_recollection',1,0,0,0,0,0,0,0);
+REPLACE INTO `item_basic` (`itemid`,`subid`,`name`,`sortname`,`name_jp`,`type`,`stackSize`,`flags`,`aH`,`BaseSell`) VALUES (8112,0,'folk_recollection','folk_recollection','Folk Recollection',5,1,63040,0,0);
+REPLACE INTO `item_usable` (`itemid`,`name`,`validTargets`,`activation`,`animation`,`animationTime`,`maxCharges`,`useDelay`,`reuseDelay`,`aoe`) VALUES (8112,'folk_recollection',1,0,0,0,0,0,0,0);
 
 -- Anniversary Ring: not Rare, so Recollection rewards can give more than one
 UPDATE `item_basic` SET `flags` = `flags` & ~32768 WHERE `itemid` = 15793;

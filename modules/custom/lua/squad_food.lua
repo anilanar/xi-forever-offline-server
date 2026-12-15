@@ -56,7 +56,7 @@ food.foods =
     ['melon_pie'] = { name = "Melon Pie", id = 4421, duration = 1800, kind = 'mage', price = 500, mods = { { 'FOOD_MP', 25 }, { 'AGI', -1 }, { 'INT', 4 } } },
     ['mushroom_crepe'] = { name = "Mushroom Crepe", id = 5773, duration = 1800, kind = 'healer', price = 2000, mods = { { 'MND', 2 }, { 'FOOD_MPP', 10 }, { 'FOOD_MP_CAP', 30 }, { 'MACC', 10 }, { 'MDEF', 5 } } }, -- no auction price
     ['nopales_salad'] = { name = "Nopales Salad", id = 5701, duration = 10800, kind = 'ranged', price = 3000, mods = { { 'STR', 1 }, { 'AGI', 6 }, { 'RACC', 20 }, { 'RATT', 10 } } }, -- no auction price
-    ['pear_crepe'] = { name = "Pear Crepe", id = 5777, duration = 1800, kind = 'healer', price = 2000, mods = { { 'INT', 2 }, { 'FOOD_MACCP', 20 }, { 'FOOD_MACC_CAP', 45 }, { 'MDEF', 1 }, { 'MPHEAL', 2 } } }, -- no auction price
+    ['pear_crepe'] = { name = "Pear Crepe", id = 5777, duration = 1800, kind = 'mage', price = 2000, mods = { { 'INT', 2 }, { 'FOOD_MACCP', 20 }, { 'FOOD_MACC_CAP', 45 }, { 'MDEF', 1 }, { 'MPHEAL', 2 } } }, -- no auction price
     ['piece_of_cascade_candy'] = { name = "Piece of Cascade Candy", id = 5942, duration = 1800, kind = 'healer', price = 1000, mods = { { 'MND', 4 }, { 'CHR', 4 } } }, -- no auction price
     ['plate_of_bream_sushi'] = { name = "Bream Sushi", id = 5176, duration = 1800, kind = 'attack', price = 1200, mods = { { 'DEX', 6 }, { 'VIT', 5 }, { 'FOOD_ACCP', 16 }, { 'FOOD_ACC_CAP', 76 }, { 'FOOD_RACCP', 16 }, { 'FOOD_RACC_CAP', 76 }, { 'SLEEPRES', 1 } } },
     ['plate_of_crab_sushi'] = { name = "Crab Sushi", id = 5721, duration = 1800, kind = 'tank', price = 2000, mods = { { 'VIT', 1 }, { 'DEF', 10 }, { 'FOOD_ACCP', 13 }, { 'FOOD_ACC_CAP', 64 }, { 'SLEEPRES', 1 } } }, -- no auction price
@@ -66,6 +66,8 @@ food.foods =
     ['pumpkin_pie'] = { name = "Pumpkin Pie", id = 4446, duration = 1800, kind = 'mage', price = 800, mods = { { 'FOOD_MP', 40 }, { 'AGI', -1 }, { 'INT', 3 }, { 'CHR', -2 } } },
     ['rice_dumpling'] = { name = "Rice Dumpling", id = 4271, duration = 1800, kind = 'attack', price = 690, mods = { { 'FOOD_HP', 17 }, { 'STR', 3 }, { 'VIT', 2 }, { 'AGI', 1 }, { 'FOOD_ATTP', 20 }, { 'FOOD_ATT_CAP', 45 }, { 'FOOD_RATTP', 30 }, { 'FOOD_RATT_CAP', 45 }, { 'HPHEAL', 2 }, { 'MPHEAL', 2 }, { 'ACC', 5 }, { 'PARALYZERES', 4 } } },
     ['roast_pipira'] = { name = "Roast Pipira", id = 4538, duration = 1800, kind = 'ranged', price = 300, mods = { { 'DEX', 3 }, { 'MND', -1 }, { 'FOOD_ATTP', 14 }, { 'FOOD_ATT_CAP', 75 }, { 'FOOD_RATTP', 14 }, { 'FOOD_RATT_CAP', 75 } } },
+    -- (2026-12-15, Discord Jaymz) MND, MP and less enmity: a healer's food (Pear Crepe, INT and magic accuracy, is a mage's)
+    ['roast_mushroom'] = { name = "Roast Mushroom", id = 4410, duration = 1800, kind = 'healer', price = 300, mods = { { 'FOOD_MP', 10 }, { 'STR', -1 }, { 'MND', 3 }, { 'ENMITY', -1 }, { 'MPHEAL', 2 } } }, -- no auction price
     ['rolanberry_pie'] = { name = "Rolanberry Pie", id = 4414, duration = 1800, kind = 'mage', price = 1000, mods = { { 'FOOD_MP', 50 }, { 'AGI', -1 }, { 'INT', 2 } } },
     ['serving_of_bavarois'] = { name = "Serving of Bavarois", id = 5729, duration = 10800, kind = 'mage', price = 2000, mods = { { 'FOOD_HP', 20 }, { 'INT', 3 }, { 'HPHEAL', 3 } } }, -- no auction price
     ['serving_of_bison_steak'] = { name = "Bison Steak", id = 5142, duration = 10800, kind = 'attack', price = 7000, mods = { { 'STR', 6 }, { 'AGI', 1 }, { 'INT', -3 }, { 'FOOD_ATTP', 18 }, { 'FOOD_ATT_CAP', 90 }, { 'FOOD_RATTP', 18 }, { 'FOOD_RATT_CAP', 90 }, { 'LIZARD_KILLER', 5 } } },

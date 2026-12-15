@@ -56,7 +56,7 @@ do
 end
 
 -- (alone on the line these are talk when nobody can do them: "ready?", "break?")
-local VAGUE    = set('ready rage roar rush gauge focus hide dodge boost fight leave stay heel sic steal release retreat repair reward run cover charge ' ..
+local VAGUE    = set('ready rage roar rush gauge focus hide dodge boost fight leave stay heel sic release retreat repair reward run cover charge ' ..
     'break burst burn freeze choke drown death flash fire water light holy virus curse flood quake foil drain')
 local NO_SPELL = 896 -- spell ids from here on are Trusts ("Prishe" in party chat is a name)
 

@@ -173,6 +173,16 @@ xi.bots.thiefTurn = function(bot, target, leader)
     local tank = target:getTarget()
     -- (the server's own test, battleutils::IsSquadPositionFree: the setting, and the bot plays by the squad's rules)
     local free = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1 and bot:playsBySquadRules()
+    local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
+
+    -- (2026-12-14) near enough to use them: 4 yalms, or its swing's reach on a large monster (J.inSwingReach)
+    local function near()
+        if free and okJ and type(J) == 'table' and type(J.inSwingReach) == 'function' then
+            return J.inSwingReach(bot, target)
+        end
+
+        return bot:checkDistance(target) < 4
+    end
 
     -- (2026-12-06, parity audit gap 2) a Rule Set that uses Sneak / Trick Attack: the squad's managed thief (squad_jobs.lua
     -- J.thiefManaged, as for a squad mate thief): the engine asks for the ability, this moves the bot and says when it stands
@@ -191,7 +201,6 @@ xi.bots.thiefTurn = function(bot, target, leader)
             end
         end
 
-        local okJ, J = pcall(require, 'modules/custom/lua/squad_jobs')
         local okF, flank = false, 0
         if okJ and type(J) == 'table' and type(J.thiefManaged) == 'function' then
             okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time())
@@ -233,7 +242,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
     if not tanking and (bot:hasStatusEffect(xi.effect.SNEAK_ATTACK) or saReady) then
         -- (the position-free setting: Sneak Attack works from any side, so no walking behind it)
         if free or (bot:isBehind(target) and bot:checkDistance(target) < 3.5) then
-            if bot:checkDistance(target) < 4 then
+            if near() then
                 use = (saReady and not bot:hasStatusEffect(xi.effect.SNEAK_ATTACK)) and xi.jobAbility.SNEAK_ATTACK or nil
             end
         else
@@ -249,7 +258,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
         if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
             spot = want
         elseif
-            taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and bot:checkDistance(target) < 4
+            taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and near()
         then
             use = xi.jobAbility.TRICK_ATTACK
         end
@@ -538,7 +547,9 @@ end
 -- it stood on its camp spot, 2-4 yalms from the middle of the camp, whatever its Range was. After the fight it goes back there.
 xi.bots.backTurn = function(bot, st, leader, target, camp, play)
     local keep = play.standOff and play.standOff(bot) or nil
-    if not camp and xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
+    if (st.requestWalk or 0) > os.time() then
+        -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+    elseif not camp and xi.bots.steppingIn(bot) and not xi.bots.isCasting(bot) then
         xi.bots.stepIn(bot, leader) -- (stepping in for an area spell of its own: Protectra ...; one that holds a camp does not)
     elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
         BotFollow(bot:getID(), leader, 2.5) -- (unified gambits: !squad position <bot> withyou)
@@ -1240,10 +1251,11 @@ local function campPullOver(leader, mob, wait)
     end
 end
 
--- (2026-12-12) a puller with Ninja as main or support job puts up Utsusemi: Ichi and Monomi: Ichi (Sneak) before it runs out,
--- as a squad mate puller does: each only when it knows it, it is ready and the effect is not on. One try of each a pull (no
+-- (2026-12-12) a puller with Ninja as main or support job puts up Utsusemi: Ichi before it runs out, as a squad mate puller
+-- does: only when it knows it, it is ready and the effect is not on. (2026-12-14, Discord Syfin; the owner) Not Monomi: Ichi any
+-- more: Sneak is gone after each fight, so it cost a cast before nearly every pull. One try of each a pull (no
 -- tools, or interrupted: it goes without), and never longer than 12 seconds in all. True while it is at it.
-xi.bots.PULL_BUFFS = { { spell = 338, level = 12, effect = 'COPY_IMAGE' }, { spell = 318, level = 25, effect = 'SNEAK' } }
+xi.bots.PULL_BUFFS = { { spell = 338, level = 12, effect = 'COPY_IMAGE' } }
 xi.bots.pullPrep = function(bot, p)
     local t = os.time()
     p.prepTill = p.prepTill or t + 12
@@ -1285,7 +1297,7 @@ end
 
 -- (2026-12-12, Discord Robbie: a Bard puller stopped to sing on its way back) while it is out on a pull its own gambit rules
 -- wait, as a squad mate puller's do on the way back: gambit_char_controller.cpp runs none while GAMBIT_PULLING lies ahead.
--- Its opener, Utsusemi and Monomi are the pull's own and go on. Set every turn of the pull, so a pull that just stops being
+-- Its opener and Utsusemi are the pull's own and go on. Set every turn of the pull, so a pull that just stops being
 -- played (it left the party, changed area) holds its rules at most these few seconds.
 xi.bots.PULL_HOLD = 3
 xi.bots.holdForPull = function(bot, out)
@@ -1298,7 +1310,7 @@ end
 
 -- (2026-12-13, Discord blitz: a puller stood still for a minute, "Pulling") the seconds it has stood on one spot on its way out.
 -- Counted from where it stands, not from how near the monster is: a long way round takes it away from the monster first. Its
--- opener and Utsusemi / Monomi do not count (p.stillAt is set anew there). At REPLAN it plans its way again, at GIVE_UP it
+-- opener and Utsusemi do not count (p.stillAt is set anew there). At REPLAN it plans its way again, at GIVE_UP it
 -- leaves this monster alone. Each gives a log line with the spot.
 xi.bots.PULL_STILL = { move = 2, replan = 8, giveUp = 16 }
 xi.bots.pullStill = function(bot, p, mob, t)
@@ -1414,7 +1426,8 @@ local function campPullTurn(bot, st, leader, c)
         end)
 
         if mob:isEngaged() then
-            BotAttackOff(id)
+            -- (2026-12-14, Discord Jaymz: "brd puller stands still to long after Elegy") it turns for the camp on this same turn
+            -- (below), not a second later
             p.phase = 'back'
         elseif partyPlay and partyPlay.pullOpen then
             -- (unified AI, B10) it opens as a squad mate puller: your opener for it, Provoke, a pull spell, a real ranged weapon
@@ -1443,7 +1456,9 @@ local function campPullTurn(bot, st, leader, c)
             BotFollow(id, mob, 2)
         end
 
-        return true
+        if p.phase ~= 'back' then
+            return true
+        end
     end
 
     -- back to camp with it on its tail (or too hurt: it drops the pull and runs)
@@ -2091,7 +2106,9 @@ think = function(bot, token)
                 end
 
                 -- (unified gambits) !squad position <bot> withyou: it fights from your side, not by the monster (as a squad mate)
-                if bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
+                if (st.requestWalk or 0) > os.time() then
+                    -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+                elseif bot:getLocalVar('SQUAD_POSITION') == 3 and bot:getGambitsEnabled() then
                     BotFollow(id, leader, 2.5)
                 elseif xi.bots.behindTankTurn(bot, target, MELEE_STOP, true) then
                     -- (2026-12-10) !squad position <bot> tank: at the tank's side, so the monster does not turn for it
@@ -2191,7 +2208,9 @@ think = function(bot, token)
                 BotHeal(id, false)
             end
 
-            if camp then
+            if (st.requestWalk or 0) > os.time() then
+                -- (2026-12-14) it walks to the enemy of an ability you asked for (abilityRequest)
+            elseif camp then
                 -- holding camp: back to its spot, then rest there when low (the camp rest switch)
                 local spot = campSpot(bot, st, camp)
                 local bp = bot:getPos()
@@ -4475,6 +4494,40 @@ local function abilityRequest(player, read)
         return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
     end
 
+    -- (2026-12-14, Discord Jaymz: "steal" only worked when the mate already stood beside the monster) out of the ability's
+    -- reach (ability_state.cpp: its range and both hitboxes) it walks there first; then back to its own place, as after a
+    -- spell you asked for. One you told to stay does not. -> true while it walks, 'stay' when it may not
+    local function walkTo(b, target, id)
+        local ability = GetAbility(id)
+        local range = ability ~= nil and ability.getRange and ability:getRange() or 0
+        local bst = state[b:getID()]
+        if range <= 0 or bst == nil then
+            return false
+        end
+
+        local reach = range + b:getHitboxSize() + target:getHitboxSize()
+        if b:checkDistance(target) <= reach then
+            if bst.requestWalk ~= nil then
+                bst.requestWalk, bst.requestUntil = nil, math.max(bst.requestUntil or 0, os.time() + 2) -- (it stands for it)
+                BotStop(b:getID())
+            end
+
+            return false
+        elseif bst.mode == 'stay' then
+            return 'stay'
+        end
+
+        if bst.resting then
+            bst.resting = nil
+            BotHeal(b:getID(), false)
+        end
+
+        bst.requestWalk = os.time() + 3
+        bst.requestUntil = math.max(bst.requestUntil or 0, bst.requestWalk)
+        BotFollow(b:getID(), target, math.max(0.5, reach - 1))
+        return true
+    end
+
     -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
     local function use(botId, id, b)
         local target = b
@@ -4487,6 +4540,14 @@ local function abilityRequest(player, read)
             target = xi.bots.partyMember(player:getID(), whoId) or b
         end
 
+        if type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id) then
+            local mob = target:getID() ~= botId and target or b:getTarget() -- (BotAbility aims at what it fights)
+            local walks = mob ~= nil and walkTo(b, mob, id)
+            if walks then
+                return false, walks == 'stay' and 'stay' or 'far'
+            end
+        end
+
         return BotAbility(botId, id, target)
     end
 
@@ -4494,7 +4555,7 @@ local function abilityRequest(player, read)
         local bst = state[b:getID()]
         return bst ~= nil and bst.requestBusy ~= nil
     end }
-    local can = {}
+    local can, notReady, noEnemy = {}, false, false
     for n, bot in ipairs(named and { named } or bots) do
         local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or (not oneHour and read.id or nil)
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
@@ -4505,7 +4566,11 @@ local function abilityRequest(player, read)
 
             -- (BotAbility aims an enemy-only ability at the monster the bot fights: one that fights nothing cannot use it)
             local needs = type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id)
-            if not (okR and onRecast) and not (needs and foeId == nil and bot:getTarget() == nil) then
+            if okR and onRecast then
+                notReady = true
+            elseif needs and foeId == nil and bot:getTarget() == nil then
+                noEnemy = true
+            else
                 local busy = not xi.v2.requests.free(bot) or E.busy(bot)
                 can[#can + 1] = { bot = bot, botId = bot:getID(), id = id, recastId = ability:getRecastID(), busy = busy and 1 or 0,
                     idle = needs and bot:getTarget() == nil and 1 or 0, n = n }
@@ -4530,14 +4595,15 @@ local function abilityRequest(player, read)
     local playerId = player:getID()
     local function ask(n)
         local row = can[n]
-        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b)
+        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b, why)
             local after = not everyone and can[n + 1] or nil
             local there = after ~= nil and xi.bots.partyMember(playerId, after.botId) or nil -- (looked up again: it may have left)
             if there ~= nil and there:isAlive() then
                 after.bot = there
                 ask(n + 1)
             else
-                answer(b, 4, "can't do that right now")
+                answer(b, 4, (why == 'far' and "can't get to it") or (why == 'stay' and "you told me to stay, i can't reach it") or
+                    "can't do that right now")
             end
         end)
         row.bot:timer(math.random(300, 700), function(b)
@@ -4558,7 +4624,9 @@ local function abilityRequest(player, read)
     local speaker = named or (known and not read.vague and not classicHeard(player) and bots[1]) or nil
     if speaker then
         speaker:timer(math.random(800, 1600), function(b)
-            answer(b, 4, named and "can't do that right now" or 'none of us can do ' .. read.name .. ' right now')
+            -- (2026-12-14) why: it is on recast, or there is nothing to use it on
+            answer(b, 4, (notReady and (oneHour and 'not ready yet' or read.name .. " isn't ready yet")) or (noEnemy and 'no enemy targeted') or
+                (named and "can't do that right now") or 'none of us can do ' .. read.name .. ' right now')
         end)
 
         return true

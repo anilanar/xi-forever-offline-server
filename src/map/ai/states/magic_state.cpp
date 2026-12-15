@@ -244,15 +244,13 @@ auto CMagicState::Update(timer::time_point tick) -> bool
         }
         else if (PTarget->objtype == TYPE_PET)
         {
-            CPetEntity*  PPet  = dynamic_cast<CPetEntity*>(PTarget);
-            CCharEntity* PChar = dynamic_cast<CCharEntity*>(PPet->PMaster);
+            // XI: Forever Offline (2026-12-14, Discord Quaiton): only a character's lock matters here. A pet of anyone else (a squad
+            // mate's automaton curing itself) used to return without Complete(): the cast never ended and the caster stood
+            // still until it was called again.
+            auto* PPet  = dynamic_cast<CPetEntity*>(PTarget);
+            auto* PChar = PPet != nullptr ? dynamic_cast<CCharEntity*>(PPet->PMaster) : nullptr;
 
-            if (PChar == nullptr)
-            {
-                return false;
-            }
-
-            if (PChar->m_Locked)
+            if (PChar != nullptr && PChar->m_Locked)
             {
                 m_PEntity->OnCastInterrupted(*this, action, msg, true);
 

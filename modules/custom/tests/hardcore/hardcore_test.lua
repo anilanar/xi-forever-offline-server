@@ -63,7 +63,22 @@ check(kicked[3], 'locked Silver cannot log in')
 local deaths = 0; for _, t in ipairs(area) do if t:find('has fallen') then deaths = deaths + 1 end end
 check(deaths == 1, 'one fall announcement')
 
--- Iron death: nothing special
+-- (2026-12-14, Hurami) a job that reached 75 is safe: Steel keeps it, Silver lives on; another job is not safe below 75
+steel.jobs[1] = 75; xi.player.onPlayerLevelUp(steel)
+check(steel:getCharVar('[HC]Safe1') == 1, 'Steel WAR at 75 is marked safe')
+steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead = false; runTimers()
+check(steel.jobs[1] == 75 and steel:getCharVar('[HC]Reset') == 0, 'Steel: a knock-out on a safe job keeps its levels')
+steel.jobs[1] = 40; steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead = false; runTimers()
+check(steel.jobs[1] == 40, 'safe stays safe below 75 (level sync, capped areas)')
+steel.mjob = 2; steel.jobs[2] = 30; steel.dead = true; xi.player.onPlayerDeath(steel)
+check(steel:getCharVar('[HC]Reset') == 102, 'Steel: another job under 75 still goes back to 1')
+steel.dead = false; runTimers(); steel.mjob = 1
+local safeSilver = newPlayer(31, 'Silvane'); safeSilver.vars['[HC]Mode'] = 3; safeSilver.jobs[1] = 75
+safeSilver.dead = true; xi.player.onPlayerDeath(safeSilver); safeSilver.dead = false
+check(safeSilver:getCharVar('[HC]Dead') == 0, 'Silver: knocked out on a job at 75, the character lives on')
+safeSilver.mjob = 3; safeSilver.jobs[3] = 20; safeSilver.dead = true; xi.player.onPlayerDeath(safeSilver)
+check(safeSilver:getCharVar('[HC]Dead') > 0, 'Silver: on a job under 75 it still falls for good')
+
 xi.player.onPlayerDeath(iron); check(iron:getCharVar('[HC]Deaths') == 1 and iron:getCharVar('[HC]Reset') == 0, 'Iron death counted only')
 
 -- out file

@@ -48,6 +48,7 @@ local function ent(o)
     function e:isBehind() return self.behind end
     function e:checkDistance(other) return self.dist[other:getID()] or 1 end
     function e:getMaster() return self.master end
+    if o.reach then function e:getMeleeRange() return o.reach end end
     function e:hasRecast(_, id) return self.recast[id] == true end
     return e
 end
@@ -109,6 +110,24 @@ do
     thf.effects[xi.effect.TRICK_ATTACK] = true
     check(J.thiefManaged(thf, 75, enemy, now) == 0, 'TA on: no place behind the tank to keep (flank 0)')
     thf.effects[xi.effect.TRICK_ATTACK] = nil
+end
+
+section('Rule Set path: a large monster (2026-12-14, Greater Manticore: hitbox 3.2, a character stands at 4.0)')
+do
+    setting(1)
+    local now = 1500
+    local enemy = ent({ id = 50, target = ent({ id = 2, job = 7 }) })
+    local thf = ent({ id = 3, reach = 5.2 })
+    local function ready(id, dist)
+        thf.dist[50] = dist
+        thf:setLocalVar('SQUAD_SATA_REQ', id); thf:setLocalVar('SQUAD_SATA_REQ_AT', now); thf:setLocalVar('SQUAD_SATA_TGT', 0)
+        J.thiefManaged(thf, 75, enemy, now)
+        return thf:getLocalVar('SQUAD_SATA_READY')
+    end
+    check(ready(J.SA, 4) == J.SA and ready(J.TA, 4) == J.TA, 'at 4.0, its swing reaches: ready')
+    check(ready(J.SA, 5.2) == J.SA and ready(J.SA, 5.3) == 0, 'as far as the swing, no further')
+    thf = ent({ id = 3, reach = 3.2 })
+    check(ready(J.SA, 3.9) == J.SA and ready(J.SA, 4) == 0, 'a small monster: below 4, as before')
 end
 
 section('Rule Set path (J.thiefManaged): setting off = the positions, as before')

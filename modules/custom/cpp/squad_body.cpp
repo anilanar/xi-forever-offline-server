@@ -27,6 +27,8 @@
 #include "common/database.h"
 #include "common/lua.h"
 
+#include "squad_gearsets.h" // (2026-12-14, gear swaps stage 3) the named gear sets; made and registered in OnInit below
+
 #include <stdexcept>
 #include <string>
 
@@ -348,6 +350,14 @@ class SquadBodyModule : public CPPModule
         ::lua.set_function("GetSquadBodies", getSquadBodies);
         ::lua.set_function("SaveSquadBodies", saveSquadBodies);
         ::lua.set_function("SquadBodyEngine", []() -> int32 { return 1; });
+
+        // (2026-12-14, gear swaps stage 3) the named gear sets of a player and job: squad_gearsets.h
+        if (!squadgearsets::makeTables())
+        {
+            ShowError("[squad_gearsets] the tables squad_gear_set and squad_gear_set_item could not be made");
+        }
+
+        squadgearsets::registerFunctions();
     }
 };
 

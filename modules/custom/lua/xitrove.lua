@@ -481,6 +481,41 @@ ops.take = function(player, w, answer)
     end
 end
 
+-- (2026-12-14, silenthill27 / Hurami) the auction house from the trove.
+--   aprice <itemId>                      aprice|itemId|single|stack|stack size|listable 0/1   (read only: suggested
+--                                        prices, the median of the last ten sales less a tenth; 0 = none known)
+--   list <scope> <reqid> <row> <itemId> <qty> <price single> <price stack>
+--                                        ok|list|reqid|row|0|qty|0|rev|replay, then  listed|stacks|singles
+-- One WHOLE row of the account's own trove goes up as this character's listings: full stacks at the stack price, the
+-- rest one by one at the single price. Refusals besides those of a withdrawal: noauction (not an auction item, or it
+-- carries data of its own), price (no price for a part), toomany (more than 99 listings), qty (not the whole row).
+ops.aprice = function(player, w, answer)
+    local itemId = number(w[4], 1, 65534)
+    if #w ~= 4 or itemId == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveAhPrice', player, itemId)
+    if r then
+        answer.add('aprice', itemId, r.single or 0, r.stack or 0, r.size or 1, bit01(r.listable))
+    end
+end
+
+ops.list = function(player, w, answer)
+    local scope, id = scopeWord(w[4]), reqid(w[5])
+    local row, itemId, qty = number(w[6], 1, 4294967295), number(w[7], 1, 65534), number(w[8], 1, 4294967295)
+    local p1, ps = number(w[9], 0, 999999999), number(w[10], 0, 999999999)
+    if #w ~= 10 or scope == nil or id == nil or row == nil or itemId == nil or qty == nil or p1 == nil or ps == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveList', player, scope, id, row, itemId, qty, p1, ps)
+    if r then
+        transferred(answer, 'list', id, r)
+        answer.add('listed', r.stacks or 0, r.singles or 0)
+    end
+end
+
 ops.stat = function(player, w, answer)
     local scope, id = scopeWord(w[4]), reqid(w[5])
     if #w ~= 5 or scope == nil or id == nil then

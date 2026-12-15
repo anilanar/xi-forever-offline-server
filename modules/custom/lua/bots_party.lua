@@ -1115,17 +1115,39 @@ local function hasScroll(id)
     return ok and found ~= nil
 end
 
-local scrollsCache, scrollsAt = false, 0
-function P.scrollsOn()
-    if os.time() >= scrollsAt then
-        scrollsAt = os.time() + 60
-        local ok, on = pcall(function()
-            return squadScrollsOn ~= nil and squadScrollsOn() or false
-        end)
-        scrollsCache = ok and on == true
+-- (2026-12-14, Discord Zerikferil: V2 mates knew every spell of their level on Hardcore) the player a squad mate's character
+-- belongs to -> is it one, that player (nil while it is not in the world: between two areas)
+local function mateOwner(bot)
+    local member = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'member') or nil
+    if bot == nil or type(member) ~= 'table' or type(member.heldBy) ~= 'function' then
+        return false, nil
     end
 
-    return scrollsCache
+    local ok, ownerId = pcall(member.heldBy, bot)
+    ownerId = ok and tonumber(ownerId) or 0
+    if ownerId == 0 then
+        return false, nil
+    end
+
+    return true, GetPlayerByID(ownerId)
+end
+
+-- bot (optional): a squad mate's character follows its player's own rule, as a Classic mate does (a Hardcore or Randomized
+-- character's mode). Any other bot, and no bot: the world's switch.
+local scrollsSeen = {} -- [player id, 0 = the world] = { on, asked again at }
+function P.scrollsOn(bot)
+    local _, owner = mateOwner(bot)
+    local key = owner and owner:getID() or 0
+    local seen = scrollsSeen[key]
+    if not seen or os.time() >= seen[2] then
+        local ok, on = pcall(function()
+            return squadScrollsOn ~= nil and squadScrollsOn(owner) or false
+        end)
+        seen = { ok and on == true, os.time() + 60 }
+        scrollsSeen[key] = seen
+    end
+
+    return seen[1]
 end
 
 xi.bots = xi.bots or {}
@@ -1151,8 +1173,26 @@ end
 -- summoning (ids below 512), and blue magic (512-767) for a Blue Mage.
 local learnedKey = {}
 function P.learn(bot)
-    local on = P.scrollsOn()
+    local isMate, owner = mateOwner(bot)
+    if isMate and owner == nil then
+        return -- (its player is between two areas: whose rule it is, is not known now, and a spell taught stays)
+    end
+
+    local on = P.scrollsOn(bot)
+    -- (switch on) a squad mate has the avatars its player has a pact with, as a Classic one (squad.lua xi.squad.avatarHas)
+    local pacts = {}
+    for id = 297, 307 do
+        if on and isMate then
+            local okP, has = pcall(owner.hasSpell, owner, id)
+            pacts[id] = okP and has == true or nil
+        end
+    end
+
     local key = string.format('%d:%d:%d:%d:%s', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), tostring(on))
+    for id = 297, 307 do
+        key = key .. (pacts[id] and '1' or '0')
+    end
+
     if learnedKey[bot:getID()] == key then
         return
     end
@@ -1168,7 +1208,7 @@ function P.learn(bot)
             end
 
             -- (switch on) avatars other than Carbuncle come from their fights (bots_pets.lua), not by level
-            if on and id >= 297 and id <= 307 then
+            if on and id >= 297 and id <= 307 and not pacts[id] then
                 return false
             end
 
@@ -1196,8 +1236,9 @@ function P.learn(bot)
     -- never used one, so a COR bot (or /COR) had Phantom Roll and no roll to use with it. With the switch off it knows
     -- every roll of its level, as it knows its spells; with it on, it buys or loots the dice (P.buyScrolls, P.learnDice).
     -- (a stand-in server without job ids, as in the squad tests, learns no rolls)
+    -- (2026-12-14) the rolls keep to the world's switch, also for a squad mate: they come from dice, not from scrolls
     local okLvl, corLvl = pcall(P.corLevel, bot)
-    if not on and okLvl and corLvl > 0 then
+    if not P.scrollsOn() and okLvl and corLvl > 0 then
         for _, r in ipairs(P.rolls()) do
             if r.lvl <= corLvl then
                 pcall(function()
@@ -1327,7 +1368,7 @@ xi.bots.dieUse = P.dieUse
 local SCROLL_LATER = 10
 function P.scrollUse(bot, itemId)
     local id = itemId - SCROLL_ITEM
-    if id < 1 or id >= 512 or not P.scrollsOn() then
+    if id < 1 or id >= 512 or not P.scrollsOn(bot) then
         return nil
     end
 
@@ -1563,7 +1604,7 @@ function P.hookBlue(bot, st)
             return
         end
 
-        if not P.scrollsOn() then
+        if not P.scrollsOn(bot) then
             return
         end
 
@@ -1731,38 +1772,55 @@ function P.upkeep(bot, st, leader)
         end
     end
 
-    -- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
-    -- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
-    -- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
-    -- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot
-    local meal = nil
-    if not bot:hasStatusEffect(xi.effect.FOOD) then
-        local okR, rule = pcall(function()
-            return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
-        end)
-        rule = okR and type(rule) == 'table' and rule or nil
-        local pick = rule and (tonumber(rule.pick) or 0) or 0
-        if not (rule and rule.mode == 2) then
-            if pick ~= 0 then
-                meal = carried(bot, function(have)
-                    return have == pick and 1 or nil
-                end)
-            end
-
-            if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
-                meal = carriedKind(bot, 'food', function(have)
-                    local e = consume[have]
-                    return e and e[1] == 'food' and e[3] or nil
-                end)
-            end
-        end
-    end
-
-    if meal and useCarried(bot, meal) then
+    if P.eat(bot) then
         return
     end
 
     pcall(P.maneuvers, bot)
+end
+
+-- food: none on, the best meal it carries for its role (bots_inventory.lua keeps a couple)
+-- (2026-12-11, recruits' bags) P.foodRule(bot) (squad_recruit_kit.lua): an enlisted mate at world level 3 keeps to
+-- its squad food settings, { pick = the food it was told to eat (0: none), mode = 0 that food, else any it carries
+-- / 1 only that food / 2 nothing } (squad_meals.lua M.MODE_*); nil: as any bot. -> the bag row, or nil
+function P.mealFor(bot)
+    if bot:hasStatusEffect(xi.effect.FOOD) then
+        return nil
+    end
+
+    local okC, consume = pcall(require, 'modules/custom/lua/bots_consumables')
+    consume = okC and type(consume) == 'table' and consume or {}
+    local okR, rule = pcall(function()
+        return type(P.foodRule) == 'function' and P.foodRule(bot) or nil
+    end)
+    rule = okR and type(rule) == 'table' and rule or nil
+    local pick = rule and (tonumber(rule.pick) or 0) or 0
+    if rule and rule.mode == 2 then
+        return nil
+    end
+
+    local meal = nil
+    if pick ~= 0 then
+        meal = carried(bot, function(have)
+            return have == pick and 1 or nil
+        end)
+    end
+
+    if meal == nil and not (rule and rule.mode == 1 and pick ~= 0) then
+        meal = carriedKind(bot, 'food', function(have)
+            local e = consume[have]
+            return e and e[1] == 'food' and e[3] or nil
+        end)
+    end
+
+    return meal
+end
+
+-- (2026-12-15, Discord tealeah) eat now: in a fight by itself (P.upkeep), and when the player asks ("food" in party chat,
+-- v2/requests.lua), in or out of a fight, as a Classic squad mate does. -> true when it started to eat
+function P.eat(bot)
+    local meal = P.mealFor(bot)
+    return meal ~= nil and useCarried(bot, meal) == true
 end
 
 -- (2026-12-06, parity audit: Puppetmaster) a Puppetmaster bot keeps three maneuvers up while its automaton fights, as a squad

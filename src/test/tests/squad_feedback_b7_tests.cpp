@@ -78,7 +78,9 @@ TEST_CASE("F22 a condition's subject rides in its id's high bits", "[squad][f22]
     CHECK(cs::SubjectOf(0x3038) == cs::Subject::EnemyTarget); // (2026-12-01) its enemy's target
     CHECK(cs::BaseOf(0x3038) == 56);
     CHECK_FALSE(cs::UnknownSubject(0x3001));
-    CHECK(cs::UnknownSubject(0x4001)); // (a later subject this engine does not know: the condition is false)
+    CHECK(cs::SubjectOf(0x4001) == cs::Subject::Pet); // the mate's own pet
+    CHECK_FALSE(cs::UnknownSubject(0x4001));
+    CHECK(cs::UnknownSubject(0x5001)); // (a later subject this engine does not know: the condition is false)
     CHECK(cs::MaxConditions == 4);
 }
 

@@ -19,11 +19,11 @@ local EFF = { SNEAK = 71, INVISIBLE = 69, HASTE = 33, BLINK = 36, PROTECT = 40, 
 local LEAVES = { [137] = 71, [136] = 69, [57] = 33, [53] = 36, [125] = 40 }
 xi = { objType = { PC = 1, TRUST = 2, MOB = 3 }, squad = {}, effect = EFF, magic = { spell = IDS }, recast = { MAGIC = 1, ABILITY = 2 },
     animation = { HEALING = 33 }, action = { category = { MAGIC_CASTING = 30 } }, bots = {}, v2 = {},
-    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46 }, effectFlag = { ERASABLE = 1 } }
+    jobAbility = { PROVOKE = 35, BENEDICTION = 18, MIGHTY_STRIKES = 16, SNEAK_ATTACK = 44, READY = 46, STEAL = 41 }, effectFlag = { ERASABLE = 1 } }
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -32,7 +32,7 @@ GetSpell = function(id)
         getRadius = function() return 10 end, getAoE = function() return 1 end,
         getSpellFamily = function() return id == 57 and 13 or id end }
 end
-GetAbility = function(id) return { getRecastID = function() return id end } end
+GetAbility = function(id) return { getRecastID = function() return id end, getRange = function() return id == 41 and 3 or id == 35 and 16 or 0 end } end
 SquadSpellIdByName = function(name) return IDS[name:upper()] end
 SquadSpellKind = function(id) return id == 12 and 'dead' or (id == 159 or id == 98 or id == 260 or id == 253 or id == 259 or id == 56) and 'enemy' or id == 53 and 'self' or 'party' end
 SquadSpellOnCaster = function(id) return id == 125 end
@@ -56,6 +56,7 @@ local function entity(id, name, objType, job)
     function e:isDead() return self.dead == true end
     function e:isEngaged() return false end
     function e:getAnimation() return 0 end
+    function e:getHitboxSize() return 0.5 end
     function e:checkDistance() return self.dist end
     function e:hasSpell(s) return self.spells[s] == true end
     function e:hasStatusEffect(x) return self.effects[x] == true end
@@ -93,7 +94,7 @@ BotCast = function(id, spellId, target)
 
     return true -- (the packet was valid: that is all the real one says)
 end
-BotAbilityNeedsEnemy = function(id) return id == 35 end
+BotAbilityNeedsEnemy = function(id) return id == 35 or id == 41 end
 BotAbility = function(id, ability, target)
     local e = all[id]
     if e.amnesia and not e.casting and now >= e.pause then
@@ -438,6 +439,52 @@ fight() say('stop attacking') run(3)
 check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') > os.time() + 20, '"stop attacking": Defend the party does not send it back at once')
 say('attack')
 check(sten:getLocalVar('SQUAD_FIGHT_ON_HOLD') == 0, 'and "attack" ends that')
+
+-- (2026-12-14, Discord Jaymz) "steal": it walks to the monster, and says why when it cannot
+local plainFollow, plainStop = BotFollow, BotStop
+local function thief(dist) fight() sten.fights = nil lina.job, lina.dist, lina.follows = 6, dist, nil end
+BotFollow = function(id, target, stop) all[id].follows = { target.name, stop } end
+BotStop = function(id) all[id].follows = nil end
+local function walk(seconds) for _ = 1, seconds do run(1) if lina.follows then lina.dist = math.max(lina.follows[2], lina.dist - 5) end end end
+for _, line in ipairs({ 'steal', 'steal Ouryu', 'Lina steal' }) do
+    thief(2) say(line) walk(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, '"' .. line .. '" beside it: at once')
+    thief(20) say(line) walk(2)
+    check(#lina.used == 0 and lina.follows and lina.follows[1] == 'Ouryu' and state[3].requestWalk > os.time(), '"' .. line .. '" 20 yalms away: it walks there')
+    walk(6)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', '"' .. line .. '": and steals when it is there')
+    walk(6)
+    check(state[3].requestWalk == nil and state[3].requestUntil <= os.time() and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'then its own things again')
+end
+thief(20) say('steal') run(28)
+check(#lina.used == 0 and heard("can't get to it") and state[3].requestWalk <= os.time(), 'no way there: says so, and lets go')
+thief(20) state[3].mode = 'stay' say('steal') run(10)
+check(#lina.used == 0 and lina.follows == nil and heard('you told me to stay'), 'told to stay: it stays, and says so')
+thief(2) lina.recast['2:41'] = now + 100 say('steal') run(3)
+check(#lina.used == 0 and #said == 1 and heard("steal isn't ready yet"), 'on recast: says so')
+thief(2) you.target = nil say('steal') run(3)
+check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
+BotFollow, BotStop = plainFollow, plainStop
+
+-- (2026-12-15, Discord tealeah) "food": as with a Classic squad mate, they eat now, in or out of a fight, once they are free
+EFF.FOOD = 251
+local ate = {}
+package.loaded['modules/custom/lua/bots_party'] = {
+    mealFor = function(b) return (b.meal and not b.effects[251]) and { slot = 1 } or nil end,
+    eat = function(b) if b.casting or not b.meal or b.effects[251] then return false end b.effects[251] = true ate[#ate + 1] = b.name return true end,
+}
+local function fed(...) local want = { ... } table.sort(ate) return table.concat(ate, ',') == table.concat(want, ',') end
+world() ate = {} mira.meal, lina.meal = true, true say('food') run(3)
+check(fed('Lina', 'Mira') and #casts == 0, '"food": each one with food eats, out of a fight too')
+world() ate = {} mira.meal, lina.meal = true, true say('Lina eat') run(3)
+check(fed('Lina'), '"Lina eat": only the one named')
+world() ate = {} mira.meal = true mira.casting = { id = 1, target = mira, done = now + 2 } say('food') run(4)
+check(fed('Mira'), 'one casting: eats once the cast is over')
+world() ate = {} say('food') run(3)
+check(#ate == 0 and heard('no food to eat on me'), 'no food at all: says so')
+world() ate = {} for _, b in ipairs({ mira, lina, sten }) do b.effects[251] = true end say('food') run(3)
+check(#ate == 0 and heard('we ate already'), 'all fed already: says so')
+package.loaded['modules/custom/lua/bots_party'] = nil
 
 for _, line in ipairs(xi.v2.words.LIST) do check(#line <= 170, 'a line of !squad words is not too long: ' .. line) end
 

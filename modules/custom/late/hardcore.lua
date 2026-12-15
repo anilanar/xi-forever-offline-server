@@ -60,6 +60,17 @@ local VAR_RESETS  = '[HC]Resets'   -- Steel: how many times a job went back to 1
 local VAR_GIFTS   = '[HC]GiftsDue' -- cosmetics earned but not sent yet (the delivery box refused)
 local VAR_MS      = '[HC]MS'       -- .. job: the highest milestone paid on that job
 local VAR_PERMA   = '[HC]Perma'    -- (2026-11-25) Randomized with permadeath: falls like Silver (1); 0 = normal deaths
+local VAR_SAFE    = '[HC]Safe'     -- .. job: (2026-12-14) 1 = that job reached 75, so a knock-out on it costs nothing
+H.SAFE_LEVEL = 75
+
+-- (2026-12-14, Hurami: "for hardcore permadeath characters and for Steel, once they get a job to 75 that job is safe
+-- from the permadeath penalty even if they do other content or die; if they switch jobs, that job isn't safe till it
+-- hits 75 as well") a job is safe once it has reached 75: knocked out on it, Steel keeps its levels and Silver and
+-- Randomized permadeath characters live on. It is marked when it gets there, and a job that is 75 already counts too,
+-- so level sync or a capped area (lower level for the moment) never takes the safety away.
+H.jobSafe = function(player, job)
+    return player:getCharVar(VAR_SAFE .. job) == 1 or (player:getJobLevel(job) or 0) >= H.SAFE_LEVEL
+end
 
 local OUT_FILE    = 'modules/custom/lua/hardcore_out.txt'
 local IN_FILE     = 'modules/custom/lua/hardcore_in.txt'
@@ -665,6 +676,21 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         tell(player, 'This character was changed with the character editor, so it is a regular character now (no hardcore shield).')
         mode = 0
     end
+    -- (2026-12-14, Hurami: "hardcore and randomized can participate in mods but they lose their special icon") a mode
+    -- character that logs in while a launcher mod is on (the launcher writes modules/custom/lua/mods_state.lua at PLAY,
+    -- launcher_mods.py) keeps its mode, rates and rules, but loses its shield for good ([HC]Modded, hardcoreutils::modeMarks)
+    if mode > 0 and player:getCharVar('[HC]Modded') == 0 then
+        local okM, mods = pcall(require, 'modules/custom/lua/mods_state')
+        if okM and type(mods) == 'table' and mods.active then
+            player:setCharVar('[HC]Modded', os.time())
+            print(string.format('[hardcore] %s played with mods on (%s): shield off for good', player:getName(), tostring(mods.names or '')))
+            tell(player, string.format('Mods are on (%s), so this character keeps its %s rules but no longer shows its shield.',
+                tostring(mods.names or 'a mod'), H.modeName(mode)))
+            pcall(function()
+                player:recalculateStats()
+            end)
+        end
+    end
     if mode == 0 and not zoning then
         local wanted, entry = pendingFor(player)
         if wanted > 0 then
@@ -738,6 +764,18 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
             player:timer(3000, function(entity)
                 if H.randomSquadSwitch then
                     pcall(H.randomSquadSwitch, entity, true)
+                end
+            end)
+        elseif not zoning and H.randomSquadOn(player) and player:getCharVar('[HC]RSFilled') < 3 then
+            -- (2026-12-14, Hurami: "when you log into a randomized character, if it doesn't have all squad mates it will
+            -- spawn them in, one time") a character filled before (or made before the random squad filled itself) gets
+            -- its empty random-squad slots filled once more, at its next log in. Filled marks 3 afterwards: a mate let go
+            -- later is not made again. (Same day, Hurami: "fill all 18 slots": every slot, not only the first 9.)
+            player:timer(3000, function(entity)
+                local ok, made = pcall(H.fillRandomSquad, entity)
+                if ok and made > 0 and H.randomSquadSwitch then
+                    tell(entity, string.format('Fate gathered %d new squad mate%s to fill your squad (once). Call them to meet them.', made, made == 1 and '' or 's'))
+                    pcall(H.randomSquadSwitch, entity, true) -- (lists every mate's jobs and readies the new ones)
                 end
             end)
         end
@@ -1422,7 +1460,7 @@ H.randomSquadPrepare = function(player, mate)
 end
 
 -- (2026-11-29, the user: "when you choose random ... make all the available squaddies and random roll them") turning
--- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 9) with a new level 1 mate under a made-up
+-- the random squad on fills every free squad slot (squad.lua MAX_SLOTS, 18 since 2026-12-14) with a new level 1 mate under a made-up
 -- name; each rolls its own looks and jobs below like the others. Mates you already have are kept as they are.
 local MATE_SYL1 = { 'Al', 'Bra', 'Cel', 'Dar', 'El', 'Fa', 'Gi', 'Ha', 'Is', 'Jo', 'Ka', 'Le', 'Ma', 'Ne', 'Or', 'Pa', 'Ri', 'Sa', 'Te', 'Va', 'Yo', 'Zu' }
 local MATE_SYL2 = { 'ran', 'lia', 'dor', 'mir', 'ten', 'sha', 'rik', 'nel', 'vos', 'ria', 'ton', 'na', 'bel', 'kas', 'dri', 'mo' }
@@ -1483,8 +1521,9 @@ H.fillRandomSquad = function(player)
     used[string.lower(player:getName())] = true
 
     local made = 0
-    -- (2026-12-11) squads hold 18 now (room for recruits); the random squad still fills the first 9, as before
-    for slot = 1, math.min(9, (xi.squad and xi.squad.MAX_SLOTS) or 9) do
+    -- (2026-12-11) squads hold 18 now; (2026-12-14, Hurami: "fill all 18 slots") the random squad fills every one of
+    -- them. A recruit needs a free slot for its card: release a mate to make room.
+    for slot = 1, (xi.squad and xi.squad.MAX_SLOTS) or 18 do
         if not taken[slot] then
             local model = H.rollMateRace(player, { id = -1 })
             local name = newMateName(used, model)
@@ -1507,7 +1546,8 @@ H.fillRandomSquad = function(player)
         end
     end
 
-    player:setCharVar('[HC]RSFilled', 1) -- (filled once: mates you let go later are not made again at log in)
+    player:setCharVar('[HC]RSFilled', 3) -- (filled: mates you let go later are not made again at log in. 3 = all 18 slots,
+                                         -- 2026-12-14; 1 or 2 = filled before that, so the next log in tops up once)
     return made
 end
 
@@ -2249,6 +2289,12 @@ m:addOverride('xi.player.onPlayerDeath', function(player)
     local level = player:getJobLevel(job)
     local label = mode == H.RANDOM and 'Randomized, permadeath' or 'Silver'
 
+    if (mode == H.STEEL or H.permadeath(player)) and H.jobSafe(player, job) then
+        tell(player, string.format('%s: your %s reached %d, so it is safe. This knock-out costs you nothing.',
+            mode == H.STEEL and 'Steel' or label, jobName(job), H.SAFE_LEVEL))
+        return
+    end
+
     if mode == H.STEEL then
         if level > 1 then
             player:setCharVar(VAR_RESET, 100 + job)
@@ -2289,6 +2335,13 @@ m:addOverride('xi.player.onPlayerLevelUp', function(player)
 
     local job = player:getMainJob()
     local level = player:getJobLevel(job)
+    if level >= H.SAFE_LEVEL and player:getCharVar(VAR_SAFE .. job) == 0 then
+        player:setCharVar(VAR_SAFE .. job, 1)
+        if mode == H.STEEL or H.permadeath(player) then
+            tell(player, string.format('Your %s reached %d: it is safe now. A knock-out on it no longer costs you anything. Your other jobs are safe once they reach %d too.',
+                jobName(job), H.SAFE_LEVEL, H.SAFE_LEVEL))
+        end
+    end
     local reached = math.min(H.MILESTONE_TOP, math.floor(level / H.MILESTONE_STEP) * H.MILESTONE_STEP)
     local paid = player:getCharVar(VAR_MS .. job)
     if reached < H.MILESTONE_STEP or reached <= paid then
@@ -2540,7 +2593,7 @@ iconsCommand.onTrigger = function(player)
     local parts = {}
     for _, other in pairs(zonePlayers(player)) do
         local mode = H.mode(other)
-        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 then
+        if mode > 0 and other:getCharVar(VAR_DEAD) == 0 and other:getCharVar('[HC]Modded') == 0 then
             parts[#parts + 1] = other:getName() .. '=' .. mode
         end
     end
@@ -2552,7 +2605,7 @@ xi.module.registerCommand('hcicons', iconsCommand)
 
 H.tellIcons = function(player)
     local mode = H.mode(player)
-    if mode == 0 then
+    if mode == 0 or player:getCharVar('[HC]Modded') > 0 then   -- (2026-12-14) played with mods on: no badge either
         return
     end
 

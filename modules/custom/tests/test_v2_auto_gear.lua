@@ -87,13 +87,13 @@ local function character(id, level)
     end
     function c:findItems(i) return self.bag[i] and { { getLocationID = function() return 0 end, state = function() return 0 end } } or {} end
     function c:getEquipID(slot) return self.worn[slot] or 0 end
-    function c:equipItem(i, _, slot) if self.bag[i] and ITEMS[i].level <= self.level then self.worn[slot] = i end end
+    function c:equipItem(i, _, slot) if self.bag[i] and ITEMS[i].level <= (((xi.settings.map ~= nil and xi.settings.map.DISABLE_GEAR_SCALING == false)) and self.own or self.level) then self.worn[slot] = i end end
     function c:unequipItem(slot) self.worn[slot] = nil end
     -- the server: the level changes, what is above it comes off (charutils CheckValidEquipment)
     function c:play(level)
         self.level = level
         for slot, i in pairs(self.worn) do
-            if ITEMS[i].level > level then self.worn[slot] = nil end
+            if ITEMS[i].level > (((xi.settings.map ~= nil and xi.settings.map.DISABLE_GEAR_SCALING == false)) and self.own or level) then self.worn[slot] = nil end
         end
     end
     return c
@@ -224,6 +224,20 @@ body:play(20)
 K.now(body)
 check(wears(nil, 210, nil) and not body.bag[130], 'nothing to replace the weapon: left out, not tried for ever')
 
+print('== Level Sync with gear scaling on (2026-12-15, the owner: as for you)')
+world(30, false, { [0] = 130, [5] = 230, [4] = 310 })
+look('apply')
+xi.settings.map = { DISABLE_GEAR_SCALING = false }
+picks = PICKS
+body:play(20)
+K.now(body)
+check(wears(130, 230, 310) and PICKS == picks and next(mate.saved) == nil, 'synced to 20: its own gear, nothing chosen or saved')
+xi.settings.map = { DISABLE_GEAR_SCALING = true }
+body:play(10)
+K.now(body)
+check(wears(110, 210, 310), 'scaling off again: the best for the level, as before')
+xi.settings.map = nil
+
 print('== in a fight')
 world(30, false, { [0] = 130, [5] = 230 })
 look('apply')
@@ -264,6 +278,42 @@ K.now(body)
 check(wears(130, 220, nil), 'and back')
 xi.squad.bagGear, xi.recruits.bagOf, W.level3 = nil, nil, false
 
+print('== gear swaps stage 3: the pieces of its gear sets are issued, its mode\'s set is worn, and it is left alone during an action')
+world(30, false, { [0] = 130, [5] = 230 })
+look('apply')
+check(wears(130, 230, nil) and body.bag[120] == nil and body.bag[310] == nil, 'no set: only its outfit')
+local SETS = { cure = { [0] = 120, [4] = 310 }, tp = { [4] = 310 }, both = { [0] = 130, [5] = 210 } }
+package.loaded['modules/custom/lua/squad_gearsets'] = { find = function(o, job, name) return (o == owner and job == WAR and SETS[name]) and { items = SETS[name] } or nil end }
+local used, modeSet, acting = { modes = {}, rules = { 'cure' } }, nil, false
+xi.v2.gearswap = {
+    setsFor = function(b) return b == body and used or { modes = {}, rules = {} } end,
+    acting = function() return acting end,
+    layer = function(_, _, mateId, want)
+        local out = {}
+        for slot, id in pairs(want) do out[slot] = id end
+        for slot, id in pairs((mateId == MATE and modeSet) and SETS[modeSet] or {}) do out[slot] = id end
+        return out
+    end,
+}
+look('sync')
+check(body.bag[120] == 1 and body.bag[310] == 1 and wears(130, 230, nil), 'a rule\'s set: its sword and hat are issued; it still wears its outfit')
+used = { modes = { 'tp' }, rules = { 'both' } }
+look('sync')
+check(body.bag[120] == nil and body.bag[310] == 1 and body.bag[210] == 1 and body.bag[130] == 1,
+    'other sets: what left goes back, a piece that is also in the outfit is issued once')
+modeSet = 'tp'
+look('sync')
+check(wears(130, 230, 310), 'its mode\'s set is laid over the outfit: the kit puts the hat on')
+body.worn[5], acting = 210, true -- (a rule's set is on: gearswap.lua changed its body piece)
+check(look('apply') == false and body.worn[5] == 210, 'a rule\'s set is on for an action: the kit changes nothing')
+acting = false
+look('apply')
+check(wears(130, 230, 310), 'afterwards a look puts outfit and mode set right again')
+used, modeSet = { modes = {}, rules = {} }, nil
+look('sync')
+check(body.bag[310] == nil and body.bag[210] == nil, 'no sets any more: their pieces go back')
+xi.v2.gearswap = nil
+package.loaded['modules/custom/lua/squad_gearsets'] = nil
 print('== bots.lua: when its level changes')
 local bots = read('modules/custom/lua/bots.lua')
 local from = assert(bots:find('    local gearLvl = bot:getMainLvl()', 1, true))

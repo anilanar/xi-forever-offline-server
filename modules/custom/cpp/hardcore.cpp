@@ -48,6 +48,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items/item_equipment.h"
 #include "map/items/item_weapon.h"
+#include "map/items/transactions/player_trade.h"
 #include "map/utils/itemutils.h"
 #include "map/zone.h"
 #include "map/party.h"
@@ -112,6 +113,25 @@ namespace
         }
 
         return hardcoreutils::modeOf(charId);
+    }
+
+    // (2026-12-14, Discord Zerikferil: "Unable to trade food to V2 squadmates while on hardcore") the player this character is a
+    // squad mate of (New: a character of its own), 0 = nobody's. Lua knows (modules/custom/v2/items.lua SquadBodyOwnerId).
+    auto squadOwnerOf(uint32 charId) -> uint32
+    {
+        if (!hardcoreutils::isBotPlayerId(charId))
+        {
+            return 0;
+        }
+
+        sol::object fn = ::lua["SquadBodyOwnerId"];
+        if (fn.get_type() != sol::type::function)
+        {
+            return 0;
+        }
+
+        auto result = fn.as<sol::protected_function>()(charId);
+        return result.valid() && result.get_type() == sol::type::number ? result.get<uint32>() : 0;
     }
 
     auto exempt(const CCharEntity* PChar) -> bool
@@ -508,6 +528,22 @@ class HardcoreModule : public CPPModule
         {
             const auto* req     = packet.as<GP_CLI_COMMAND_TRADE_REQ>();
             const int32 theirs  = modeById(req->UniqueNo);
+            // (2026-12-14) your own squad mates can be given things in every mode; a hardcore character's squad mates take
+            // nothing from anybody else (what they are given unlocks for that character's whole squad)
+            if (const uint32 ownerId = squadOwnerOf(req->UniqueNo); ownerId != 0)
+            {
+                if (ownerId == PChar->id)
+                {
+                    return false;
+                }
+
+                if (const int32 owners = modeById(ownerId); hardcoreutils::isHardcore(owners))
+                {
+                    tell(PChar, fmt::format("That squad mate belongs to a {} hardcore character and can't trade with anyone else.", modeName(owners)));
+                    return true;
+                }
+            }
+
             if (hardcoreutils::isHardcore(mine) || hardcoreutils::isHardcore(theirs))
             {
                 tell(PChar, hardcoreutils::isHardcore(mine) ? fmt::format("{} characters can't trade with other characters.", modeName(mine))
@@ -522,6 +558,17 @@ class HardcoreModule : public CPPModule
         {
             const auto* res  = packet.as<GP_CLI_COMMAND_TRADE_RES>();
             const auto  kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind);
+            // (2026-12-14) OK on a trade to your own squad mate, as long as it gives nothing back
+            if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
+            {
+                const CCharEntity* PMate       = PChar->tradePartner();
+                const auto*        transaction = PChar->activePlayerTradeTransaction();
+                if (PMate != nullptr && transaction != nullptr && squadOwnerOf(PMate->id) == PChar->id && transaction->offered(PMate).empty())
+                {
+                    return false;
+                }
+            }
+
             if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Start || kind == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
             {
                 tell(PChar, fmt::format("{} characters can't trade with other characters. Cancel the trade.", modeName(mine)));

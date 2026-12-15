@@ -190,7 +190,7 @@ end
 local upstreamScrollUse = xi.bots.scrollUse
 if type(upstreamScrollUse) == 'function' then
     xi.bots.scrollUse = function(bot, itemId, ...)
-        local scrollsOn = type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn()
+        local scrollsOn = type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn(bot)
         if L.mode('inventory') ~= 'on' or not scrollsOn or type(INV.scrollUse) ~= 'function' then
             return upstreamScrollUse(bot, itemId, ...)
         end

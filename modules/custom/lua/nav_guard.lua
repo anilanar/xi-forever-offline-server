@@ -136,6 +136,52 @@ NG.segClear = function(zoneRef, a, b)
     return nil
 end
 
+-- (2026-12-14, Discord Quaiton: mates left on a ledge) can one walk straight from a to b? segClear above looks for ground
+-- near the line, 2.5 yalms up or down, so a drop of 2-5 yalms passed as a slope. This follows the ground itself from a, half
+-- a yalm at a time: a step up or down too high to walk, a gap in the map, or another level at the end is no way.
+-- true / false, or nil when it cannot be told (no walking map).
+NG.walkStep, NG.walkRise, NG.walkGap = 0.5, 1.3, 0.75
+local function walkClear(zone, a, b)
+    if zone == nil or zone.findClosestNavPoint == nil then
+        return nil
+    end
+
+    local function ground(x, y, z)
+        local p = zone:findClosestNavPoint({ x = x, y = y, z = z })
+        return p, p ~= nil and (p.x - x) ^ 2 + (p.z - z) ^ 2 <= NG.walkGap ^ 2
+    end
+
+    local at, on = ground(a.x, a.y, a.z)
+    if at == nil or not on then
+        return nil -- (no map here, or it stands off it: the stuck guard's work)
+    end
+
+    local y = at.y
+    local dx, dz = b.x - a.x, b.z - a.z
+    local n = math.max(1, math.ceil(math.sqrt(dx * dx + dz * dz) / NG.walkStep))
+    for i = 1, n do
+        local p, near = ground(a.x + dx * i / n, y, a.z + dz * i / n)
+        if p == nil then
+            return nil
+        elseif not near or math.abs(p.y - y) > NG.walkRise then
+            return false
+        end
+
+        y = p.y
+    end
+
+    return math.abs(y - b.y) < 2
+end
+
+NG.walkClear = function(zoneRef, a, b)
+    local ok, res = pcall(walkClear, zoneOf(zoneRef), a, b)
+    if ok then
+        return res
+    end
+
+    return nil
+end
+
 -- (failure mode 3, a different part of the area) the map piece (ximesh floor id) under a spot; 0 / nil = unknown
 local function floorOf(zone, x, y, z)
     if zone == nil or zone.getFloorId == nil then

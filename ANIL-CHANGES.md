@@ -1,6 +1,6 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.4.26** (commit `f55cf39`, the version the launcher installed; merged 2026-12-15)
+This branch is upstream XI: Forever Offline server **v0.4.28** (commit `cedb361`, the version the launcher installed; merged 2026-12-15 evening)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
 
@@ -111,6 +111,7 @@ branch, so the script has to run again after each launcher update.
    (the new files survive updates; the three modified ones need copying), then restart the server.
 4. Undo the shared spawn slots again (the update overwrites `server\data\zones`):
    `powershell -ExecutionPolicy Bypass -File C:\XIForeverOffline\server\modules\custom\tools\unslot.ps1`
+   (or, without PowerShell, `python modules/custom/tools/unslot.py C:\XIForeverOffline`; same rules and backups)
    (the zones are listed in the script; Valkurm Dunes so far). Then restart the server.
 
 ## Saving later changes

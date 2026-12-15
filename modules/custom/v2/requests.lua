@@ -22,6 +22,7 @@ Q.HOLD         = 12  -- seconds its own rules wait, renewed while it works on th
 Q.REACH        = 50  -- yalms: one further away than this is not asked
 Q.TRY_SECS     = 8   -- seconds an ability, an item or a shot is tried once the bot is free
 Q.MOST_SECS    = 60  -- and at most this long in all
+Q.WALK_SECS    = 20  -- seconds it may walk to the enemy of an ability you asked for
 Q.waiting      = Q.waiting or {} -- [bot id] = how many of those wait
 Q.pending      = Q.pending or {} -- [player id] = { ['family:target id'] = until }: the same line typed again is not a second cast
 
@@ -229,6 +230,41 @@ local function spellNames(jobs)
     return table.concat(out, ' and ')
 end
 
+-- (2026-12-15, Discord tealeah) "food", "eat", "feed us": as a Classic squad mate, each body asked eats now, in or out of a
+-- fight, once it is free (bots_party.lua P.eat: its own food rules). One answers when nobody could. -> true
+function Q.food(player, read, bots, E)
+    local okP, BP = pcall(require, 'modules/custom/lua/bots_party')
+    if not okP or type(BP) ~= 'table' or type(BP.eat) ~= 'function' then
+        return false
+    end
+
+    local who = read.asked and { read.asked } or bots
+    local hungry, fed = {}, 0
+    for _, bot in ipairs(who) do
+        if bot:hasStatusEffect(xi.effect.FOOD) then
+            fed = fed + 1
+        elseif BP.mealFor(bot) ~= nil then
+            hungry[#hungry + 1] = bot
+        end
+    end
+
+    for _, bot in ipairs(hungry) do
+        Q.whenFree(bot, function(b)
+            if b:hasStatusEffect(xi.effect.FOOD) or BP.mealFor(b) == nil then
+                return 'stop'
+            end
+
+            return BP.eat(b)
+        end, function() end, E.busy)
+    end
+
+    if #hungry == 0 and not read.answered then
+        answer(who[1], E, fed == #who and (#who == 1 and 'i ate already' or 'we ate already') or 'no food to eat on me')
+    end
+
+    return true
+end
+
 -- a line in party chat. -> true: a request (done or answered); false: not one; a spell name: ask for that one by its name
 -- E = { canCast(bot, id) -> ok, why; busy(bot); say(bot, text); start(run, player): the runner of bots.lua }
 function Q.spells(player, text, bots, E)
@@ -240,6 +276,8 @@ function Q.spells(player, text, bots, E)
     local read = P.requestRead(player, text, bots)
     if read == nil then
         return false
+    elseif read.food then
+        return Q.food(player, read, bots, E)
     elseif read.spell ~= nil then
         return (read.asked and read.asked:getName() .. ' ' or '') .. read.spell:gsub('_', ' ')
     end
@@ -333,7 +371,7 @@ end
 -- act may answer 'look': it was sent, and confirm(bot) tells Q.LOOK_MS later whether it really started (else it is tried again)
 Q.LOOK_MS = 700 -- (longer than one server tick, shorter than an ability's animation)
 function Q.whenFree(bot, act, failed, busy, confirm)
-    local id, started, untilT = bot:getID(), os.time(), nil
+    local id, started, untilT, walkFrom = bot:getID(), os.time(), nil, nil
     Q.waiting[id] = (Q.waiting[id] or 0) + 1
 
     local function finish(b)
@@ -379,6 +417,12 @@ function Q.whenFree(bot, act, failed, busy, confirm)
             end
 
             why = reason
+            if why == 'far' then -- (on its way there: the time to try starts when it has arrived)
+                walkFrom = walkFrom or os.time()
+                untilT = walkFrom + Q.WALK_SECS
+            elseif walkFrom ~= nil then
+                walkFrom, untilT = nil, os.time() + Q.TRY_SECS
+            end
         else
             untilT = nil -- (a cast, an item, a shot: waited out, then it has its full time)
         end
@@ -412,7 +456,8 @@ function Q.ability(bot, id, recastId, E, failed)
     -- (the ability state begins before the server looks at reach, sight, Amnesia and the ability's own rules: one it refuses has
     -- left that state a tick later, without a recast)
     return Q.whenFree(bot, function(b)
-        return E.use(b:getID(), id, b) and started(b) and 'look'
+        local sent, reason = E.use(b:getID(), id, b)
+        return sent and started(b) and 'look', reason
     end, failed, E.busy, started)
 end
 

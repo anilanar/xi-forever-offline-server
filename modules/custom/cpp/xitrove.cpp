@@ -33,6 +33,8 @@
     XiTroveStatus(player, scope, reqid)                -> what became of a request id (read only)
     XiTroveVoid(player, scope, reqid)                  -> cancel a request id that was never carried out, for good
     XiTroveMerge(player, scope, reqid)                 -> join the account's plain partial stacks (see "Merge stacks")
+    XiTroveAhPrice(player, itemId)                     -> suggested auction prices (see "Auction house from the trove")
+    XiTroveList(player, scope, reqid, row, item, qty, p1, ps) -> one whole trove row put up on the auction house
     XiTroveWorldPlace()                                -> 16 hex characters naming where this database runs
     XiTroveRecruit*(player, botId, ...)                (2026-12-11) a recruit's own bags: its character's inventory and
                                                        Mog Wardrobes, while it is offline (see "Recruits' own bags")
@@ -889,18 +891,28 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 {
     // Combat: the player's own engagement, or monsters that hold enmity on the player (its notoriety list). A squad
     // mate's or trust's fight is not the player's.
-    if (PChar->PAI->IsEngaged() || PChar->PNotorietyContainer->hasEnmity())
+    // (2026-12-15, Discord Jaymz: the trove refused while the party fought) a monster's hate list holds a party member who
+    // only stood near a fight; it is combat for the player when one of them is going for the player now.
+    if (PChar->PAI->IsEngaged())
     {
         return "combat";
     }
 
-    // The native packet guards: jailed, dead, crafting, healing/logging out, fishing, sitting, mounted, charmed,
+    for (auto* PEnemy : *PChar->PNotorietyContainer)
+    {
+        if (PEnemy != nullptr && PEnemy->isAlive() && PEnemy->GetBattleTarget() == PChar)
+        {
+            return "combat";
+        }
+    }
+
+    // The native packet guards: jailed, dead, crafting, fishing, sitting, mounted, charmed,
     // prevented from acting, in an event, engaged, any non-normal status (zoning, shutdown...), Monstrosity.
     PacketValidator      validator(PChar);
     PacketValidationResult result = validator.blockedBy({ BlockedState::Jailed,
                                                           BlockedState::Dead,
                                                           BlockedState::Crafting,
-                                                          BlockedState::Healing,
+                                                          // (2026-12-15, Discord Jaymz) resting (/heal) does not stop a transfer
                                                           BlockedState::Fishing,
                                                           BlockedState::Sitting,
                                                           BlockedState::Mounted,
@@ -2923,6 +2935,347 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     out["ok"]      = true;
     out["code"]    = "ok";
     out["op"]      = op;
+    out["replay"]  = false;
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Auction house from the trove (2026-12-14, silenthill27 "sell en masse from xitrove"; Hurami: "auction house listing,
+// cover any item"; wildthing gave permission)
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// XiTroveAhPrice(player, itemId) -> the prices the window suggests: the median of the item's last ten sales on this
+// world's auction house (single and stack apart), less a tenth so the market picks them up quickly. 0 = no sale known.
+// Nothing is written.
+//
+// XiTroveList(player, scope, reqid, rowId, itemId, qty, priceSingle, priceStack) -> puts ONE whole trove row up on the
+// auction house as this character: full stacks as stack listings (priceStack), the rest as single listings
+// (priceSingle). Only rows of the account's own trove (never a squad bag), plain (no signature, 24 zero bytes: the
+// auction house keeps no data of an item), of an item the auction house takes (a category, not NoAuction), whole rows
+// only, at most MaxListings listings. Conventions as take: every check before, then in one transaction the account
+// lock (openAccount), the row again FOR UPDATE, its delete, the auction rows, the revision, and the witness last.
+// Nothing in the server's memory changes (no character, no inventory), so no generation token is drawn (gen 0, like
+// a merge). The gil comes as for any listing of the player's: when it sells.
+constexpr uint32 MaxListings  = 99;
+constexpr uint32 MaxListPrice = 999999999;
+
+auto apiAhPrice(CLuaBaseEntity* player, sol::object itemIdArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
+    if (!itemId)
+    {
+        return refuse("badreq");
+    }
+
+    const Extra noExtra{};
+    const auto PItem = hydrate(static_cast<uint16>(*itemId), 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return refuse("unknown");
+    }
+
+    auto suggest = [&](int stack) -> std::optional<uint32>
+    {
+        const auto rset = db::preparedStmt("SELECT sale FROM auction_house WHERE itemid = ? AND stack = ? AND sale > 0 ORDER BY sell_date DESC LIMIT 10",
+                                           *itemId,
+                                           stack);
+        if (!rset)
+        {
+            return std::nullopt;
+        }
+        std::vector<uint32> sales;
+        while (rset->next())
+        {
+            sales.push_back(rset->get<uint32>("sale"));
+        }
+        if (sales.empty())
+        {
+            return 0u;
+        }
+        std::sort(sales.begin(), sales.end());
+        const uint64 median = sales[sales.size() / 2];
+        return static_cast<uint32>(std::max<uint64>(1, median * 9 / 10));
+    };
+
+    const auto single = suggest(0);
+    const auto stack  = suggest(1);
+    if (!single || !stack)
+    {
+        return refuse("busy");
+    }
+
+    sol::table out  = ::lua.create_table();
+    out["ok"]       = true;
+    out["code"]     = "ok";
+    out["single"]   = *single;
+    out["stack"]    = PItem->getStackSize() > 1 ? *stack : 0;
+    out["size"]     = PItem->getStackSize();
+    out["listable"] = PItem->getAHCat() != 0 && !PItem->hasFlag(xi::ItemFlag::NoAuction);
+    return out;
+}
+
+auto apiList(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object rowIdArg, sol::object itemIdArg, sol::object qtyArg,
+             sol::object priceSingleArg, sol::object priceStackArg) -> sol::table
+{
+    auto* PChar = toChar(player);
+
+    if (const auto code = eligibility(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    // (2026-12-14, Discord Zerikferil: "HC players can post things on the AH straight from the trove") Iron, Steel and
+    // Silver have no auction house: not from the trove either. Randomized (4) is not hardcore and keeps it.
+    if (const auto mode = PChar->getCharVar(HardcoreVar); mode >= 1 && mode <= 3)
+    {
+        return refuse("hardcore");
+    }
+
+    const auto scope       = toText(scopeArg);
+    const auto reqid       = toText(reqidArg);
+    const auto rowId       = toUInt(rowIdArg, 1, 0xFFFFFFFF);
+    const auto itemId      = toUInt(itemIdArg, 1, 0xFFFE);
+    const auto qty         = toUInt(qtyArg, 1, 0xFFFFFFFF);
+    const auto priceSingle = toUInt(priceSingleArg, 0, MaxListPrice);
+    const auto priceStack  = toUInt(priceStackArg, 0, MaxListPrice);
+    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty || !priceSingle || !priceStack)
+    {
+        return refuse("badreq");
+    }
+
+    AccountView view;
+    if (const auto code = loadAccount(PChar, view); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto params = fmt::format("list|actor={}|row={}|item={}|qty={}|p1={}|ps={}", PChar->id, *rowId, *itemId, *qty, *priceSingle, *priceStack);
+
+    if (!scope || !scopeMatches(PChar->id, *scope))
+    {
+        return refuse("epoch");
+    }
+
+    const auto earlier = findRequest(view.accid, *reqid);
+    if (!earlier)
+    {
+        return refuse("busy");
+    }
+    if (earlier->found)
+    {
+        return answerEarlier(*earlier, params);
+    }
+
+    if (!view.lockState.empty())
+    {
+        return refuse(view.lockState);
+    }
+    if (const auto code = transferBlock(PChar); !code.empty())
+    {
+        return refuse(code);
+    }
+
+    const auto stored = db::preparedStmt("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ?",
+                                         *rowId,
+                                         view.accid,
+                                         view.owner);
+    if (!stored)
+    {
+        return refuse("busy");
+    }
+    if (!stored->next())
+    {
+        return refuse("gone");
+    }
+    const auto storedItem = stored->get<uint16>("itemid");
+    const auto storedQty  = stored->get<uint32>("quantity");
+    const auto signature  = stored->get<std::string>("signature");
+    const auto extraBytes = rawExtraOf(stored);
+    if (storedItem != *itemId)
+    {
+        return refuse("stale");
+    }
+    if (*qty != storedQty)
+    {
+        return refuse("qty"); // whole rows only
+    }
+    const bool plain = signature.empty() && extraBytes.size() == ExtraSize &&
+                       std::all_of(extraBytes.begin(), extraBytes.end(), [](char c)
+                                   { return c == 0; });
+    if (!plain)
+    {
+        return refuse("noauction"); // the auction house keeps no signature and no data of an item
+    }
+
+    const Extra noExtra{};
+    auto PItem = hydrate(storedItem, 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return refuse("unknown");
+    }
+    if (const auto code = itemPolicy(PItem.get(), false); !code.empty())
+    {
+        return refuse(code);
+    }
+    if (PItem->getAHCat() == 0 || PItem->hasFlag(xi::ItemFlag::NoAuction) || PItem->hasFlag(xi::ItemFlag::Exclusive))
+    {
+        return refuse("noauction");
+    }
+
+    const uint32 size    = std::max<uint32>(1, PItem->getStackSize());
+    const uint32 stacks  = (size > 1 && *priceStack > 0) ? storedQty / size : 0;
+    const uint32 singles = storedQty - stacks * size;
+    if ((stacks > 0 && *priceStack == 0) || (singles > 0 && *priceSingle == 0))
+    {
+        return refuse("price");
+    }
+    if (stacks + singles > MaxListings)
+    {
+        return refuse("toomany");
+    }
+
+    uint64                    rev = 0;
+    std::string               result;
+    std::optional<FenceIssue> fenceIssue;
+    bool                      witnessSent = false;
+    const uint32              now         = earth_time::timestamp();
+    const auto                sellerName  = PChar->getName();
+
+    TxOutcome outcome = TxOutcome::NotCommitted;
+    try
+    {
+        outcome = runTransaction(
+            [&]
+            {
+                openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
+
+                const auto row = must(db::preparedStmt("SELECT itemid, quantity, signature, extra FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? FOR UPDATE",
+                                                       *rowId,
+                                                       view.accid,
+                                                       view.owner),
+                                      "item row lock");
+                if (!row->next())
+                {
+                    throw Refusal("gone");
+                }
+                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty ||
+                    row->get<std::string>("signature") != signature || rawExtraOf(row) != extraBytes)
+                {
+                    throw Refusal("stale");
+                }
+
+                mustAffect(db::preparedStmt("DELETE FROM warehouse_item WHERE id = ? AND accid = ? AND owner = ? AND quantity = ?",
+                                            *rowId,
+                                            view.accid,
+                                            view.owner,
+                                            storedQty),
+                           1,
+                           "item delete");
+
+                for (uint32 i = 0; i < stacks + singles; ++i)
+                {
+                    const bool isStack = i < stacks;
+                    mustAffect(db::preparedStmt("INSERT INTO auction_house (itemid, stack, seller, seller_name, date, price) VALUES (?, ?, ?, ?, ?, ?)",
+                                                storedItem,
+                                                isStack ? 1 : 0,
+                                                PChar->id,
+                                                sellerName,
+                                                now,
+                                                isStack ? *priceStack : *priceSingle),
+                               1,
+                               "auction listing");
+                }
+
+                mustAffect(db::preparedStmt("UPDATE warehouse_account SET rev = rev + 1 WHERE accid = ?", view.accid), 1, "revision");
+                const auto revRow = must(db::preparedStmt("SELECT rev FROM warehouse_account WHERE accid = ?", view.accid), "revision read");
+                if (!revRow->next())
+                {
+                    throw StatementFailed("no revision");
+                }
+                rev = revRow->get<uint64>("rev");
+
+                result = fmt::format("row={}|slot=0|qty={}|left=0|rev={}|stacks={}|singles={}", *rowId, storedQty, rev, stacks, singles);
+
+                witnessSent = true;
+                mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
+                                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                            view.accid,
+                                            PChar->id,
+                                            *reqid,
+                                            "list",
+                                            params,
+                                            result,
+                                            *rowId,
+                                            0,
+                                            storedItem,
+                                            storedQty,
+                                            signature,
+                                            noExtra,
+                                            0,
+                                            rev),
+                           1,
+                           "witness");
+            },
+            true);
+    }
+    catch (const ReplayFound&)
+    {
+        ensureNoOpenTransaction(PChar);
+        const auto logged = findRequest(view.accid, *reqid);
+        if (logged && logged->found)
+        {
+            return answerEarlier(*logged, params);
+        }
+        return refuse("busy");
+    }
+    catch (const Refusal& refusal)
+    {
+        ensureNoOpenTransaction(PChar);
+        if (fenceIssue)
+        {
+            persistLock(view.accid, fenceIssue->state, fenceIssue->detail);
+        }
+        return refuse(refusal.code);
+    }
+    catch (const std::exception& e)
+    {
+        ShowErrorFmt("[XITrove] auction listing {} by {} failed{}: {}", *reqid, PChar->getName(), witnessSent ? " at the witness" : "", e.what());
+        ensureNoOpenTransaction(PChar);
+        return refuse("db");
+    }
+
+    if (outcome == TxOutcome::Unsafe)
+    {
+        failClosed(PChar, fmt::format("auction listing {}: the connection's transaction state is unknown after a failed START TRANSACTION", *reqid));
+        return refuse("halted");
+    }
+    if (outcome == TxOutcome::NotCommitted)
+    {
+        return refuse("db");
+    }
+    if (outcome == TxOutcome::Unknown)
+    {
+        const auto committed = resolveOutcome(PChar, view.accid, *reqid, params);
+        if (!committed)
+        {
+            return refuse("halted");
+        }
+        if (!*committed)
+        {
+            return refuse("db");
+        }
+    }
+
+    sol::table out = resultTable(result);
+    out["ok"]      = true;
+    out["code"]    = "ok";
+    out["op"]      = "list";
     out["replay"]  = false;
     return out;
 }
@@ -7163,6 +7516,11 @@ class XiTroveModule : public CPPModule
                            { return guarded([&] { return apiVoid(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveMerge", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiMerge(player, arg(va, 0), arg(va, 1)); }); });
+        // (2026-12-14) the auction house from the trove: suggested prices, and one row put up
+        ::lua.set_function("XiTroveAhPrice", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiAhPrice(player, arg(va, 0)); }); });
+        ::lua.set_function("XiTroveList", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiList(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), arg(va, 6)); }); });
         // squad bags (the mate's id first; 0 is never a bag)
         ::lua.set_function("XiTroveBagsAvailable", []()
                            { return moduleEnabled && bagsAvailable && !halted(); });

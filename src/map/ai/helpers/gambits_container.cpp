@@ -534,6 +534,55 @@ auto CGambitsContainer::AddGambit(const Gambit_t& gambit) -> std::string
     return gambits.back().identifier;
 }
 
+// XI: Forever Offline (2026-12-14, gear swaps for squads): see Gambit_t::gear_set
+auto CGambitsContainer::SetGearSet(const std::string& id, const uint16 gearSet) -> bool
+{
+    for (auto& gambit : gambits)
+    {
+        if (gambit.identifier == id)
+        {
+            gambit.gear_set = gearSet;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+namespace
+{
+
+// XI: Forever Offline (2026-12-14, gear swaps): while a rule that names a gear set runs its actions, the set's number is in
+// the owner's local var GAMBIT_GEAR_SET; it is cleared however the scope is left, so no later action reads a stale number.
+struct GearSetScope
+{
+    CBattleEntity* PEntity;
+    bool           on;
+
+    GearSetScope(CBattleEntity* PEntityIn, const uint16 gearSet)
+    : PEntity(PEntityIn)
+    , on(gearSet != 0 && PEntityIn != nullptr)
+    {
+        if (on)
+        {
+            PEntity->SetLocalVar("GAMBIT_GEAR_SET", gearSet);
+        }
+    }
+
+    ~GearSetScope()
+    {
+        if (on)
+        {
+            PEntity->SetLocalVar("GAMBIT_GEAR_SET", 0);
+        }
+    }
+
+    GearSetScope(const GearSetScope&)                    = delete;
+    auto operator=(const GearSetScope&) -> GearSetScope& = delete;
+};
+
+} // namespace
+
 void CGambitsContainer::RemoveGambit(const std::string& id)
 {
     std::erase_if(gambits,
@@ -730,6 +779,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // before the weapon skill (DEV log). A completed ability state may be replaced (CAbilityState::CanChangeState), so the
         // weapon skill starts now, through the usual path; if it cannot (window, range), nothing changes.
         const bool locked = (busy && !SataAbilityEndsThisTick(tick)) || POwner->PAI->IsCurrentState<CInactiveState>();
+
+        // (2026-12-14) a character: the other of the two a moment after the first has acted, not after its whole animation
+        if (locked && SataStackDue() && TryStackSata(tick))
+        {
+            co_return;
+        }
+
         switch (sata::NextFollowUp(true, tick > m_sataFollowUpUntil, locked, hasEffect, static_cast<uint16>(POwner->health.tp)))
         {
             case sata::FollowUp::TryWeaponSkill:
@@ -757,7 +813,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 // weapon skill is tried now, not on the next rules pass, so a late use that fails still closes in time
                 // (closer openings only: At TP and other paired uses keep the rules pass, as before)
                 if (sata::CloseAfterLostEffect(tick > m_sataFollowUpUntil, locked, hasEffect, static_cast<uint16>(POwner->health.tp)) &&
-                    CloserOpening(POwner->GetBattleTarget()).has_value() && TryTrustSkill())
+                    CloserOpening(POwner->GetBattleTarget()).has_value() && (WeaponSkillsByRules() ? RuleWeaponSkillNow(true) : TryTrustSkill()))
                 {
                     WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget());
                     m_lastAction = tick + static_cast<std::chrono::milliseconds>(xirand::GetRandomNumber(2000, 3000));
@@ -779,7 +835,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
     // XI: Forever Offline (2026-11-30, squad_reaction.h) while the mate's target casts / readies a move / uses an ability and a
     // rule reacts to that, the rules run on every tick (until the mate acts), not only at the 2-3 s cadence
-    if ((tick + position_offset) < m_lastAction && (supportOnly || !ReactionPassDue(busy)))
+    // (2026-12-14) and once when a skillchain window opens that its Sneak / Trick Attack rule may close
+    if ((tick + position_offset) < m_lastAction && (supportOnly || (!ReactionPassDue(busy) && !SataClosePassDue(busy))))
     {
         co_return;
     }
@@ -1459,6 +1516,9 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // XI: Forever Offline: an action counts as executed only when the controller started it (Cast/Ability/MobSkill
         // returned true; RangedAttack: its own delay passed). A refused action no longer starts the rule's retry timer.
         bool executedAnyAction = false;
+        // XI: Forever Offline (2026-12-14, gear swaps for squads): this rule's gear set, for as long as its actions are run
+        // (until the end of this pass over the rule, however it is left)
+        const GearSetScope gearSetScope(static_cast<CBattleEntity*>(POwner), gambit.gear_set);
         // (2026-11-30) a rule of Blood Pacts only: the avatar acts, the mate's turn stays free (squad_pact_rule.h)
         bool pactOnly = std::ranges::all_of(gambit.actions, [](const Action_t& a)
                                             {
@@ -4116,6 +4176,7 @@ auto CGambitsContainer::RuleWeaponSkillNow(const bool fire) -> bool
             continue;
         }
 
+        const GearSetScope gearSetScope(fire ? static_cast<CBattleEntity*>(POwner) : nullptr, gambit.gear_set); // (gear swaps: this rule's set)
         if (TryRuleWeaponSkill(gambit.actions.front(), !fire, true))
         {
             if (fire)
@@ -4243,15 +4304,18 @@ auto CGambitsContainer::TpRuleReady(const timer::time_point tick) -> bool
 // its weapon skill settings close (Close, Open + Close, the engine's CLOSER / CLOSER_UNTIL_TP) and one of its weapon skills
 // forms a skillchain with the opening, the test the real closing choice makes. Returns the milliseconds since the opening
 // landed and the opening's duration, or nothing. Any opener counts (a member, a player, a trust).
-auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>
+auto CGambitsContainer::CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>
 {
     if (target == nullptr || tp_skills.empty())
     {
         return std::nullopt;
     }
 
-    if (tp_trigger != G_TP_TRIGGER::CLOSE_ONLY && tp_trigger != G_TP_TRIGGER::OPEN_CLOSE_AT_TP && tp_trigger != G_TP_TRIGGER::CLOSER &&
-        tp_trigger != G_TP_TRIGGER::CLOSER_UNTIL_TP)
+    // (2026-12-14, Discord Jaymz) weapon skills by rules: those settings are not used, the rules say whether it closes (below)
+    const bool byRules = WeaponSkillsByRules();
+    if (byRules ? POwner->GetLocalVar("SQUAD_SATA_WSHOLD") == 0
+                : (tp_trigger != G_TP_TRIGGER::CLOSE_ONLY && tp_trigger != G_TP_TRIGGER::OPEN_CLOSE_AT_TP && tp_trigger != G_TP_TRIGGER::CLOSER &&
+                   tp_trigger != G_TP_TRIGGER::CLOSER_UNTIL_TP))
     {
         return std::nullopt;
     }
@@ -4271,7 +4335,7 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
                                                 return skill.skill_type == G_REACTION::WS &&
                                                        battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
                                             });
-    if (!closes)
+    if (!closes || (byRules && !RuleCloses(resonance, PSCEffect->GetStartTime() + 3s < timer::now())))
     {
         return std::nullopt;
     }
@@ -4279,6 +4343,76 @@ auto CGambitsContainer::CloserOpening(const CBattleEntity* target) const -> std:
     const auto since    = std::chrono::duration_cast<std::chrono::milliseconds>(timer::now() - PSCEffect->GetStartTime()).count();
     const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(PSCEffect->GetDuration()).count();
     return std::make_pair(static_cast<int64>(since), static_cast<int64>(duration));
+}
+
+// XI: Forever Offline (2026-12-14, Discord Jaymz): weapon skills by rules - would the rules close this opening? The first weapon
+// skill rule whose conditions hold is the one that goes: does its weapon skill form a skillchain? (A rule for one weapon skill
+// that does not chain keeps its Sneak Attack as before.) Before the window opens no "Skillchain: open" rule holds yet: then any
+// weapon skill rule that closes it counts, so the ability can be made ready in time.
+auto CGambitsContainer::RuleCloses(const std::list<xi::SkillchainType>& resonance, const bool windowOpen) -> bool
+{
+    const auto now   = timer::now();
+    bool       later = false;
+    for (auto& gambit : gambits)
+    {
+        if (gambit.actions.empty() || gambit.actions.front().reaction != G_REACTION::WS ||
+            now < gambit.last_used + std::chrono::seconds(gambit.retry_delay))
+        {
+            continue;
+        }
+
+        const auto& action = gambit.actions.front();
+        const bool  one    = action.select == G_SELECT::SPECIFIC && action.select_arg != 0;
+        const bool  closes = std::ranges::any_of(tp_skills, [&](const TrustSkill_t& skill)
+                                                {
+                                                    const std::list<xi::SkillchainType> properties = { static_cast<xi::SkillchainType>(skill.primary),
+                                                                                                       static_cast<xi::SkillchainType>(skill.secondary),
+                                                                                                       static_cast<xi::SkillchainType>(skill.tertiary) };
+                                                    return skill.skill_type == G_REACTION::WS && (!one || skill.skill_id == action.select_arg) &&
+                                                           battleutils::FormSkillchain(resonance, properties) != xi::SkillchainType::None;
+                                                });
+        if (GambitConditionsHold(gambit))
+        {
+            return closes;
+        }
+
+        later = later || closes;
+    }
+
+    return later && !windowOpen;
+}
+
+// XI: Forever Offline (2026-12-14, Discord Jaymz, gambits_sata.h RuleClosePassDue): the rules of a thief that pairs Sneak / Trick
+// Attack with its weapon skill run at once when a window opens that they close, and every RuleHoldPassMs while the close waits
+auto CGambitsContainer::SataClosePassDue(const bool busy) -> bool
+{
+    if (busy || POwner->GetLocalVar("SQUAD_SATA_WSHOLD") == 0 || POwner->health.tp < 1000 || !WeaponSkillsByRules())
+    {
+        return false;
+    }
+
+    const auto now = timer::now();
+    if (m_sataHeldPassAt != timer::time_point{} && now >= m_sataHeldPassAt)
+    {
+        m_sataHeldPassAt = timer::time_point{};
+        return true;
+    }
+
+    const auto* target = POwner->GetBattleTarget();
+    const auto  start  = SataOpeningStart(target);
+    if (!start.has_value() || *start == m_sataPassOpening || *start + 3s >= now)
+    {
+        return false;
+    }
+
+    const auto opening = CloserOpening(target);
+    if (!opening.has_value() || !sata::RuleClosePassDue(true, false, static_cast<uint16>(POwner->health.tp), opening->first, opening->second))
+    {
+        return false;
+    }
+
+    m_sataPassOpening = *start;
+    return true;
 }
 
 // XI: Forever Offline (2026-12-03, Discord Y'shtola: after each zone a /WHM mate and the WHM both cast Protect / Shell, the
@@ -4767,6 +4901,23 @@ auto CGambitsContainer::HoldWeaponSkill(CBattleEntity* target) -> bool
             sata::MayHoldOpenWindow(opening->first, opening->second, timer::count_milliseconds(PReady->getAnimationTime())))
         {
             m_sataHeldOpening = PSCEffect->GetStartTime();
+            if (WeaponSkillsByRules())
+            {
+                m_sataHeldPassAt = timer::now() + std::chrono::milliseconds(sata::RuleHoldPassMs);
+            }
+
+            return true;
+        }
+
+        // (2026-12-14, Discord Jaymz) weapon skills by rules: the rule asked for its ability for this opening, so the close waits
+        // for it while there is time (gambits_sata.h RuleCloseWaits)
+        auto*       PAsked    = m_sataReqAbility != 0 ? ability::GetAbility(m_sataReqAbility) : nullptr;
+        const bool  requested = PAsked != nullptr && m_sataReqOpening == PSCEffect->GetStartTime() && POwner->GetLocalVar("SQUAD_SATA_REQ") == m_sataReqAbility;
+        if (requested && opening.has_value() &&
+            sata::RuleCloseWaits(WeaponSkillsByRules(), requested, POwner->GetLocalVar("SQUAD_SATA_BLOCK") > nowSeconds(), opening->first, opening->second,
+                                 timer::count_milliseconds(PAsked->getAnimationTime())))
+        {
+            m_sataHeldPassAt = timer::now() + std::chrono::milliseconds(sata::RuleHoldPassMs);
             return true;
         }
 
@@ -4924,11 +5075,16 @@ auto CGambitsContainer::TryStackSata(const timer::time_point tick) -> bool
 
     const uint16 other       = m_sataUsedAbility == ABILITY_SNEAK_ATTACK ? ABILITY_TRICK_ATTACK : ABILITY_SNEAK_ATTACK;
     const auto   otherEffect = other == ABILITY_SNEAK_ATTACK ? xi::StatusEffect::SneakAttack : xi::StatusEffect::TrickAttack;
-    const auto*  PAbility    = ability::GetAbility(other);
+    auto*        PAbility    = ability::GetAbility(other);
     // (as squad_jobs.lua J.thiefManaged for a position-free mate: melee reach; Trick Attack needs the enemy to fight someone)
-    const bool inReach = distance(POwner->loc.p, target->loc.p) < 4.0f && (other != ABILITY_TRICK_ATTACK || target->GetBattleTarget() != nullptr);
+    const bool inReach = sata::InSwingReach(distance(POwner->loc.p, target->loc.p), POwner->GetMeleeRange(target)) &&
+                         (other != ABILITY_TRICK_ATTACK || target->GetBattleTarget() != nullptr);
+    // (2026-12-14) an opening to close: one ability at most, except by the rules while the second one still fits before the close
+    const auto opening       = CloserOpening(target);
+    const bool closeInTheWay = opening.has_value() && PAbility != nullptr &&
+                               !sata::StackLeavesClose(WeaponSkillsByRules(), opening->first, opening->second, timer::count_milliseconds(PAbility->getAnimationTime()));
     if (PAbility == nullptr ||
-        !sata::MayStack(battleutils::IsSquadPositionFree(POwner), false, CloserOpening(target).has_value(),
+        !sata::MayStack(battleutils::IsSquadPositionFree(POwner), false, closeInTheWay,
                         POwner->StatusEffectContainer->HasStatusEffect(otherEffect), ability::CanLearnAbility(POwner, static_cast<ABILITY>(other)),
                         m_Host->HasAbilityRecast(other), AbilityRuleHolds(other), inReach, static_cast<uint16>(POwner->health.tp)))
     {
@@ -4980,6 +5136,22 @@ void CGambitsContainer::ResumeAttacksAfterSata(const timer::time_point tick)
     {
         PController->SetAutoAttackEnabled(m_sataPausedWas);
     }
+}
+
+// XI: Forever Offline (2026-12-14, gambits_sata.h StackDue): the paired Sneak/Trick Attack used last is the current state, it has
+// acted, its effect is on, and the shortest gap between the two is over
+auto CGambitsContainer::SataStackDue() const -> bool
+{
+    if (m_sataUsedAbility == 0 || m_sataStackTried || !POwner->PAI->IsCurrentState<CAbilityState>())
+    {
+        return false;
+    }
+
+    auto*       state    = static_cast<CAbilityState*>(POwner->PAI->GetCurrentState());
+    const auto* PAbility = state->GetAbility();
+    const bool  paired   = PAbility != nullptr && PAbility->getID() == m_sataUsedAbility;
+    const bool  effectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
+    return sata::StackDue(POwner->objtype == TYPE_PC, paired, state->IsCompleted(), effectOn, timer::count_milliseconds(timer::now() - m_sataUsedAt));
 }
 
 // XI: Forever Offline (2026-11-23, final batch I-C, gambits_sata.h AbilityEndsThisTick): the paired Sneak/Trick Attack used

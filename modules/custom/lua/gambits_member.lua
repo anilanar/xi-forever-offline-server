@@ -218,7 +218,13 @@ function M.proxy(bot, leader)
     function proxy:addListener(event, name, fn)
         -- (2026-12-06 review) the player's own gambits (!gambits): the bot handlers would swap a real Summoner's avatar for
         -- free and BotUseItem refuses a player; a player's Use item and Blood Pact rules stay their own (no action), as before
+        -- (2026-12-14, Discord Quaiton) its pet command rules use the real abilities: player_pets.lua
         if not (type(BotIsBot) == 'function' and BotIsBot(bot:getID())) then
+            if event == 'SQUAD_PET_REQUEST' then
+                bot:removeListener(name)
+                bot:addListener(event, name, require('modules/custom/lua/player_pets').onRequest)
+            end
+
             return
         end
 
@@ -489,6 +495,16 @@ function M.install(member, leader)
                 -- (the action only: { ai.r.ITEM, ai.s.SPECIFIC, item id }, squad.lua; never a condition)
                 if type(action) == 'table' and ai.r.ITEM ~= nil and action[1] == ai.r.ITEM and tonumber(action[3]) then
                     ruleItems[#ruleItems + 1] = tonumber(action[3])
+                end
+
+                -- (2026-12-14) your own character: these two do nothing there, so say so (once)
+                if type(action) == 'table' and not (type(BotIsBot) == 'function' and BotIsBot(member:getID())) then
+                    for kind, text in pairs({ ITEM = 'Use item', PACT = 'Blood Pact' }) do
+                        if ai.r[kind] ~= nil and action[1] == ai.r[kind] then
+                            pcall(require('modules/custom/lua/player_pets').tell, member, kind,
+                                text .. ' rules work for squad mates and bots, not on your own character: those rules are skipped.')
+                        end
+                    end
                 end
 
                 return add(self, target, condition, action, ...)

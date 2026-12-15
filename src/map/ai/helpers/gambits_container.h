@@ -408,6 +408,11 @@ struct Gambit_t
     // high byte (squad Rule Sets: target | include << 8 | exclude << 12).
     uint8                         role_include{ 0 };
     uint8                         role_exclude{ 0 };
+    // XI: Forever Offline (2026-12-14, gear swaps for squads): the number of the gear set a squad mate's body wears for
+    // this rule's action (modules/custom/v2/gearswap.lua gives the numbers; CGambitsContainer::SetGearSet). 0 = none.
+    // While the rule's actions run the engine keeps it in the owner's local var GAMBIT_GEAR_SET, which the character host
+    // hands to Lua right before the action (gambit_char_controller.cpp).
+    uint16                        gear_set{ 0 };
     // XI: Forever Offline (2026-12-13, gambits_rule_note.h): what happened when the engine last looked at this rule, when it
     // last acted and on whom (RuleReports). Nothing in the engine reads them.
     note::Reason      note_reason{ note::Reason::NotLooked };
@@ -509,6 +514,8 @@ public:
     auto NewGambitIdentifier(const Gambit_t& gambit) const -> std::string;
     auto AddGambit(const Gambit_t& gambit) -> std::string;
     void RemoveGambit(const std::string& id);
+    // XI: Forever Offline (2026-12-14, gear swaps): the gear set number of the rule with this identifier (Gambit_t::gear_set)
+    auto SetGearSet(const std::string& id, uint16 gearSet) -> bool;
     void RemoveAllGambits();
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
@@ -597,7 +604,9 @@ private:
     auto AbilityRuleHolds(uint16 abilityId) -> bool;
     auto TpRuleReady(timer::time_point tick) -> bool;                           // XI: Forever Offline (2026-12-04, squad_tp_rule.h)
     auto WeaponSkillWouldFire() -> bool;                                        // XI: Forever Offline: squad SA/TA pairing
-    auto CloserOpening(const CBattleEntity* target) const -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
+    auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
+    auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
+    auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
     auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
@@ -627,6 +636,7 @@ private:
     auto SataOpeningStart(const CBattleEntity* target) const -> std::optional<timer::time_point>; // a tier-0 opening's start
     auto TryUseSataWhenReady(timer::time_point tick, bool busy) -> bool;                       // I-B
     auto SataAbilityEndsThisTick(timer::time_point tick) const -> bool;                        // I-C
+    auto SataStackDue() const -> bool; // (2026-12-14) the second of Sneak / Trick Attack may go now (sata::StackDue)
     void WithdrawSataAfterWeaponSkill(const CBattleEntity* target);                            // R
     // (2026-12-08) Sneak Attack + Trick Attack together, and no swing between a paired ability and its weapon skill
     auto TryStackSata(timer::time_point tick) -> bool;
@@ -655,6 +665,9 @@ private:
     timer::time_point m_sataFollowUpUntil{};
     // (option B) the opening (its start) for which an open window was already held one pass: never held twice
     timer::time_point m_sataHeldOpening{};
+    // (2026-12-14) weapon skills by rules: the opening that had its pass at once, and the next pass while the close waits
+    timer::time_point m_sataPassOpening{};
+    timer::time_point m_sataHeldPassAt{};
     // (final batch) the request the rule's gate made: its ability, the opening (start) it was made for, and whether it was the
     // first action-taking rule of that pass (no earlier rule acted). I-B completes only such a request, for that opening.
     uint16            m_sataReqAbility{ 0 };

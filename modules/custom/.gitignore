@@ -54,3 +54,8 @@ lua/bots_coach_state.lua.bad
 lua/squad_recruits_state.lua
 lua/squad_recruit_merits_sheet.txt
 lua/squad_recruit_merits_wishes.txt
+# launcher mods (launcher_mods.py): which mods are on this session, rewritten at every PLAY
+lua/mods_state.lua
+# (2026-12-15) the XIFO app's gear changes (app_gear.lua): this world only
+lua/app_gear_sheet.txt
+lua/app_gear_wishes.txt

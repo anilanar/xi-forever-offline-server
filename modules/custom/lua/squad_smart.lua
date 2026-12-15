@@ -9,7 +9,8 @@
 --   { 'erase', mask }    "Erase": Erase when the target has one of the ticked erasable effects (2026-12-10)
 --
 -- The map server (gambits_container.cpp SquadPickSpell, G_SELECT::SQUAD_PICK) asks S.spell(caster, target, arg, n) for the
--- n-th candidate (0 = no more) and casts the first one the member can cast now (known, MP, recast). The rule's own
+-- n-th candidate (0 = no more) and casts the first one it has the MP for and that is not on recast. It does not look at
+-- whether the member has the spell at all, so S.spell leaves out what it cannot cast (S.castable). The rule's own
 -- conditions still decide whether it runs at all. arg = kind * 65536 + value (S.KIND).
 -- This file defines no globals; squad.lua loads it with require and exposes S.spell as xi.squad.smartSpell.
 -----------------------------------
@@ -245,6 +246,40 @@ function S.erase(caster, target, mask)
     return list
 end
 
+-- ---------------------------------------------------------------- what the caster has
+-- (2026-12-14, Discord Syfin: a Red Mage stopped curing at very low HP) the candidates were every tier that fits, so Cure VI
+-- or Cure V came first for one that has neither: the cast was refused and the next tier never tried. Learned (a character;
+-- a Trust has no list of its own), and high enough in the main or the support job. A Scholar's status removals and Erase
+-- need Addendum: White.
+local function castable(caster, id)
+    if caster:getObjType() == xi.objType.PC and not caster:hasSpell(id) then
+        return false
+    end
+
+    local spell = GetSpell(id)
+    if spell == nil then
+        return false
+    end
+
+    local function by(job, level)
+        local need = (job ~= nil and job ~= 0) and spell:getLevel(job) or 0
+        if need == 0 or need >= 255 or level < need then
+            return false
+        end
+
+        return job ~= xi.job.SCH or id <= xi.magic.spell.CURE_VI or
+            caster:hasStatusEffect(xi.effect.ADDENDUM_WHITE) or caster:hasStatusEffect(xi.effect.ENLIGHTENMENT)
+    end
+
+    return by(caster:getMainJob(), caster:getMainLvl()) or by(caster:getSubJob(), caster:getSubLvl())
+end
+
+-- (when it cannot be told the spell stays: the map server refuses it, as before)
+function S.castable(caster, id)
+    local ok, can = pcall(castable, caster, id)
+    return not ok or can
+end
+
 -- ---------------------------------------------------------------- the map server's question
 -- n = 1 works the list out; n > 1 reads the list made for the same caster, target and arg (the map server asks
 -- 1, 2, 3 ... in one go until one can be cast)
@@ -270,7 +305,14 @@ function S.spell(caster, target, arg, n)
                 list = S.erase(caster, target, value)
             end
 
-            kept = { target = target:getID(), arg = arg, list = list }
+            local has = {}
+            for _, spellId in ipairs(list) do
+                if S.castable(caster, spellId) then
+                    has[#has + 1] = spellId
+                end
+            end
+
+            kept = { target = target:getID(), arg = arg, list = has }
             S.last[key] = kept
         end
 

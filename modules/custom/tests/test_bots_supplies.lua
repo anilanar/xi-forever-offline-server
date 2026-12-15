@@ -255,6 +255,52 @@ clock = clock + 61
 local free = entity({ id = 1032, job = 3, lvl = 30, gil = 100000 })
 check(L.buyEssentials(free) == 0 and free.gil == 100000, '"Spells from scrolls" off: no scrolls bought')
 
+-- 9. (2026-12-14, Discord Zerikferil) a squad mate's character follows its own player's rule: Hardcore from scrolls, the world not
+do
+    local HC, NORMAL = 1, 2
+    local players = { [HC] = entity({ id = HC }), [NORMAL] = entity({ id = NORMAL }) }
+    local ownerOf = { [1040] = HC, [1041] = NORMAL }
+    local before, world = squadScrollsOn, GetPlayerByID
+    GetPlayerByID = function(id) return players[id] end
+    squadScrollsOn = function(player) return player ~= nil and player:getID() == HC end
+    xi.v2 = { member = { heldBy = function(b) return ownerOf[b:getID()] end } }
+    SPELLS[200] = { lv = { [3] = 10 }, tool = 0 }
+    SPELLS[298] = { lv = { [15] = 1 }, tool = 0 }
+    SPELLS[299] = { lv = { [15] = 1 }, tool = 0 }
+    clock = clock + 61
+    P = dofile(LUA .. '/bots_party.lua')
+
+    local hard = entity({ id = 1040, job = 3, lvl = 30 })
+    P.learn(hard)
+    check(hard.spells[200] and not hard.spells[100], 'Hardcore player, world off: below 18 by itself, 18 and up not')
+    local easy = entity({ id = 1041, job = 3, lvl = 30 })
+    P.learn(easy)
+    check(easy.spells[100] and easy.spells[107], 'a normal player\'s mate in the same world: every spell of its level')
+    local free2 = entity({ id = 1042, job = 3, lvl = 30 })
+    P.learn(free2)
+    check(free2.spells[100], 'a free bot: the world\'s switch')
+    check(P.scrollUse(hard, 4608 + 100) == 'learn' and P.scrollUse(free2, 4608 + 101) == nil, 'a scroll in its own bag is of use to the Hardcore one only')
+
+    players[HC] = nil
+    local away = entity({ id = 1040, job = 3, lvl = 31 })
+    P.learn(away)
+    check(next(away.spells) == nil, 'its player is between two areas: nothing is taught now')
+    players[HC] = entity({ id = HC })
+
+    local smn = entity({ id = 1040, job = 15, lvl = 30 })
+    players[HC].spells[298] = true
+    P.learn(smn)
+    check(smn.spells[298] and not smn.spells[299], 'a Summoner has the avatars its player has a pact with, no others')
+    players[HC].spells[299] = true
+    P.learn(smn)
+    check(smn.spells[299], '... a new pact reaches it without a new level')
+
+    local cor3 = entity({ id = 1040, job = 17, lvl = 20 })
+    P.learn(cor3)
+    check(nlearned(cor3) == 6, 'Corsair rolls come from dice: the world\'s switch, also for a Hardcore player\'s mate')
+    squadScrollsOn, GetPlayerByID, xi.v2 = before, world, nil
+end
+
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then
     error('failures')

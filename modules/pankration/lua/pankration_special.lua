@@ -446,6 +446,12 @@ xi.pankration.specialTick = function(t)
     local newWeek = stored ~= week + 1
     if newWeek then
         if stored > 0 then
+            -- The server was down when the week changed: the old week's ladder is built again, so it can be paid and
+            -- emptied. Without it ladderDef has no special ladder, and this tick failed here every second for good.
+            if not xi.pankration.specialLadder then
+                xi.pankration.specialLadder = xi.pankration.buildSpecial(stored - 1)
+            end
+
             xi.pankration.closeSpecialWeek()
         end
 

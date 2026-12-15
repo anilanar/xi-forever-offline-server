@@ -298,6 +298,8 @@ custom/cpp/squad_body.cpp
 custom/sql/squad_body.sql
 custom/lua/squad_recruits.lua
 custom/lua/squad_recruit_merits.lua
+# (2026-12-15) XIFO app: change your gear and your squad mates' gear from the Me tab; the game carries it out (needs custom/lua/squad.lua above)
+custom/lua/app_gear.lua
 custom/lua/squad_recruit_kit.lua
 # Squadmates V2 step 3 (2026-12-11): the body. Its exp is paid into its squad row by the squad's rules (custom/v2/body.lua,
 # after custom/lua/squad.lua above); what a perk gives is laid over in memory, never written (v2_body.cpp: a rebuilt map

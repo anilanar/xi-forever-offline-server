@@ -859,7 +859,30 @@ void CParty::SquadMateLevelled(const std::string& name, const uint8 level)
 {
     // (2026-11-18) synced to a squad mate who just levelled up: follow it, as the sync follows a player who levels
     // (wildthing: it stayed at the old level until /sync off and on again)
-    if (m_PSyncTarget == nullptr || m_SyncLevel == 0 || level == 0 || level == m_SyncLevel || strcmpi(name.c_str(), m_SyncName.c_str()) != 0)
+    if (m_PSyncTarget == nullptr || level == 0)
+    {
+        return;
+    }
+
+    // (XI: Forever Offline, 2026-12-15) synced to a New squad mate, a character: its level is set from its squad row
+    // (lua setLevel), not by the game's level up, which is what refreshes a sync to a player. Its own job level is read
+    // again (GetSyncLevel); nothing is done when the party already plays at it.
+    if (m_SyncLevel == 0)
+    {
+        auto* PTarget = dynamic_cast<CCharEntity*>(m_PSyncTarget);
+        if (PTarget != nullptr && strcmpi(name.c_str(), PTarget->getName().c_str()) == 0)
+        {
+            CStatusEffect* sync = PTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync);
+            if (sync != nullptr && sync->GetPower() != GetSyncLevel())
+            {
+                RefreshSync();
+            }
+        }
+
+        return;
+    }
+
+    if (level == m_SyncLevel || strcmpi(name.c_str(), m_SyncName.c_str()) != 0)
     {
         return;
     }

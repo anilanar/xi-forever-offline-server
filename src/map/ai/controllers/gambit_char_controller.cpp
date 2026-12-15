@@ -158,7 +158,11 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        // XI: Forever Offline (2026-12-14, gear swaps for squads) the gear set of the rule that casts goes on BEFORE the cast
+        // starts: CMagicState works out the cast time as it begins (GearSetBefore / GearSetRefused below)
+        const uint32 gearSet = GearSetBefore("ma", static_cast<uint32>(spellid));
+        const bool   ok      = m_PController->CPlayerController::Cast(aimed.value(), spellid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ma", static_cast<uint32>(spellid), aimed.value(), ok);
         return ok;
     }
@@ -216,7 +220,9 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::Ability(target, abilityid);
+        const uint32 gearSet = GearSetBefore("ja", abilityid); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::Ability(target, abilityid);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ja", abilityid, target, ok);
         return ok;
     }
@@ -252,9 +258,36 @@ public:
         }
 
         StandUpIfWaking();
-        const bool ok = m_PController->CPlayerController::RangedAttack(target);
+        const uint32 gearSet = GearSetBefore("ra", 0); // (gear swaps: the rule's set, see Cast)
+        const bool   ok      = m_PController->CPlayerController::RangedAttack(target);
+        GearSetRefused(gearSet, ok);
         gambits::Trace(m_PChar, "ra", 0, target, ok);
         return ok;
+    }
+
+    // XI: Forever Offline (2026-12-14, gear swaps for squads): a squad mate's body wears the gear set its rule names for the
+    // rule's action. The engine keeps the set's number in GAMBIT_GEAR_SET while that rule's actions run
+    // (gambits_container.cpp GearSetScope); here, right before the action, Lua puts the set on
+    // (modules/custom/v2/gearswap.lua S.before), and takes it off at once when the action was refused (S.after). When
+    // the action started, Lua takes it off once the character is no longer in that action. Only bots, and only when the
+    // rule names a set: any other action costs one local var read. Never the player's own character.
+    auto GearSetBefore(const char* kind, const uint32 id) -> uint32
+    {
+        const uint32 gearSet = IsBot() ? m_PChar->GetLocalVar("GAMBIT_GEAR_SET") : 0;
+        if (gearSet != 0)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.before", m_PChar, std::string(kind), id, gearSet);
+        }
+
+        return gearSet;
+    }
+
+    void GearSetRefused(const uint32 gearSet, const bool started)
+    {
+        if (gearSet != 0 && !started)
+        {
+            luautils::callGlobal<void>("xi.v2.gearswap.after", m_PChar);
+        }
     }
 
     auto WeaponSkill(const EntityId target, const uint16 wsid) -> bool override
@@ -324,7 +357,10 @@ public:
             luautils::callGlobal<void>("xi.v2.wsset.before", m_PChar, wsid);
         }
 
-        const bool ok = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        // (2026-12-14, gear swaps for squads) and the gear set of the rule itself, without its weapons (see Cast)
+        const uint32 gearSet = GearSetBefore("ws", wsid);
+        const bool   ok      = m_PController->CPlayerController::WeaponSkill(target, wsid);
+        GearSetRefused(gearSet, ok);
         if (wsSet && !ok)
         {
             luautils::callGlobal<void>("xi.v2.wsset.after", m_PChar);

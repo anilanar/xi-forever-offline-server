@@ -876,8 +876,13 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
+    // (2026-12-14, the owner: the puller is slow to start for home) its song has landed: only the animation is left, which moving
+    // cannot cancel (CMagicState::HasMoved is asked when the cast ends). Out on a camp pull (bots.lua holdForPull) it walks then.
+    const bool sungAndPulling = PChar->PAI && PChar->PAI->IsCurrentState<CMagicState>() && PChar->PAI->GetCurrentState()->IsCompleted() &&
+                                PChar->GetLocalVar("GAMBIT_PULLING") > static_cast<uint32>(std::time(nullptr));
+
     // moving cancels a spell, a shot and an item: a bot that is casting (a cure on you, say) stands still until it is done
-    if (PChar->PAI && (PChar->PAI->IsCurrentState<CMagicState>() || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
+    if (PChar->PAI && ((PChar->PAI->IsCurrentState<CMagicState>() && !sungAndPulling) || PChar->PAI->IsCurrentState<CRangeState>() || PChar->PAI->IsCurrentState<CItemState>()))
     {
         return;
     }

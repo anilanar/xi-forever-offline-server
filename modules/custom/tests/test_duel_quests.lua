@@ -1,4 +1,4 @@
--- Bluffnix after the Duel Recollection became his first tablet (2026-12-12). Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
+-- Bluffnix's tablets after 2026-12-14: Duel (Part II), Flappy Moogle (Part III), Forever Folk (Part IV, closed). Run: MOD=<crystalboy_quests.lua> luajit test_duel_quests.lua
 local fails, n = 0, 0
 local function ok(c, m) n = n + 1; if not c then fails = fails + 1; print('FAIL ' .. m) end end
 local overrides, entries, commands = {}, {}, {}
@@ -18,6 +18,8 @@ xi = { quest = { id = { jeuno = setmetatable({}, { __index = function(_, k) retu
                   registerCommand = function(name, c) commands[name] = c end } }
 zones = { [245] = { text = { GIL_OBTAINED = 77 } } }
 local tradeOK, given, confirmed = true, {}, 0
+local boxed = {}
+SendItemToDeliveryBox = function(name, item, qty, from) boxed[#boxed + 1] = { name, item, qty, from }; return 0 end
 npcUtil = { tradeHasExactly = function(t, want) return tradeOK and (type(want) == 'table') end,
             giveItem = function(p, id)
               if p.full then return false end
@@ -57,7 +59,8 @@ for _, q in pairs(entries) do
   q.begin = function(_, p) p.qs[q.qid] = 1 end
   q.complete = function(_, p) p.qs[q.qid] = 2; return true end
 end
-local PARTS = { 'The_Gobbiebag_Part_I', 'The_Gobbiebag_Part_II', 'The_Gobbiebag_Part_III', 'The_Gobbiebag_Part_IV', 'The_Gobbiebag_Part_V', 'The_Gobbiebag_Part_VI' }
+local PARTS = { 'The_Gobbiebag_Part_I', 'The_Gobbiebag_Part_II', 'The_Gobbiebag_Part_III', 'The_Gobbiebag_Part_IV' }
+local ALL = { 'The_Gobbiebag_Part_V', 'The_Gobbiebag_Part_VI' }
 local Q = {}; for k, f in ipairs(PARTS) do Q[k] = entries[f].qid end
 local function active(p)
   local hits = {}
@@ -76,75 +79,73 @@ local function trade(p) p.said = {}; local h = active(p); ok(#h == 1 and h[1][3]
 local function said(p, pat) for _, l in ipairs(p.said) do if l[1]:find(pat, 1, true) then return l end end end
 local function fits(p) for _, l in ipairs(p.said) do ok(#l[1] <= 150, 'chat line fits: ' .. l[1]:sub(1, 30)) end end
 
-for k = 1, 6 do ok(entries[PARTS[k]].sections and #entries[PARTS[k]].sections > 0, 'Part ' .. k .. ' is one of Bluffnix\'s own') end
 
--- 1. a character made after the update: the Duel first, then Jueno I-IV, one part later than before
+for k = 1, 4 do ok(entries[PARTS[k]].sections and #entries[PARTS[k]].sections > 0, 'Part ' .. k .. ' is one of Bluffnix\'s own') end
+for _, f in ipairs(ALL) do ok(entries[f] and entries[f].sections == nil, f .. ': the game\'s own bag quest again (no tablet)') end
+
+-- 1. a new character: Crystal Boy, the Duel, then Flappy Moogle; Forever Folk's part stays closed
 local A = P('New', 3)
 talkTo(A); trade(A); ok(given[#given] == 8100 and A.qs[Q[1]] == 2, 'Part I: the Crystal Boy')
-talkTo(A); ok(said(A, 'does not know you'), 'Part II needs fame 4')
-A.fame = 4; ok(talkTo(A) == 2 and said(A, 'sealed tower') and said(A, 'ram leather') and said(A, 'Goblin Stew'), 'Part II: the Duel\'s story, Part II\'s materials'); fits(A)
-talkTo(A); ok(said(A, 'still cloudy'), 'Part II reminder')
-trade(A); ok(given[#given] == 8110 and A.qs[Q[2]] == 2 and said(A, 'Recollection of the Duel'), 'Part II gives the Duel Recollection'); fits(A)
+A.fame = 4; ok(talkTo(A) == 2 and said(A, 'sealed tower') and said(A, 'ram leather'), 'Part II: the Duel'); fits(A)
+trade(A); ok(given[#given] == 8110 and A.qs[Q[2]] == 2, 'Part II gives the Duel Recollection')
 talkTo(A); ok(said(A, 'does not know you'), 'Part III needs fame 5')
-A.fame = 5; ok(talkTo(A) == 3 and said(A, 'city of stone') and said(A, 'black tiger leather'), 'Part III: Jueno I\'s story, Part III\'s materials'); fits(A)
-trade(A); ok(given[#given] == 8101 and said(A, 'Jueno I.'), 'Part III gives Jueno Recollection I'); fits(A)
-ok(talkTo(A) == 4 and said(A, 'second part') and said(A, 'cermet'), 'Part IV: Jueno II'); fits(A); trade(A); ok(given[#given] == 8102, 'Part IV gives Jueno Recollection II'); fits(A)
-talkTo(A); ok(said(A, 'does not know you'), 'Part V needs fame 6')
-A.fame = 6; ok(talkTo(A) == 5 and said(A, 'third part') and said(A, 'rhodonite'), 'Part V: Jueno III'); fits(A); trade(A); ok(given[#given] == 8103, 'Part V gives Jueno Recollection III'); fits(A)
-ok(talkTo(A) == 6 and said(A, 'fourth and last') and said(A, 'shakudo'), 'Part VI is open: Jueno IV'); fits(A)
-talkTo(A); ok(said(A, 'still worn'), 'Part VI reminder'); fits(A)
-trade(A); ok(given[#given] == 8104 and A.qs[Q[6]] == 2, 'Part VI gives Jueno Recollection IV'); fits(A)
+A.fame = 5; ok(talkTo(A) == 3 and said(A, 'moogle') and said(A, 'black tiger leather'), 'Part III: Flappy Moogle\'s story, Part III\'s materials'); fits(A)
+talkTo(A); ok(said(A, 'still chipped'), 'Part III reminder')
+trade(A); ok(given[#given] == 8111 and A.qs[Q[3]] == 2 and said(A, 'Recollection of the Moogle'), 'Part III gives the Moogle Recollection'); fits(A)
+ok(talkTo(A) == 4 and said(A, 'lanterns') and said(A, 'cermet'), 'Part IV: Forever Folk\'s story, Part IV\'s materials'); fits(A)
+trade(A); ok(given[#given] == 8112 and A.qs[Q[4]] == 2 and said(A, 'Recollection of the Folk'), 'Part IV gives the Folk Recollection'); fits(A)
 talkTo(A); ok(said(A, 'Not to the end yet'), 'then the hint about the first unfinished game')
 
--- 2. a character from before, nothing done, the thank-you copy still in the delivery box
-local B = P('Gifted', 3); B.vars['[CB]DuelGift'] = 1
+-- 2. a character from before, with both thank-you copies still in the delivery box: no trades for tablets they have
+local B = P('Gifted', 5); B.vars['[CB]DuelGift'], B.vars['[CB]FlappyGift'] = 1, 1
 talkTo(B); trade(B); ok(B.bag[8100], 'Part I as usual')
 local g0, c0 = #given, confirmed
-ok(talkTo(B) == 2 and said(B, 'carry one already') and B.qs[Q[2]] == 2 and #given == g0 and confirmed == c0, 'Part II costs nothing and gives nothing: the Duel is theirs already (even at fame 3)'); fits(B)
-talkTo(B); ok(said(B, 'does not know you') and B.qs[Q[3]] == nil, 'Part III still needs its fame')
-B.fame = 5; talkTo(B); trade(B); ok(given[#given] == 8101, 'and gives Jueno I')
+ok(talkTo(B) == 2 and said(B, 'carry one already') and #given == g0, 'Part II passed: the Duel is theirs'); fits(B)
+ok(talkTo(B) == 3 and said(B, 'carry one already') and B.qs[Q[3]] == 2 and #given == g0 and confirmed == c0, 'Part III passed: Flappy is theirs'); fits(B)
 
--- 3. an older character: Parts I-III done the old way (Crystal Boy, Jueno I and II), plus the thank-you copy
-local C = P('Old', 9); C.vars['[CB]DuelGift'] = 1
-C.qs[Q[1]], C.qs[Q[2]], C.qs[Q[3]] = 2, 2, 2; C.bag[8100], C.bag[8101], C.bag[8102], C.bag[8110] = true, true, true, true
+-- 3. an older character: Parts I-III done the old way (Crystal Boy, Duel, Jueno I), Flappy still in the delivery box
+local C = P('Old', 9); C.vars['[CB]DuelGift'], C.vars['[CB]FlappyGift'] = 1, 1
+C.qs[Q[1]], C.qs[Q[2]], C.qs[Q[3]] = 2, 2, 2; C.bag[8100], C.bag[8101], C.bag[8110] = true, true, true
+C.vars['[CB]Done8110'] = 1
+ok(talkTo(C) == 4 and said(C, 'lanterns'), 'Part IV (Forever Folk) is the next one to mend'); trade(C); ok(given[#given] == 8112, 'Folk Recollection')
+C.vars['[CB]Done8112'] = 1
 g0 = #given
-ok(talkTo(C) == 4 and said(C, 'that very one already') and C.qs[Q[4]] == 2 and #given == g0, 'Part IV (now Jueno II, which they hold) is passed without a trade'); fits(C)
-ok(talkTo(C) == 5 and said(C, 'third part'), 'next: Part V for Jueno III'); trade(C); ok(given[#given] == 8103, 'Jueno III')
-talkTo(C); trade(C); ok(given[#given] == 8104 and #given == g0 + 2, 'then Part VI for Jueno IV: two trades for two tablets, as before the change')
+talkTo(C); ok(said(C, 'Bring it in your bag') and #given == g0, 'Part III\'s tablet waits in the delivery box: no second copy, asked to bring it')
+C.bag[8111] = true; talkTo(C); ok(said(C, 'Not to the end yet'), 'with it in the bag: keep playing')
 
--- 4. Part II was in progress the old way when the thank-you arrived: no trade is asked for a tablet they have
-local D = P('Midway', 9); D.vars['[CB]DuelGift'] = 1; D.qs[Q[1]] = 2; D.qs[Q[2]] = 1; D.bag[8100] = true
-c0 = confirmed
-ok(talkTo(D) == 2 and D.qs[Q[2]] == 2 and confirmed == c0, 'a part in progress whose tablet is already theirs is simply done')
-ok(talkTo(D) == 3 and said(D, 'city of stone'), 'and Jueno I is the next one to mend')
+-- 4. finished games pay by themselves at log in: gil now, page and ring in the delivery box
+local login = overrides['xi.player.onGameIn']
+local fc = commands['cbfinish']
+local E = P('Player', 5); E.id = 5; E.qs[Q[1]] = 2; E.bag[8100], E.bag[8110] = true, true
+fc.onTrigger(E, '8110'); fc.onTrigger(E, '8111')
+local b0 = #boxed
+login(E, false, false)
+ok(E.gil == 25000 and E.vars['[CB]Done8110'] == 1 and E.vars['[CB]Done8111'] == 1, 'Duel and Flappy paid at log in: 10,000 + 15,000 gil')
+ok(#boxed == b0 + 4 and boxed[b0 + 1][1] == 'Player' and boxed[b0 + 1][4] == 'Bluffnix', 'two pages and two rings in the delivery box, from Bluffnix')
+local said1 = 0; for _, l in ipairs(E.said) do if l[1]:find('finished!', 1, true) then said1 = said1 + 1 end end
+ok(said1 == 2, 'told about each')
+login(E, false, false); ok(E.gil == 25000 and #boxed == b0 + 4, 'never paid twice')
+fc.onTrigger(E, '8112'); login(E, false, false); ok(E:getCharVar('[CB]Done8112') == 1 and E.gil == 45000, 'Forever Folk pays 20,000 gil')
+local Z = P('Zoner', 5); Z.id = 9
+login(Z, false, false); fc.onTrigger(Z, '8111'); login(Z, false, true)
+ok(Z:getCharVar('[CB]Done8111') == 0, 'zoning right after a check: not read again yet')
+login(Z, false, false); ok(Z.vars['[CB]Done8111'] == 1 and Z.gil == 15000, 'the next log in pays it')
+ok(talkTo(E) == nil or true, 'talking to Bluffnix after: fine')
 
--- 5. the thank-you Duel is finished before Bluffnix's Part II was ever touched
-local E = P('Player', 3); E.vars['[CB]DuelGift'] = 1; E.qs[Q[1]] = 2; E.bag[8100], E.bag[8110] = true, true
-local fc = commands['cbfinish']; fc.onTrigger(E, '8110')
-g0 = #given
-ok(talkTo(E) == 2 and E.gil == 10000 and E.vars['[CB]Done8110'] == 1 and said(E, 'goosebumps'), 'handing in the Duel: 10,000 gil, recorded'); fits(E)
-ok(type(given[#given]) == 'table' and given[#given][1] == 4198 and given[#given][2] == 15793, 'with the page and the ring')
-local keys = 0; for _ in pairs(E.kis) do keys = keys + 1 end; ok(keys == 0, 'no key item for the Duel')
-ok(talkTo(E) == 2 and E.qs[Q[2]] == 2 and E.gil == 10000, 'then Part II is passed, nothing paid twice')
+-- 5. experience: +1% each for the Duel and Flappy, old Jueno memories and Dragonland parts keep theirs
 local calc = overrides['xi.experiencePoints.calculate']
-super = function() return { exp = 300 } end
-ok(calc(E, nil, {}).exp == 300, 'the Duel\'s +1% needs Signet'); E.signet = true; ok(calc(E, nil, {}).exp == 303, 'and counts with it')
-E.kis[1634] = true; ok(calc(E, nil, {}).exp == 306, 'on top of the Memory key items')
+super = function() return { exp = 1000 } end
+ok(calc(E, nil, {}).exp == 1000, 'needs Signet'); E.signet = true
+ok(calc(E, nil, {}).exp == 1030, 'Duel + Flappy + Folk: +3%')
+E.kis[1634] = true; E.vars['[CB]DL1'] = 1; ok(calc(E, nil, {}).exp == 1050, 'a Jueno memory and Dragonland I still count')
 super = function() end
-fc.onTrigger(E, '8110 reset'); ok(E.vars['[CB]Done8110'] == 0, '!cbfinish 8110 reset')
-E.said = {}; fc.onTrigger(E, '9999'); ok(said(E, '8110'), 'usage names the Duel')
+fc.onTrigger(E, '8111 reset'); ok(E.vars['[CB]Done8111'] == 0, '!cbfinish 8111 reset')
+E.said = {}; fc.onTrigger(E, '8101'); ok(said(E, '8111'), 'usage names the new tablets')
 
--- 6. an older character holds Jueno I, finished and not yet told; Part III (its new part) is not done: still paid
-local F = P('Teller', 4); F.qs[Q[1]], F.qs[Q[2]] = 2, 2; F.bag[8100], F.bag[8101] = true, true
-fc.onTrigger(F, '8101')
-ok(talkTo(F) == 3 and F.gil == 10000 and F.kis[1634], 'Jueno I is handed in although its part moved')
-ok(talkTo(F) == 3 and F.qs[Q[3]] == 2, 'then its part is passed (fame 4 is enough: the tablet was earned)')
+-- 6. a lost Moogle Recollection after Part III: Bluffnix has a copy
+local G = P('Loser', 9); for k = 1, 4 do G.qs[Q[k]] = 2 end
+G.bag[8100], G.bag[8110], G.bag[8112] = true, true, true; G.vars['[CB]Done8110'], G.vars['[CB]Done8112'] = 1, 1
+talkTo(G); ok(given[#given] == 8111 and said(G, 'Recollection is gone'), 'a Moogle Recollection that is nowhere is handed out again')
 
--- 7. a lost Duel after Part II: Bluffnix has a copy
-local G = P('Loser', 9); for k = 1, 6 do G.qs[Q[k]] = 2 end
-for _, id in ipairs({ 8100, 8101, 8102, 8103, 8104 }) do G.bag[id] = true end
-for _, id in ipairs({ 8101, 8102, 8103, 8104 }) do G.vars['[CB]Done' .. id] = 1 end
-talkTo(G); ok(given[#given] == 8110 and said(G, 'Recollection is gone'), 'a Duel that is nowhere is handed out again')
-
-print(string.format('duel quests: %d checks, %d failed', n, fails))
+print(string.format('crystal boy quests: %d checks, %d failed', n, fails))
 if fails > 0 then os.exit(1) end

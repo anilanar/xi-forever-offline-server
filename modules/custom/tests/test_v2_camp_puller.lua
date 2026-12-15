@@ -280,7 +280,9 @@ do
     check(turn(p, war, st) and did('BotHeal'), 'it stands up and goes')
     check(turn(p, war, st) and did('BotFollow'), 'it walks to the monster')
     pullable.target, war.x, pullable.x = war, 30, 30
+    DID = {}
     check(turn(p, war, st) and st.pull.phase == 'back', 'the monster is on it: back to camp')
+    check(did('BotMoveTo'), '... and it runs on that same turn (2026-12-14, Discord Jaymz: it stood still a second)')
     check(turn(p, war, st) and did('BotMoveTo'), 'on its way back')
     war.x, pullable.x = 3, 5
     check(not turn(p, war, st) and st.pull == nil and c.state == 'fighting', 'home: the camp fights')
@@ -521,20 +523,24 @@ do
     check(not turn(p, war, st) and c.state == 'fighting', 'and it does not run past the camp')
 end
 
-section('Utsusemi and Monomi before the pull')
+section('Utsusemi before the pull, not Monomi (2026-12-14)')
 do
     local p, _, war, _, st = out(13, 37)
     war.learned, war.effects = { [338] = true, [318] = true }, {}
     CAST_OK = false
     check(turn(p, war, st) and #CASTS == 0 and not did('BotFollow'), 'still getting up from its rest: it waits')
     CAST_OK = true
-    check(turn(p, war, st) and CASTS[1] == 338, 'Utsusemi: Ichi first')
+    check(turn(p, war, st) and CASTS[1] == 338, 'Utsusemi: Ichi')
     CASTING, st.pull.castAt = true, 0
     check(turn(p, war, st) and #CASTS == 1 and not did('BotFollow'), 'it stands while it casts')
     CASTING, war.effects[66] = false, true
-    check(turn(p, war, st) and CASTS[2] == 318, 'then Monomi: Ichi')
+    check(turn(p, war, st) and #CASTS == 1 and did('BotFollow'), 'then off it goes: no Monomi, though it knows it')
+
+    p, _, war, _, st = out(13, 37)
+    war.learned, war.effects = { [338] = true, [318] = true }, {}
+    turn(p, war, st)
     st.pull.castAt = 0
-    check(turn(p, war, st) and #CASTS == 2 and did('BotFollow'), 'that one failed (no tools): no second try, off it goes')
+    check(turn(p, war, st) and #CASTS == 1 and did('BotFollow'), 'Utsusemi failed (no tools): no second try, off it goes')
 
     for _, case in ipairs({ { 'support Ninja under 12', 13, 11, { [338] = true } }, { 'not learned', 13, 37, {} },
                             { 'no Ninja', WHM, 37, { [338] = true } }, { 'on recast', 13, 20, { [338] = true }, true } }) do

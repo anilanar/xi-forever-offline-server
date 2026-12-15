@@ -831,6 +831,48 @@ do
     local back, whyNot = G.decodeRule(wire or '', 1)
     check(back ~= nil and back.action[1] == 'sata' and back.action[2] == 'BEST', 'sata: there and back on the wire: ' .. tostring(wire) .. ' ' .. tostring(whyNot))
     check(G.capsMore2():find('sata1', 1, true) ~= nil, 'the editor is told (sata1)')
+    -- (2026-12-14, Discord Jaymz) "Skillchain open" in a rule on the mate itself, naming nobody: read on its enemy
+    do
+        local function condsOf(r)
+            local mate = call('THF', 75)
+            mate.gambits = {}
+            H.setLevel(75)
+            H.applyRules(mate, { r }, false)
+            return mate.gambits
+        end
+        -- the subject the engine gets for the condition NAME in a row (nil: not there)
+        local function subject(row, name)
+            local list = type(row.condition[1]) == 'table' and row.condition or { row.condition }
+            for _, c in ipairs(list) do
+                if type(c[1]) == 'number' and c[1] % ai.SUBJECT_STEP == ai.c[name] then
+                    return math.floor(c[1] / ai.SUBJECT_STEP)
+                end
+            end
+        end
+        local jaymz = { id = 'r3', on = true, target = 'SELF', conds = { { 'TP_GTE', 1000, of = 'SELF' }, { 'SC_AVAILABLE' } }, action = { 'sata', 'BEST' } }
+        local rows = condsOf(jaymz)
+        check(#rows == 3, 'his rule: three rows ' .. #rows)
+        for i, row in ipairs(rows) do
+            check(subject(row, 'SC_AVAILABLE') == 2, 'row ' .. i .. ': the skillchain is looked for on the enemy')
+            check(subject(row, 'TP_GTE') ~= 2, 'row ' .. i .. ': its TP stays its own')
+        end
+        check(jaymz.conds[2].of == nil, 'the saved rule is not changed')
+        local function plain(name, target, more)
+            local r = { id = 'r1', on = true, target = target, conds = { { 'TP_GTE', 1000, of = 'SELF' }, { name } }, action = { 'ws', 'BEST' } }
+            for k, v in pairs(more or {}) do r[k] = v end
+            return subject(condsOf(r)[1], name)
+        end
+        check(plain('SC_AVAILABLE', 'SELF') == 2 and plain('NOT_SC_AVAILABLE', 'SELF') == 2 and plain('MB_AVAILABLE', 'SELF') == 2, 'a plain weapon skill rule too, and the other two')
+        check(plain('SC_AVAILABLE', 'TARGET') == 0, 'a rule on the enemy is as before')
+        check(plain('NOT_SC_AVAILABLE', 'SELF', { ooc = true }) == 0, 'no skillchain, also out of combat: as before')
+        check(R.subjectFor({ target = 'SELF', conds = { { 'OUT_OF_COMBAT' }, { 'NOT_SC_AVAILABLE' } } }, { 'NOT_SC_AVAILABLE' }) == nil, '... and only out of combat')
+        check(R.subjectFor({ target = 'SELF' }, { 'SC_AVAILABLE', of = 'PET' }) == 'PET' and R.subjectFor({ target = 'SELF' }, { 'HPP_LT', 50 }) == nil
+              and R.subjectFor({ target = 'PARTY' }, { 'SC_AVAILABLE' }) == nil, 'a named subject, another condition and another target are left alone')
+        SquadCondSubjectEngine = nil
+        check(R.subjectFor({ target = 'SELF' }, { 'SC_AVAILABLE' }) == nil, 'an older map server: as before')
+        SquadCondSubjectEngine = function() return 1 end
+    end
+
     SquadSataStackEngine = nil
     check(G.capsMore2():find('sata1', 1, true) == nil, 'not told by an older map server')
     SquadSataStackEngine, SquadWsRuleEngine, SquadCondSubjectEngine = had[1], had[2], had[3]

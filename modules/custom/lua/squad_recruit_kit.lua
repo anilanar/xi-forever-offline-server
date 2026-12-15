@@ -422,6 +422,101 @@ K.wsPieces = function(owner, mate, bot, want)
     return (ok and type(keep) == 'table') and keep or {}
 end
 
+-- (2026-12-14, gear swaps stage 3: modules/custom/v2/gearswap.lua) a body's gear sets: its mode's set (Fighting, Idle,
+-- Resting) is laid over its outfit here, so the kit dresses it in both and hands out the pieces of every set it uses.
+K.swap = function()
+    local v2 = rawget(xi, 'v2')
+    local swap = type(v2) == 'table' and rawget(v2, 'gearswap') or nil
+    return type(swap) == 'table' and swap or nil
+end
+
+-- its outfit with its mode's set over it (want: its outfit)
+K.layered = function(bot, owner, mate, want)
+    local swap = K.swap()
+    if swap == nil or type(swap.layer) ~= 'function' or owner == nil then
+        return want
+    end
+
+    local ok, out = pcall(swap.layer, bot, owner, mate.id, want)
+    return (ok and type(out) == 'table') and out or want
+end
+
+-- a rule's set is on for an action: its gear is left alone until that is over
+K.swapActing = function(bot)
+    local swap = K.swap()
+    if swap == nil or type(swap.acting) ~= 'function' then
+        return false
+    end
+
+    local ok, on = pcall(swap.acting, bot)
+    return ok and on == true
+end
+
+-- the most copies of each piece it wears at once with any of its sets on: { [item id] = n }. Every mode's set over the
+-- outfit, and every rule's set over each of those.
+K.swapNeed = function(bot, owner, mate)
+    local need = {}
+    local swap = K.swap()
+    local okG, G = pcall(require, 'modules/custom/lua/squad_gearsets')
+    if swap == nil or type(swap.setsFor) ~= 'function' or owner == nil or not okG or type(G) ~= 'table' or type(G.find) ~= 'function' then
+        return need
+    end
+
+    local okU, used = pcall(swap.setsFor, bot)
+    if not okU or type(used) ~= 'table' then
+        return need
+    end
+
+    local function items(name)
+        local okF, set = pcall(G.find, owner, mate.mjob, name)
+        return (okF and type(set) == 'table' and type(set.items) == 'table') and set.items or {}
+    end
+
+    local modes, rules = { {} }, { {} }
+    for _, name in ipairs(used.modes or {}) do
+        modes[#modes + 1] = items(name)
+    end
+
+    for _, name in ipairs(used.rules or {}) do
+        rules[#rules + 1] = items(name)
+    end
+
+    if #modes == 1 and #rules == 1 then
+        return need
+    end
+
+    local base = K.wanted(mate)
+    for _, mode in ipairs(modes) do
+        for _, rule in ipairs(rules) do
+            local worn = {}
+            for slot, id in pairs(base) do
+                worn[slot] = id
+            end
+
+            for slot, id in pairs(mode) do
+                worn[slot] = id
+            end
+
+            for slot, id in pairs(rule) do
+                worn[slot] = id
+            end
+
+            local count = {}
+            for _, id in pairs(worn) do
+                count[id] = (count[id] or 0) + 1
+            end
+
+            for id, n in pairs(count) do
+                if n > (need[id] or 0) then
+                    need[id] = n
+                end
+            end
+        end
+    end
+
+    return need
+end
+
 -- it fights, so its gear is left alone. (2026-12-12) Not when a Level Sync took its weapon off in the fight and there is one for it
 K.fighting = function(bot, want)
     local ok, engaged = pcall(bot.isEngaged, bot)
@@ -458,6 +553,14 @@ K.outfit = function(bot, mate, full, owner, outfit)
     end
 
     for id, n in pairs(setNeed) do
+        if n > (need[id] or 0) then
+            need[id] = n
+        end
+    end
+
+    -- (2026-12-14, gear swaps stage 3) and the pieces of every gear set its Rule Set uses (modules/custom/v2/gearswap.lua):
+    -- as many copies as it wears at once with any of them on
+    for id, n in pairs(K.swapNeed(bot, owner, mate)) do
         if n > (need[id] or 0) then
             need[id] = n
         end
@@ -835,6 +938,11 @@ end
 
 -- its outfit, on its character (K.pass at each look, K.now at once). -> true when something changed
 K.dress = function(bot, owner, e, mate, why)
+    -- (2026-12-14, gear swaps stage 3) a rule's gear set is on for an action: its gear is left alone until that is over
+    if K.swapActing(bot) then
+        return false
+    end
+
     local id = bot:getID()
     local last = worn[id]
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
@@ -856,7 +964,7 @@ K.dress = function(bot, owner, e, mate, why)
             return false
         end
 
-        local want = K.wearing(bot, mate, owner)
+        local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
         dressed[id] = dressed[id] or next(want) ~= nil
         if K.fighting(bot, want) then
             return false
@@ -887,7 +995,7 @@ K.dress = function(bot, owner, e, mate, why)
         return false
     end
 
-    local want = K.wearing(bot, mate, owner)
+    local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
     dressed[id] = dressed[id] or next(want) ~= nil
     if K.fighting(bot, want) then
         return false

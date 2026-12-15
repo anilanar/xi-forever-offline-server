@@ -3077,10 +3077,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   intricate_goad
 
   Satellite_Daggers:
     id:            3468
@@ -3115,10 +3111,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   ornate_goad
 
   Satellite_Great_Axes:
     id:            3469
@@ -3152,10 +3144,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   seraphic_goad
 
   Satellite_Guns:
     id:            3470
@@ -3190,10 +3178,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   ethereal_goad
 
   Satellite_Hammers:
     id:            3471
@@ -3229,10 +3213,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   heavenly_goad
 
   Satellite_Horns:
     id:            3472
@@ -3268,10 +3248,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   mysterial_goad
 
   Satellite_Knuckles:
     id:            3473
@@ -3307,10 +3283,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   mystic_goad
 
   Satellite_Kunai:
     id:            3474
@@ -3346,10 +3318,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   demoniac_goad
 
   Satellite_Longbows:
     id:            3475
@@ -3384,10 +3352,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   snarled_goad
 
   Satellite_Longswords:
     id:            3476
@@ -3423,10 +3387,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   holy_goad
 
   Satellite_Scythes:
     id:            3477
@@ -3462,10 +3422,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   tenebrous_goad
 
   Satellite_Shield:
     id:            3478
@@ -3501,10 +3457,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   supernal_goad
 
   Satellite_Spears:
     id:            3479
@@ -3539,10 +3491,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   stellar_goad
 
   Satellite_Staves:
     id:            3480
@@ -3578,10 +3526,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   celestial_goad
 
   Satellite_Tabars:
     id:            3481
@@ -3616,10 +3560,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   runaeic_goad
 
   Satellite_Tachi:
     id:            3482
@@ -3654,10 +3594,6 @@ templates:
         respawn: 300
       stats:
         hp: 4000
-    loot:
-      drops:
-        - chance: uncommon
-          item:   divine_goad
 
   Serjeant_Tombstone:
     id:            3548

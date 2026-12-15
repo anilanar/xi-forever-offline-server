@@ -6443,9 +6443,13 @@ auto GetScaledItemModifier(CBattleEntity* PEntity, CItemEquipment* PItem, xi::Mo
     // To avoid not removing all of the stats given upon equip, we run this check with the previous level.
     int playerLevel = isDelevel ? PEntity->GetMLevel() + 1 : PEntity->GetMLevel();
 
+    // XI: Forever Offline (2026-12-15, the owner; only with map.DISABLE_GEAR_SCALING false): a piece above the level is scaled
+    // to the level. The numbers below were divided by the item's level and never multiplied by the player's, so STR+15 on a
+    // level 75 piece gave 0 at every level. Effects (Refresh, Regen, Haste, additional effects ...) count in full: they cannot
+    // be scaled. The weapon's own powers (its weapon skill, aftermath, occasional double or triple damage) give nothing.
     if (playerLevel < PItem->getReqLvl())
     {
-        auto modAmount = PItem->getModifier(mod);
+        int32 modAmount = PItem->getModifier(mod);
         switch (mod)
         {
             case xi::Mod::DEF:
@@ -6474,11 +6478,22 @@ auto GetScaledItemModifier(CBattleEntity* PEntity, CItemEquipment* PItem, xi::Mo
             case xi::Mod::MACC:
                 modAmount /= 3;
                 break;
+            case xi::Mod::ADDS_WEAPONSKILL:
+            case xi::Mod::AFTERMATH:
+            case xi::Mod::EXTRA_DMG_CHANCE:
+            case xi::Mod::OCC_DO_EXTRA_DMG:
+            case xi::Mod::REM_OCC_DO_DOUBLE_DMG:
+            case xi::Mod::REM_OCC_DO_TRIPLE_DMG:
+            case xi::Mod::REM_OCC_DO_DOUBLE_DMG_RANGED:
+            case xi::Mod::REM_OCC_DO_TRIPLE_DMG_RANGED:
+            case xi::Mod::MYTHIC_OCC_ATT_TWICE:
+            case xi::Mod::MYTHIC_OCC_ATT_THRICE:
+            case xi::Mod::AMMO_SWING:
+                return 0;
             default:
-                modAmount = 0;
-                break;
+                return modAmount;
         }
-        return modAmount / PItem->getReqLvl();
+        return modAmount * playerLevel / PItem->getReqLvl();
     }
     else
     {

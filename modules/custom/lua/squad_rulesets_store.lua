@@ -644,4 +644,80 @@ function St.save(edit, charId, R, path, fs, now)
     return result, how
 end
 
+-- (2026-12-14, gear swaps) the gear sets a Rule Set names for its mate's modes: gear = { fight = NAME, idle = NAME,
+-- rest = NAME }, each optional (none at all: the field goes). The rules are not touched. -> true | nil, code, why
+function St.setGear(num, gear, charId, path, fs)
+    fs = fs or St.fs
+    path = path or St.PATH
+    St.recover(path, fs)
+    local raw, err = St.readRaw(path, fs)
+    if raw == nil then
+        return nil, 'unreadable', err
+    end
+
+    local set = St.findByNum(raw, num)
+    local ok, code, why = St.mayEdit(set, charId)
+    if not ok then
+        return nil, code, why
+    end
+
+    local kept = {}
+    for _, mode in ipairs({ 'fight', 'idle', 'rest' }) do
+        if type(gear) == 'table' and type(gear[mode]) == 'string' and gear[mode] ~= '' then
+            kept[mode] = gear[mode]
+        end
+    end
+
+    set.gear = next(kept) ~= nil and kept or nil
+    local wrote, how = St.write(raw, path, fs)
+    if not wrote then
+        return nil, 'write', how
+    end
+
+    return true
+end
+
+-- (2026-12-14, gear swaps) a gear set got another name: every Rule Set of that job that names it (a rule's gs, the set's
+-- gear.fight / idle / rest) names the new one. Rules point at a set by its name (the owner's decision), so the names
+-- must follow. job: 'WHM' ...; names are compared without their capitals. -> how many places changed | nil, why
+function St.renameGearSet(job, old, new, path, fs)
+    fs = fs or St.fs
+    path = path or St.PATH
+    St.recover(path, fs)
+    local raw, err = St.readRaw(path, fs)
+    if raw == nil then
+        return nil, err
+    end
+
+    local want, changed = string.lower(tostring(old)), 0
+    for _, set in ipairs(raw.sets or {}) do
+        if type(set) == 'table' and set.job == job then
+            for _, rule in ipairs(type(set.rules) == 'table' and set.rules or {}) do
+                if type(rule) == 'table' and type(rule.gs) == 'string' and string.lower(rule.gs) == want then
+                    rule.gs = new
+                    changed = changed + 1
+                end
+            end
+
+            for mode, name in pairs(type(set.gear) == 'table' and set.gear or {}) do
+                if type(name) == 'string' and string.lower(name) == want then
+                    set.gear[mode] = new
+                    changed = changed + 1
+                end
+            end
+        end
+    end
+
+    if changed == 0 then
+        return 0
+    end
+
+    local ok, how = St.write(raw, path, fs)
+    if not ok then
+        return nil, how
+    end
+
+    return changed
+end
+
 return St

@@ -1410,7 +1410,8 @@ function R.read(player, text, bots)
         local fam = d.FAMILIES[key]
         local tiers = tierList(fam, intent.tiers[key])
         if fam.kind == 'food' then
-            return nil
+            -- (2026-12-15, Discord tealeah) "food": a squad mate's body eats now (v2/requests.lua Q.food)
+            return { food = true, asked = intent.asked, answered = answered }
         elseif fam.kind == 'party' then
             out.spell = fam.spells[1]
             return out

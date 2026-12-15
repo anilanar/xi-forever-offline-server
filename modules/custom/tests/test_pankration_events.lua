@@ -528,6 +528,23 @@ for rank, id in ipairs(special) do if id == hurami.id then table.remove(special,
 table.insert(special, 1, hurami.id)
 xi.pankration.saveLadderRanks(SPECIAL, special)
 local gilBefore, jettonsBefore = hurami.gil, hurami.jettons
+-- (2026-12-14) the same week change with the server down over it: no special ladder in memory at the first tick
+do
+    local keepServer, keepVars = {}, {}
+    for k, v in pairs(serverVars) do keepServer[k] = v end
+    for k, v in pairs(hurami.vars) do keepVars[k] = v end
+    now = weekStart(week + 1)
+    xi.pankration.specialLadder = nil
+    local ok = pcall(xi.pankration.specialTick, now)
+    check(ok and serverVars['[PitSpecial]Week'] == week + 2 and xi.pankration.specialLadder.week == week + 1, 'restarted after the week changed: the new week is set up')
+    check(hurami.gil == gilBefore + 1500 and hurami.jettons == jettonsBefore + 300 and xi.pankration.specialRank(hurami.id) == nil, '... the old week is paid, and the ladder starts over')
+    check(pcall(xi.pankration.specialTick, now + 1) and hurami.gil == gilBefore + 1500, '... once only')
+    for k in pairs(serverVars) do serverVars[k] = nil end
+    for k, v in pairs(keepServer) do serverVars[k] = v end
+    for k in pairs(hurami.vars) do hurami.vars[k] = nil end
+    for k, v in pairs(keepVars) do hurami.vars[k] = v end
+    hurami.gil, hurami.jettons, xi.pankration.specialLadder = gilBefore, jettonsBefore, sl
+end
 hurami.lines = {}
 now = weekStart(week + 1)
 xi.pankration.specialTick(now)

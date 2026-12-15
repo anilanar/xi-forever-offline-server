@@ -299,10 +299,8 @@ void CalculateStats(CCharEntity* PChar)
     };
 
     const float baseHP = static_cast<float>(grade::GetBaseHP(race, grade::GetJobGrade(mjob, 0), mlvl, grade::GetJobGrade(sjob, 0), slvl) + hpMerits);
-    // (XI: Forever Offline, 2026-11-30, Tetsu: a level 30 Warrior with no support job had 30 MP) Max MP merits only add
-    // to MP the jobs have: with neither job using MP there is none to raise.
-    const uint16 jobMP  = grade::GetBaseMP(race, grade::GetJobGrade(mjob, 1), mlvl, grade::GetJobGrade(sjob, 1), slvl);
-    const float  baseMP = static_cast<float>(jobMP > 0 ? jobMP + mpMerits : 0);
+    // Max MP merits count on every job, as MP from gear does: a Warrior with three of them has 30 MP
+    const float baseMP = static_cast<float>(grade::GetBaseMP(race, grade::GetJobGrade(mjob, 1), mlvl, grade::GetJobGrade(sjob, 1), slvl) + mpMerits);
 
     PChar->health.maxhp = static_cast<int16>(std::min(30000.0f, baseHP * vitalRate("map.PLAYER_HP_MULTIPLIER")));
     PChar->health.maxmp = static_cast<int16>(std::min(30000.0f, baseMP * vitalRate("map.PLAYER_MP_MULTIPLIER")));
@@ -5019,8 +5017,12 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
             PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = std::max(0, lowerLevelMaxExp - exploss);
             PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] -= 1;
 
+            // XI: Forever Offline (2026-12-15): a scaled piece's stats depend on the level, so a piece is taken off at the level it
+            // was put on at: the one before only when the level really went down (under a Level Sync it often stays)
+            bool levelDropped = false;
             if (PChar->m_LevelRestriction == 0 || PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] < PChar->m_LevelRestriction)
             {
+                levelDropped = PChar->GetMLevel() != PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())];
                 PChar->SetMLevel(PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]);
                 PChar->SetSLevel(PChar->jobs.job[static_cast<uint8>(PChar->GetSJob())]);
             }
@@ -5028,7 +5030,7 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
             jobpointutils::RefreshGiftMods(PChar);
             BuildingCharSkillsTable(PChar);
             CalculateStats(PChar);
-            CheckValidEquipment(PChar, true);
+            CheckValidEquipment(PChar, levelDropped);
 
             BuildingCharAbilityTable(PChar);
             BuildingCharTraitsTable(PChar);

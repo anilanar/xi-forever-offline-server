@@ -353,7 +353,7 @@ function INV.scrollUse(bot, id)
     end
 
     local okO, scrollsOn = pcall(function()
-        return type(xi.bots) ~= 'table' or type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn()
+        return type(xi.bots) ~= 'table' or type(xi.bots.scrollsOn) ~= 'function' or xi.bots.scrollsOn(bot)
     end)
     if okO and not scrollsOn then
         return 'no', spell

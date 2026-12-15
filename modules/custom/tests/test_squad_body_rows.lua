@@ -168,6 +168,7 @@ owner.getPartyWithTrusts = function() return partyTrusts end
 local called, dismissed, enlisted = {}, {}, {}
 R.call = function(_, word) called[#called + 1] = word; return true end
 R.dismiss = function(_, word) dismissed[#dismissed + 1] = word; return true end
+local realEnlist = R.enlist
 R.enlist = function(_, word) enlisted[#enlisted + 1] = word; return false end
 
 -- (one recruit with a row: e4, id4 slot; a squad mate with no recruit: slot 1, id 1)
@@ -179,7 +180,8 @@ local plain = { id = 1, slot = 1, name = 'Ayame', race = 2, face = 1, mjob = 3, 
 local mode, chosen = R.bodyMode(owner)
 check(mode == 'new' and chosen == false, 'never chosen, with a recruit: New (as before the switch)')
 check(R.callMate(owner, mate4) == true and called[1] == tostring(16000012), 'never chosen: its recruit comes as its character')
-check(R.callMate(owner, plain) == false and #enlisted == 0, 'never chosen: a plain squad mate comes as a Trust, nobody is enlisted')
+check(R.callMate(owner, plain) == false and enlisted[1] == '1', 'never chosen, the menu shows New: a plain squad mate is enlisted at its call too')
+enlisted = {}
 
 -- someone out: the switch is refused
 partyTrusts = { { getObjType = function() return 4 end, getLocalVar = function(_, k) return k == 'SQUAD_ID' and 1 or 0 end, getName = function() return 'Ayame' end } }
@@ -194,6 +196,7 @@ mode, chosen = R.bodyMode(owner)
 check(mode == 'classic' and chosen == true, 'Classic, chosen')
 called = {}
 check(R.callMate(owner, mate4) == false and #called == 0, 'Classic: the recruit comes as a Trust from its row (squad.lua calls it)')
+check(R.callMate(owner, plain) == false and #enlisted == 0, 'Classic: a plain squad mate comes as a Trust, nobody is enlisted')
 check(R.dismissMate(owner, mate4) == false and #dismissed == 0, 'Classic: its Trust is dismissed by squad.lua')
 e4.out = 1
 check(R.callMate(owner, mate4) == true and #called == 0, 'Classic: a recruit out as its character is not called twice')
@@ -204,9 +207,40 @@ check(R.setBodyMode(owner, 'new') == true and owner.vars[R.BODY_VAR] == 2, 'New 
 check(R.callMate(owner, plain) == false and enlisted[1] == '1', 'New chosen: a plain squad mate is enlisted at its call (refused here: a Trust)')
 check(R.setBodyMode(owner, 'sideways') == false and owner.vars[R.BODY_VAR] == 2, 'an unknown word changes nothing')
 
+-- (2026-12-14) enlisted for real, with the map server's name rule (bots.cpp validName: a capital first)
+do
+    local made, bots, told = {}, {}, {}
+    BotCreate = function(name)
+        if not name:match('^%u%a%a+$') or #name > 15 then return 0, 'name must be 3-15 letters, starting with a capital' end
+        made[#made + 1] = name
+        return 16000100 + #made, ''
+    end
+    BotList = function() return bots end
+    local keeper = newOwner(23, 'Keeper')
+    keeper.vars[R.BODY_VAR] = 2
+    keeper.isInMogHouse = function() return false end
+    keeper.getPartyWithTrusts = function() return {} end
+    keeper.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
+    keeper.getZoneID = function() return 100 end
+    keeper.printToPlayer = function(_, text) told[#told + 1] = text end
+    mates[901] = { charid = 23, slot = 1, name = 'test', race = 1, face = 0, mjob = 10, sjob = 13 }
+    mates[902] = { charid = 23, slot = 2, name = 'Ayame', race = 2, face = 1, mjob = 3, sjob = 0 }
+    mates[903] = { charid = 23, slot = 3, name = 'lina', race = 2, face = 1, mjob = 3, sjob = 0 }
+    bots[16000050] = { name = 'Lina' }
+    check(realEnlist(keeper, '1') == true and made[1] == 'Test', 'a mate named "test" is enlisted, as Test: ' .. tostring(told[#told]))
+    check(not tostring(told[#told]):find('is taken', 1, true), '... and nothing about a taken name')
+    local e901 = R.loadState()[16000101]
+    check(e901 and e901.mate == 901 and e901.mn == 'test' and e901.name == 'Test', '... linked to its card, which keeps its own name')
+    check(realEnlist(keeper, '1') == false and #made == 1, '... once only')
+    check(realEnlist(keeper, '2') == true and made[2] == 'Ayame', 'a name with a capital: as before')
+    check(realEnlist(keeper, '3') == true and made[3] == 'Linaa' and tostring(told[#told]):find('Lina is taken', 1, true) ~= nil, 'a taken name still gets a letter: ' .. tostring(told[#told]))
+    BotList = function() return {} end
+end
+
 -- a player with no recruits who never chose: Classic, or New when the world's conversion is on
 local other = newOwner(22, 'Other')
 check((R.bodyMode(other)) == 'classic', 'no recruits, never chosen: Classic')
+check(R.callMate(other, plain) == false and #enlisted == 1, '... and its mates come as Trusts, nobody is enlisted')
 serverVars[R.CONVERT_VAR] = 1
 check((R.bodyMode(other)) == 'new', '... the world\'s conversion on: New')
 

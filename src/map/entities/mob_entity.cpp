@@ -1081,15 +1081,41 @@ void CMobEntity::DropItems(CCharEntity* PChar)
     TracyZoneScoped;
 
     // Adds an item to the treasure pool. Treasure pool will automatically kick out items if the pool is full (prioritizing non rare non ex items)
-    auto AddItemToPool = [this, PChar](uint16 ItemID)
+    // XI: Forever Offline (2026-12-14, Hurami: Randomized drops came out unchanged while bot players were in his party)
+    // a bot player that claimed the monster has no mode of its own, so the drops stayed the monster's. When a bot
+    // player holds the claim, the Randomized player in its party (in the same area) counts as the one it fights for.
+    CCharEntity* PRandom = PChar;
+    if (hardcoreutils::mode(PChar) != 4 && hardcoreutils::isBotPlayerId(PChar->id))
+    {
+        PRandom = nullptr;
+        // clang-format off
+        PChar->ForParty([&PRandom, PChar](CBattleEntity* PMember)
+        {
+            if (PRandom == nullptr && PMember != nullptr && PMember->objtype == TYPE_PC && PMember->getZone() == PChar->getZone())
+            {
+                auto* PMemberChar = static_cast<CCharEntity*>(PMember);
+                if (!hardcoreutils::isBotPlayerId(PMemberChar->id) && hardcoreutils::mode(PMemberChar) == 4)
+                {
+                    PRandom = PMemberChar;
+                }
+            }
+        });
+        // clang-format on
+        if (PRandom == nullptr)
+        {
+            PRandom = PChar;
+        }
+    }
+
+    auto AddItemToPool = [this, PChar, PRandom](uint16 ItemID)
     {
         // XI: Forever Offline (2026-11-23): a Randomized character's claim turns a drop into a random item that fits
         // the area (or the NM pool); the game's own items (quest items, crystals, seals, Rare/Ex) are left alone
-        if (hardcoreutils::mode(PChar) == 4)
+        if (hardcoreutils::mode(PRandom) == 4)
         {
             if (sol::protected_function fn = hardcoreutils::randomLootFunction(); fn.valid())
             {
-                auto result = fn(CLuaBaseEntity(PChar), CLuaBaseEntity(this), ItemID);
+                auto result = fn(CLuaBaseEntity(PRandom), CLuaBaseEntity(this), ItemID);
                 if (result.valid())
                 {
                     const sol::optional<uint16> swapped = result.get<sol::optional<uint16>>();
