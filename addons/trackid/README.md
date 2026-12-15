@@ -16,6 +16,9 @@ get more from level 20).
   `dec147` work too. A plain short number like 211 is read as hex. `/tid` is a short alias.
 - `/trackid t` tracks your current target. `/trackid id` shows your target's ID, so you can save it
   for the watch list.
+- `/trackid search leaping` lists the IDs of every mob in your zone whose name contains "leaping",
+  with levels, and for NMs the placeholders they pop from. If nothing in your zone matches, it says
+  which zones have it. `/trackid watch add Leaping Lizzy` watches every spawn point of that mob.
 - `/trackid stop` stops tracking.
 - `/trackid watch add 0D3,15D Stray Mary` watches both spawn points in the zone you are in. Every
   5 seconds the addon runs a hidden Wide Scan; when a watched mob appears it plays a chime, prints a
@@ -31,3 +34,6 @@ Examples: Konschtat Highlands Mad Sheep placeholders 0CF,158 and Stray Mary 0D3,
 Valkurm Dunes Ghouls 022,023,037.
 
 The watch list is saved per character and per zone, so IDs from one zone never fire in another.
+
+The name data in `data\` comes from the server's mob lists (v0.4.28). After a server update that
+moves mob IDs, rebuild it with `python tools\gen_mobdata.py <server folder> <this folder>`.

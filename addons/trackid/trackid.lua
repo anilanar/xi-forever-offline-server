@@ -7,8 +7,10 @@
 *                                    or a decimal index (dec147).
 *   /trackid t                       Track your current target.
 *   /trackid id                      Show your current target's ID (hex index and full ID).
+*   /trackid search <name>           Find mob IDs by (part of) a name, e.g. /trackid search leaping.
 *   /trackid stop                    Stop tracking.
 *   /trackid watch add <ids> [label] Watch one or more IDs (comma separated) in the current zone.
+*   /trackid watch add <name>        Watch every spawn point of a mob in the current zone.
 *   /trackid watch remove <ids>      Stop watching IDs in the current zone.
 *   /trackid watch list              Show the watch list.
 *   /trackid watch clear             Clear the watch list for the current zone (or 'all').
@@ -128,6 +130,36 @@ local function watch_entry(index, zone)
     return nil, nil;
 end
 
+--[[ Mob data (data\z<zone>.lua, built from the server's mob lists by tools\gen_mobdata.py) ]]--
+
+local mobdata = T{ zones = T{ }, names = nil };
+
+local function zone_data(zone)
+    if (mobdata.zones[zone] == nil) then
+        local f = loadfile(addon.path:append(('\\data\\z%d.lua'):fmt(zone)));
+        local ok_, d = false, nil;
+        if (f ~= nil) then ok_, d = pcall(f); end
+        mobdata.zones[zone] = (ok_ and type(d) == 'table') and d or false;
+    end
+    return mobdata.zones[zone] or nil;
+end
+
+local function name_index()
+    if (mobdata.names == nil) then
+        local f = loadfile(addon.path:append('\\data\\names.lua'));
+        local ok_, d = false, nil;
+        if (f ~= nil) then ok_, d = pcall(f); end
+        mobdata.names = (ok_ and type(d) == 'table') and d or false;
+    end
+    return mobdata.names or nil;
+end
+
+local function data_name(index, zone)
+    local d = zone_data(zone or AshitaCore:GetMemoryManager():GetParty():GetMemberZone(0));
+    local m = d and d.mobs[index];
+    return m and m[1] or nil;
+end
+
 -- A readable name for an index: watch label, then the client's entity name, then the hex ID.
 local function display_name(index)
     local w = watch_entry(index);
@@ -138,6 +170,8 @@ local function display_name(index)
         local ok_, n = pcall(function () return AshitaCore:GetMemoryManager():GetEntity():GetName(index); end);
         if (ok_ and n ~= nil and n ~= '') then
             name = n;
+        else
+            name = data_name(index);
         end
     end
     if (name ~= nil) then
@@ -347,6 +381,118 @@ end
 
 --[[ Commands ]]--
 
+-- Mobs in the zone whose name contains text, grouped by name: T{ T{ name, lo, hi, nm, ids = T{ } } }
+local function find_in_zone(zone, text)
+    local d = zone_data(zone);
+    if (d == nil) then return nil; end
+    local groups, order = T{ }, T{ };
+    local idxs = T{ };
+    for idx in pairs(d.mobs) do idxs:append(idx); end
+    table.sort(idxs);
+    for _, idx in ipairs(idxs) do
+        local m = d.mobs[idx];
+        if (m[1]:lower():find(text, 1, true)) then
+            local g = groups[m[1]];
+            if (g == nil) then
+                g = T{ name = m[1], lo = m[2], hi = m[3], nm = m[4] == 1, ids = T{ } };
+                groups[m[1]] = g;
+                order:append(g);
+            end
+            g.lo = math.min(g.lo, m[2]);
+            g.hi = math.max(g.hi, m[3]);
+            g.ids:append(idx);
+        end
+    end
+    return order, d;
+end
+
+local function cmd_search(text)
+    text = (text or ''):lower():gsub('^%s+', ''):gsub('%s+$', '');
+    if (#text < 2) then
+        err('Usage: /trackid search <part of a name>, for example /trackid search leaping');
+        return;
+    end
+    local zone = current_zone();
+    local found, d = find_in_zone(zone, text);
+    if (d == nil) then
+        err('No mob data for this zone (data\\z' .. zone .. '.lua is missing).');
+    end
+
+    if (found ~= nil and #found > 0) then
+        msg(('Mobs in %s matching "%s":'):fmt(zone_name(zone), text));
+        for i, g in ipairs(found) do
+            if (i > 12) then
+                msg(('...and %d more names. Type more of the name to narrow it down.'):fmt(#found - 12));
+                break;
+            end
+            local ids = T{ };
+            for j, idx in ipairs(g.ids) do
+                if (j > 16) then ids:append(('+%d more'):fmt(#g.ids - 16)); break; end
+                ids:append(hex(idx));
+            end
+            local lv = (g.lo == g.hi) and ('Lv.%d'):fmt(g.lo) or ('Lv.%d-%d'):fmt(g.lo, g.hi);
+            print(chat.header(addon.name):append(chat.success(g.name)):append(chat.message((' (%s%s): '):fmt(g.nm and 'NM, ' or '', lv))):append(chat.color1(2, table.concat(ids, ', '))));
+
+            -- For an NM, name the placeholders that share its spawn.
+            if (g.nm and #g.ids <= 6) then
+                for _, idx in ipairs(g.ids) do
+                    local slot = d.mobs[idx][5];
+                    if (slot ~= nil and slot > 0 and d.slots[slot] ~= nil) then
+                        local ph = T{ };
+                        for _, o in ipairs(d.slots[slot]) do
+                            if (d.mobs[o] ~= nil and d.mobs[o][1] ~= g.name) then
+                                ph:append(('%s %s'):fmt(d.mobs[o][1], hex(o)));
+                            end
+                        end
+                        if (#ph > 0) then
+                            print(chat.header(addon.name):append(chat.message(('   %s pops in place of: %s'):fmt(hex(idx), table.concat(ph, ', ')))));
+                        end
+                    end
+                end
+            end
+        end
+        msg('Track one with /trackid <id>, or watch them all with /trackid watch add <name>.');
+        return;
+    end
+
+    -- Not in this zone: say where it lives.
+    local names = name_index();
+    if (names == nil) then
+        err(('Nothing in %s matches "%s".'):fmt(zone_name(zone), text));
+        return;
+    end
+    local hits = T{ };
+    for n, zones in pairs(names) do
+        if (n:find(text, 1, true)) then hits:append(T{ n = n, zones = zones }); end
+    end
+    table.sort(hits, function (a, b) return a.n < b.n; end);
+    if (#hits == 0) then
+        err(('No mob anywhere matches "%s".'):fmt(text));
+        return;
+    end
+    msg(('Nothing in %s matches "%s". Found elsewhere:'):fmt(zone_name(zone), text));
+    for i, h in ipairs(hits) do
+        if (i > 10) then
+            msg(('...and %d more names.'):fmt(#hits - 10));
+            break;
+        end
+        local zn = T{ };
+        for j, z in ipairs(h.zones) do
+            if (j > 6) then zn:append('...'); break; end
+            zn:append(zone_name(z));
+        end
+        -- names.lua keys are lower case; use the zone data for the real spelling
+        local nice = h.n;
+        local zd = zone_data(h.zones[1]);
+        if (zd ~= nil) then
+            for _, m in pairs(zd.mobs) do
+                if (m[1]:lower() == h.n) then nice = m[1]; break; end
+            end
+        end
+        print(chat.header(addon.name):append(chat.success(nice)):append(chat.message(': ' .. table.concat(zn, ', '))));
+    end
+end
+
 local function print_help()
     msg('Commands (/trackid or /tid):');
     local cmds = {
@@ -363,6 +509,7 @@ local function print_help()
         { 'autotrack on | off', 'Track a watched mob as soon as it shows up.' },
         { 'sound on | off', 'Alert sound.' },
         { 'overlay on | off', 'Distance and direction window.' },
+        { 'search <name>', 'Find mob IDs by name in this zone (or which zones have it).' },
         { 'scan', 'List the mobs Wide Scan sees, with IDs and distances.' },
         { 'debug', 'Print Wide Scan packets (toggle).' },
     };
@@ -385,15 +532,36 @@ local function cmd_watch(args)
 
     if (sub == 'add') then
         if (args[4] == nil) then
-            err('Usage: /trackid watch add <ids> [label]');
+            err('Usage: /trackid watch add <ids> [label], or /trackid watch add <name>');
             return;
         end
         local ids, bad = parse_id_list(args[4]);
-        if (ids == nil) then
-            err('Not a valid ID: ' .. tostring(bad));
-            return;
-        end
         local label = table.concat(args, ' ', 5);
+        if (ids == nil) then
+            -- Not IDs: treat the rest as a mob name in this zone.
+            local text = table.concat(args, ' ', 4):lower();
+            local found = find_in_zone(zone, text);
+            local pick = nil;
+            if (found ~= nil) then
+                for _, g in ipairs(found) do
+                    if (g.name:lower() == text) then pick = g; end
+                end
+                if (pick == nil and #found == 1) then pick = found[1]; end
+            end
+            if (pick == nil) then
+                if (found ~= nil and #found > 1) then
+                    err(('"%s" matches %d names here. Use the full name or IDs (see /trackid search %s).'):fmt(text, #found, text));
+                else
+                    err('Not a valid ID or a mob name in this zone: ' .. tostring(bad));
+                end
+                return;
+            end
+            if (#pick.ids > 30) then
+                err(('%s has %d spawns here; that is too many to watch. Pick IDs from /trackid search.'):fmt(pick.name, #pick.ids));
+                return;
+            end
+            ids, label = pick.ids, pick.name;
+        end
         for _, idx in ipairs(ids) do
             local w = watch_entry(idx, zone);
             if (w ~= nil) then
@@ -523,6 +691,11 @@ ashita.events.register('command', 'command_cb', function (e)
         end
         msg('Asking the server to track ' .. display_name(ti) .. '...');
         send_track(ti, false);
+        return;
+    end
+
+    if (sub == 'search' or sub == 'find') then
+        cmd_search(table.concat(args, ' ', 3));
         return;
     end
 
