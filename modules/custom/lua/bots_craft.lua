@@ -149,9 +149,11 @@ end
 -- copies of one item and QUIET_TOTAL bot listings in all are up, and the rest goes to a shop. A listing that came back
 -- unsold (BotCollectReturns) is not listed again for NO_BUYER_FOR: that item goes to a shop (a char var that expires,
 -- so a server restart does not forget it).
-local QUIET_LISTINGS = 1
-local QUIET_PER_ITEM = 2
-local QUIET_TOTAL    = 100
+-- (2026-12-16, Anil: "I want bots to have no caps") simulator off: no cap per bot, per item or in total (the server's
+-- map.AH_LIST_LIMIT is 0, no limit, too); was 1 / 2 / 100
+local QUIET_LISTINGS = math.huge
+local QUIET_PER_ITEM = math.huge
+local QUIET_TOTAL    = math.huge
 local NO_BUYER_FOR   = 7 * 86400
 local MARKET_LOOK    = 300 -- seconds between two looks at the setting and at what is up
 
