@@ -52,6 +52,11 @@ local function d2(a, b)
     return (a.x - b.x) ^ 2 + (a.z - b.z) ^ 2
 end
 
+-- (2026-12-16) names of the tradeable originals xi.lootSwap gives (comforts.lua TRADEABLE)
+local SWAP_NAMES = { [13014] = 'leaping_boots', [12486] = 'emperor_hairpin', [13056] = 'peacock_charm',
+    [13189] = 'speed_belt', [13514] = 'archers_ring', [15322] = 'heralds_gaiters', [17187] = 'eurytos_bow',
+    [17472] = 'cross-counters' }
+
 local function pretty(s)
     s = tostring(s or ''):gsub('_', ' ')
     return (s:gsub("(%a)([%w']*)", function(a, b)
@@ -236,9 +241,19 @@ local function killWorth(bot, e)
     for _, d in ipairs(e.drops) do
         local id = (d[3] and d[3] > 0 and d[3]) or itemId(d[1])
         local rate = (d[2] or 0) / 1000
+        local ex, dname = d[4] == 1, d[1]
+        -- (2026-12-16) main.TRADEABLE_DROPS (comforts.lua xi.lootSwap): the Rare/Ex drop comes as its tradeable
+        -- original (Bounding Boots -> Leaping Boots), so value, camp for and look for that item
+        if id and type(xi.lootSwap) == 'function' then
+            local okS, sw = pcall(xi.lootSwap, bot, id)
+            if okS and type(sw) == 'number' and sw > 0 then
+                id, ex, dname = sw, false, SWAP_NAMES[sw] or dname
+            end
+        end
+
         if id and rate > 0 then
             local price = 0
-            if C and d[4] ~= 1 then -- (an Ex / no-auction drop sells for nothing)
+            if C and not ex then -- (an Ex / no-auction drop sells for nothing)
                 local okP, p = pcall(C.priceOf, id)
                 price = (okP and tonumber(p)) or 0
             end
@@ -267,7 +282,7 @@ local function killWorth(bot, e)
             total = total + rate * worth
             local ev = rate * worth
             if worth > 0 and (not best or ev > best.ev) then
-                best = { goal = goal, item = id, name = pretty(d[1]), worth = worth, ev = ev, job = job }
+                best = { goal = goal, item = id, name = pretty(dname), worth = worth, ev = ev, job = job }
             end
         end
     end
