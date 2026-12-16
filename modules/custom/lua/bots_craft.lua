@@ -78,6 +78,9 @@ local function note(text)
     print('[bots] ' .. text)
 end
 
+-- (2026-12-16, Anil) bot listings priced by supply and demand while the AH simulator is off (bots_pricing.lua)
+local okPricing, pricing = pcall(require, 'modules/custom/lua/bots_pricing')
+
 local function rnd(a, b)
     return math.random(a, b)
 end
@@ -188,6 +191,14 @@ local function marketNow()
         end
     end
 
+    -- (2026-12-16) which bot listings sold since the last look, which came back unsold (bots_pricing.lua)
+    if not market.sim and okPricing then
+        local okL, err = pcall(pricing.look)
+        if not okL then
+            print('[bots] market look failed: ' .. tostring(err))
+        end
+    end
+
     return market
 end
 
@@ -214,7 +225,10 @@ function C.collectSales(bot)
     if type(BotCollectReturns) == 'function' then
         local ok, back = pcall(BotCollectReturns, bot:getID(), math.max(0, bot:getFreeSlotsCount() - 2))
         for _, r in ipairs((ok and back) or {}) do
-            bot:setCharVar(string.format('[Bot]NoBuyer%d', r.id), 1, os.time() + NO_BUYER_FOR)
+            -- (2026-12-16) with supply and demand prices (simulator off) it lists it again, cheaper (bots_pricing.lua)
+            if not okPricing or marketNow().sim then
+                bot:setCharVar(string.format('[Bot]NoBuyer%d', r.id), 1, os.time() + NO_BUYER_FOR)
+            end
             note(string.format('%s takes back %d x item %d: its auction listing did not sell', bot:getName(), r.qty, r.id))
         end
     end
@@ -1213,6 +1227,8 @@ local function marketStep(bot, task)
     local listed = false
     if #ah > 0 and listRoom(bot) > 0 then
         local mood = 0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05
+        local dynamic = okPricing and not marketNow().sim
+        local book = nil
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
             local price = math.max(MIN_AH, math.floor(r.price * mood))
@@ -1224,10 +1240,36 @@ local function marketStep(bot, task)
                 price = math.min(price, cap * (stack and r.stack or 1))
             end
 
-            if BotAucSell(id, r.id, price, stack) then
+            -- (2026-12-16) simulator off: the price comes from supply and demand (bots_pricing.lua); when a shop pays
+            -- about as much, it goes to a shop
+            local why = nil
+            if dynamic then
+                book = book or aucBook(bot)
+                local n = stack and r.stack or 1
+                local okP, p, w = pcall(pricing.price, r.id, stack, r.price, shopPrice(r.id) * n,
+                    (cap and cap * n) or nil, book)
+                if okP then
+                    price, why = p, w
+                    if price and price < MIN_AH then
+                        price, why = nil, (w or '') .. ': under ' .. MIN_AH .. ' gil'
+                    end
+                end
+            end
+
+            if not price then
+                if r.shopOk and sold < NPC_PER_STEP and shopSale(bot, r, task) then
+                    sold = sold + 1
+                    note(string.format('%s sells item %d to a shop instead of listing it (%s)', bot:getName(), r.id, why or '?'))
+                end
+            elseif BotAucSell(id, r.id, price, stack) then
                 market.total = market.total + 1 -- (counted until the next look)
                 market.perItem[r.id] = (market.perItem[r.id] or 0) + 1
-                note(string.format('%s puts %s %d on the auction house for %d gil', bot:getName(), stack and 'a stack of item' or 'item', r.id, price))
+                if dynamic then
+                    pcall(pricing.listed, id, r.id, stack, price)
+                end
+
+                note(string.format('%s puts %s %d on the auction house for %d gil%s', bot:getName(), stack and 'a stack of item' or 'item', r.id, price,
+                    why and (' (' .. why .. ')') or ''))
                 task.sold = task.sold + 1
                 listed = true
                 break
