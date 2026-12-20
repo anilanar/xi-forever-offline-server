@@ -2420,6 +2420,7 @@ return {
                     cond = { "STATUS", "PARALYSIS" },
                     action = { "spell", "PARALYNA" },
                     wake = true,
+                    ooc = true,
                 },
                 {
                     id = "r7",
@@ -2427,6 +2428,7 @@ return {
                     target = "PARTY",
                     cond = { "STATUS", "POISON" },
                     action = { "spell", "POISONA" },
+                    ooc = true,
                 },
                 {
                     id = "r8",
@@ -2435,6 +2437,7 @@ return {
                     cond = { "STATUS", "BLINDNESS" },
                     action = { "spell", "BLINDNA" },
                     level = 14,
+                    ooc = true,
                 },
                 {
                     id = "r9",
@@ -2443,6 +2446,7 @@ return {
                     cond = { "STATUS", "SILENCE" },
                     action = { "spell", "SILENA" },
                     level = 19,
+                    ooc = true,
                 },
                 {
                     id = "r10",
@@ -2459,11 +2463,23 @@ return {
                     action = { "burst" },
                 },
                 {
+                    id = "r20",
+                    on = true,
+                    target = "PARTY_LOWEST_HPP",
+                    conds = { { "HPP_LT", 90 }, { "OUT_OF_COMBAT" }, {
+                        [1] = "MPP_GTE",
+                        [2] = 20,
+                        of = "SELF",
+                    } },
+                    action = { "spell", "CURE" },
+                },
+                {
                     id = "r11",
                     on = true,
                     target = "SELF",
                     conds = { { "NOT_STATUS", "REFRESH" } },
                     action = { "item", "YAGUDO_DRINK" },
+                    ooc = true,
                 },
                 {
                     id = "r12",
@@ -2679,11 +2695,23 @@ return {
                     action = { "burst" },
                 },
                 {
+                    id = "r20",
+                    on = true,
+                    target = "PARTY_LOWEST_HPP",
+                    conds = { { "HPP_LT", 75 }, { "OUT_OF_COMBAT" }, {
+                        [1] = "MPP_GTE",
+                        [2] = 30,
+                        of = "SELF",
+                    } },
+                    action = { "spell", "CURE" },
+                },
+                {
                     id = "r6",
                     on = true,
                     target = "SELF",
                     conds = { { "NOT_STATUS", "REFRESH" } },
                     action = { "item", "YAGUDO_DRINK" },
+                    ooc = true,
                 },
                 {
                     id = "r7",
@@ -2786,6 +2814,7 @@ return {
                     target = "SELF",
                     conds = { { "NOT_STATUS", "REFRESH" } },
                     action = { "item", "YAGUDO_DRINK" },
+                    ooc = true,
                 },
                 {
                     id = "r5",
