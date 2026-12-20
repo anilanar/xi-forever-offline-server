@@ -2689,6 +2689,18 @@ return {
                     id = "r7",
                     on = true,
                     target = "TARGET",
+                    conds = { { "NOT_STATUS", "DIA" }, { "HPP_GTE", 30 }, {
+                        [1] = "MPP_GTE",
+                        [2] = 30,
+                        of = "SELF",
+                    } },
+                    action = { "family", "DIA" },
+                    retry = 60,
+                },
+                {
+                    id = "r8",
+                    on = true,
+                    target = "TARGET",
                     conds = { { "NOT_STATUS", "PARALYSIS" }, { "HPP_GTE", 40 }, {
                         [1] = "MPP_GTE",
                         [2] = 30,
@@ -2698,7 +2710,7 @@ return {
                     retry = 60,
                 },
                 {
-                    id = "r8",
+                    id = "r9",
                     on = true,
                     target = "TARGET",
                     conds = { { "NOT_STATUS", "SLOW" }, { "HPP_GTE", 40 }, {
@@ -2711,7 +2723,7 @@ return {
                     level = 13,
                 },
                 {
-                    id = "r9",
+                    id = "r10",
                     on = true,
                     target = "TARGET",
                     conds = { { "CASTING_MA" }, { "NOT_STATUS", "SILENCE" }, {
@@ -2721,18 +2733,6 @@ return {
                     } },
                     action = { "spell", "SILENCE" },
                     level = 18,
-                },
-                {
-                    id = "r10",
-                    on = true,
-                    target = "TARGET",
-                    conds = { { "NOT_STATUS", "DIA" }, { "HPP_GTE", 30 }, {
-                        [1] = "MPP_GTE",
-                        [2] = 30,
-                        of = "SELF",
-                    } },
-                    action = { "family", "DIA" },
-                    retry = 60,
                 },
             },
         },
