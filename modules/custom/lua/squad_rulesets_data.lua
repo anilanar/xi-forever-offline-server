@@ -2477,21 +2477,13 @@ return {
             version = 1,
             num = 16,
             id = "user.1.claude-lv12-aragorn",
-            name = "Lv12 Aragorn Tank",
-            job = "WAR",
+            name = "Lv12 Aragorn DD",
+            job = "THF",
             owner = 1,
             readonly = false,
             rules = {
                 {
                     id = "r1",
-                    on = true,
-                    target = "TARGET",
-                    cond = { "NOT_HAS_TOP_ENMITY" },
-                    action = { "ja", "PROVOKE" },
-                    wake = true,
-                },
-                {
-                    id = "r2",
                     on = true,
                     target = "SELF",
                     conds = { { "TP_GTE", 1000 }, {
@@ -2501,7 +2493,7 @@ return {
                     action = { "ws", "BEST" },
                 },
                 {
-                    id = "r3",
+                    id = "r2",
                     on = true,
                     target = "SELF",
                     conds = { { "TP_GTE", 1000 }, {
@@ -2511,20 +2503,11 @@ return {
                     action = { "ws", "BEST" },
                 },
                 {
-                    id = "r4",
+                    id = "r3",
                     on = true,
                     target = "SELF",
                     cond = { "TP_GTE", 1500 },
                     action = { "ws", "BEST" },
-                },
-                {
-                    id = "r5",
-                    on = true,
-                    target = "SELF",
-                    cond = { "HPP_LT", 75 },
-                    cond2 = { "NOT_STATUS", "DEFENDER" },
-                    action = { "ja", "DEFENDER" },
-                    level = 25,
                 },
             },
         },
