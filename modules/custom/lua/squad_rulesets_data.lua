@@ -2447,12 +2447,26 @@ return {
                 {
                     id = "r10",
                     on = true,
+                    target = "TARGET",
+                    conds = { { "MB_AVAILABLE" }, {
+                        [1] = "IN_ROLE_TANK",
+                        of = "ENEMY_TARGET",
+                    }, {
+                        [1] = "MPP_GTE",
+                        [2] = 30,
+                        of = "SELF",
+                    } },
+                    action = { "burst" },
+                },
+                {
+                    id = "r11",
+                    on = true,
                     target = "SELF",
                     conds = { { "NOT_STATUS", "REFRESH" } },
                     action = { "item", "YAGUDO_DRINK" },
                 },
                 {
-                    id = "r11",
+                    id = "r12",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "PROTECT" },
@@ -2461,7 +2475,7 @@ return {
                     wake = true,
                 },
                 {
-                    id = "r12",
+                    id = "r13",
                     on = true,
                     target = "PARTY",
                     cond = { "NOT_STATUS", "SHELL" },
@@ -2653,12 +2667,26 @@ return {
                 {
                     id = "r5",
                     on = true,
+                    target = "TARGET",
+                    conds = { { "MB_AVAILABLE" }, {
+                        [1] = "IN_ROLE_TANK",
+                        of = "ENEMY_TARGET",
+                    }, {
+                        [1] = "MPP_GTE",
+                        [2] = 20,
+                        of = "SELF",
+                    } },
+                    action = { "burst" },
+                },
+                {
+                    id = "r6",
+                    on = true,
                     target = "SELF",
                     conds = { { "NOT_STATUS", "REFRESH" } },
                     action = { "item", "YAGUDO_DRINK" },
                 },
                 {
-                    id = "r6",
+                    id = "r7",
                     on = true,
                     target = "TARGET",
                     conds = { { "NOT_STATUS", "PARALYSIS" }, { "HPP_GTE", 40 }, {
@@ -2670,7 +2698,7 @@ return {
                     retry = 60,
                 },
                 {
-                    id = "r7",
+                    id = "r8",
                     on = true,
                     target = "TARGET",
                     conds = { { "NOT_STATUS", "SLOW" }, { "HPP_GTE", 40 }, {
@@ -2683,7 +2711,7 @@ return {
                     level = 13,
                 },
                 {
-                    id = "r8",
+                    id = "r9",
                     on = true,
                     target = "TARGET",
                     conds = { { "CASTING_MA" }, { "NOT_STATUS", "SILENCE" }, {
@@ -2695,7 +2723,7 @@ return {
                     level = 18,
                 },
                 {
-                    id = "r9",
+                    id = "r10",
                     on = true,
                     target = "TARGET",
                     conds = { { "NOT_STATUS", "DIA" }, { "HPP_GTE", 30 }, {
@@ -2705,17 +2733,6 @@ return {
                     } },
                     action = { "family", "DIA" },
                     retry = 60,
-                },
-                {
-                    id = "r10",
-                    on = true,
-                    target = "TARGET",
-                    conds = { { "MB_AVAILABLE" }, {
-                        [1] = "MPP_GTE",
-                        [2] = 50,
-                        of = "SELF",
-                    } },
-                    action = { "burst" },
                 },
             },
         },
