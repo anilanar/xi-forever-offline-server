@@ -2604,7 +2604,7 @@ return {
                 },
                 {
                     id = "r5",
-                    on = true,
+                    on = false,
                     target = "SELF",
                     conds = { { "TP_GTE", 1000 }, {
                         [1] = "NOT_SC_AVAILABLE",
@@ -2616,7 +2616,7 @@ return {
                     id = "r6",
                     on = true,
                     target = "SELF",
-                    cond = { "TP_GTE", 1500 },
+                    cond = { "TP_GTE", 3000 },
                     action = { "ws", "BEST" },
                 },
                 {
