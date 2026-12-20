@@ -74,6 +74,9 @@ local function char(id, name, bot)
     return c
 end
 
+-- (custom/v2/pace.lua: a free place beside the leader; here the spot next to it)
+xi.v2 = xi.v2 or {}
+xi.v2.pace = { beside = function(bot, leader) local pos = leader:getPos() return pos.x + 1, pos.y, pos.z + 1 end }
 local AR = assert(loadfile(ROOT .. '/modules/custom/v2/arena.lua'))()
 
 -- you register at the circle: the whole party gets the clearance, you are inside and watch the cutscene

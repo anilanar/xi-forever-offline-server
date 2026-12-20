@@ -10,8 +10,9 @@
 --    more, and with the doll stage's mix (six men, four women: the emperor and the five musicians, the empress and
 --    the three ladies-in-waiting) a rice cake of every race.
 --  * 2007: the Mog House Management Union sends every character 11 rice cakes of a random race, once a festival.
---  * 2008 (out of era, only with the launcher's Out-of-era content switch, modules/wedding/lua/doll_festival_2008.lua):
---    a set of Festival Dolls and a Bonbori lantern in the delivery box, once a festival.
+--  * 2008 (out of era, and on for everyone since 2026-12-17, the owner: "turn on the doll stuff"; before that only with
+--    the dev launcher's Out-of-era content switch): a set of Festival Dolls and a Bonbori lantern in the delivery
+--    box, once a festival.
 --  * The towns' Far Eastern screens, parasols and cherry trees (retail decoration NPCs already in the zone data; which
 --    set is which is checked in game with !dollpeek, see below). During the festival the cherry trees are date spots
 --    for romance (modules/wedding/lua/wedding_romance.lua asks xi.dollFestival.underBlossoms).
@@ -201,9 +202,11 @@ D.isActive = function()
     return D.inDates()
 end
 
--- out of era (2008): set by modules/wedding/lua/doll_festival_2008.lua, which only loads with the Out-of-era switch on
+-- out of era (2008): the Festival Dolls and the Bonbori. (2026-12-17, the owner) on for everyone, like the Egg Hunt's
+-- later years; it used to need modules/wedding/lua/doll_festival_2008.lua, which only loads with the dev launcher's
+-- Out-of-era content switch. D.furnishings = false still switches it off (the stand-in test uses that).
 D.outOfEra = function()
-    return D.furnishings == true
+    return D.furnishings ~= false
 end
 
 -----------------------------------

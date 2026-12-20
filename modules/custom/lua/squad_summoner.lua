@@ -52,7 +52,7 @@ S.ASTRAL  = { CARBUNCLE = 'SEARING_LIGHT', IFRIT = 'INFERNO', TITAN = 'EARTHEN_F
 S.SUMMON_MP = { CARBUNCLE = 5, IFRIT = 7, TITAN = 7, LEVIATHAN = 7, GARUDA = 7, SHIVA = 7, RAMUH = 7, FENRIR = 15 }
 
 S.WARD_SECONDS    = 60  -- the base Blood Pact recast when the ability cannot be read
-S.SWAP_SECONDS    = 45  -- no automatic switch within this long of the last one (Auto, rules)
+S.SWAP_SECONDS    = 45  -- no switch by itself within this long of the last one (Auto, the Summoner section's own rules; not a Rule Set's pact)
 S.FIXED_HOLD      = 10  -- (2026-11-28) a fixed avatar: after it is called (or back), a buff may borrow another this soon
 S.RELEASE_SECONDS = 60
 S.MANUAL_SECONDS  = 300
@@ -336,6 +336,16 @@ end
 
 function S.choiceVar(mateId)
     return 'SQUAD_AVATAR_' .. tostring(mateId)
+end
+
+-- the avatar choice that counts now: your order in chat while it holds (SMN_ORDER), else the saved one
+function S.choiceOf(mob, master)
+    local order = mob:getLocalVar('SMN_ORDER')
+    if order ~= 0 and nowSecs() < mob:getLocalVar('SMN_MANUAL_UNTIL') then
+        return order
+    end
+
+    return master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
 end
 
 function S.ruleVar(mateId, n)
@@ -900,7 +910,9 @@ function S.onPactDone(summoner, petskillId, now)
     end
 
     now = now or nowSecs()
-    if entry[2] ~= 'astral' then
+    if entry[2] == 'astral' then
+        summoner:setLocalVar('SMN_AF_USED', 1)
+    else
         local recast = S.recastOf(summoner, petskillId)
         summoner:setLocalVar(timerVar(entry[2]), now + recast)
         if sharedTimer() then
@@ -1212,7 +1224,7 @@ function S.pickId(mob, master, level, has)
         return nil
     end
 
-    local name = S.AVATARS[master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))]
+    local name = S.AVATARS[S.choiceOf(mob, master)]
     if name and S.allowed(name, level, has) then
         return petIdOf(name)
     end
@@ -1241,7 +1253,7 @@ function S.noteChoice(mob, master, name, why)
 end
 
 local function wantedAvatar(mob, master, level, has, defaultPick)
-    local choice = master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
+    local choice = S.choiceOf(mob, master)
     local name = S.AVATARS[choice]
     if name then
         -- (B8) a fixed choice is used, or nothing: before, an avatar it could not call fell through to the random default
@@ -1279,7 +1291,7 @@ local function chooseRule(mob, master, target, rules, settings, level, has, now,
     -- (2026-11-28, Discord "Summoner Gambits", Ruri: Garuda came first and stayed although Shiva was chosen; the owner) with a fixed choice only a buff (a ward) may use another avatar: at the start of a fight a
     -- missing buff calls that avatar first, and the fixed one comes as soon as the buff is done (no extra Shiva summon in
     -- between); a Rage or Astral Flow pact of another avatar is not used (the fixed avatar fights with its own)
-    local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
+    local fixed = S.AVATARS[S.choiceOf(mob, master)]
     -- (2026-11-28, Ruri) "Rules may switch: all pacts" lifts that once the fixed avatar is out: any pact rule may borrow its
     -- avatar, which goes back to the fixed one as soon as the pact is done (SMN_BORROWED), as a buff does. With no avatar out
     -- it is the same as Buffs only, so the fixed avatar still comes first (a missing buff's avatar before it)
@@ -1425,11 +1437,11 @@ function S.requestFromEngine(mob, aim, abilityIdIn, ruleIndex)    local master =
     -- (2026-11-30, the owner: "a default avatar is reasonable, the rest should be controlled by Gambits") the pact rule is the
     -- permission: it may borrow the avatar it needs, Rage too; the Summoner section's Rage / Ward mode and "Rules may switch"
     -- are for its own rules only. The chosen avatar is the default: the mate goes back to it after a borrowed pact
-    -- (restoreChoice). The brakes stay: no switch within the switch hold (after an earlier switch), none while your own order
-    -- ("Lina Garuda", "release") holds, none where pets are not allowed.
+    -- (restoreChoice). The brakes: none while your own order ("Lina Garuda", "release") holds, none where pets are not allowed.
+    -- No switch hold: the Blood Pact timers (above) and one pact at a time say how often.
     local mateId = mob:getLocalVar('SQUAD_ID')
     local currentPet = currentAvatar(mob)
-    if currentPet ~= entry[1] and (manualHold(mob, now) or now < mob:getLocalVar('SMN_SWAP_NEXT') or not petsAllowed(mob)) then
+    if currentPet ~= entry[1] and (manualHold(mob, now) or not petsAllowed(mob)) then
         return false
     end
 
@@ -1492,7 +1504,7 @@ local function progressIntent(mob, master, target, rules, has, now)
         end
 
         -- (2026-11-28) borrowed from a fixed choice for this buff: it goes back as soon as the buff is done (restoreChoice)
-        local choiceNow = master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID')))
+        local choiceNow = S.choiceOf(mob, master)
         local fixedNow = S.AVATARS[choiceNow]
         -- (2026-12-11, the owner's DEV test: Hastega borrowed Garuda from Leviathan, and Garuda stayed the whole fight) under
         -- Auto (weakness) the avatar is borrowed too: once the pact is done, Auto looks at the enemy again (plan)
@@ -1518,7 +1530,7 @@ end
 -- of switching back and forth). true when it switched.
 function S.restoreChoice(mob, master, rules, settings, level, has, now, fighting, target)
     local mateId = mob:getLocalVar('SQUAD_ID')
-    local fixed = S.AVATARS[master:getCharVar(S.choiceVar(mateId))]
+    local fixed = S.AVATARS[S.choiceOf(mob, master)]
     local current = currentAvatar(mob)
     -- (2026-11-28) borrowed for a buff (SMN_BORROWED): back as soon as that is done, without the switch hold
     local borrowed = mob:getLocalVar('SMN_BORROWED') == 1
@@ -1584,7 +1596,7 @@ function S.ruleCall(mob, master, target, now, has, which)
     end
 
     local name = wantedAvatar(mob, master, level, has, nil)
-    if target ~= nil and master:getCharVar(S.choiceVar(mateId)) == 0 and not manualHold(mob, now) then
+    if target ~= nil and S.choiceOf(mob, master) == 0 and not manualHold(mob, now) then
         local best = S.bestFor(target, level, has)
         if best then
             name = best
@@ -1622,6 +1634,34 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         return -- (you released it: no avatar until the time is up)
     end
 
+    -- Astral Flow, once it is on (asked for in party chat: "2hr" or its name, or a Gambits rule): the Astral Flow pact of the
+    -- avatar that is out, or of one called for it (your choice, else the enemy's weakness). It comes before every other pact;
+    -- needs level x 2 MP and the summon's, as for a player.
+    -- (2026-12-02, Discord Seinto / the owner) no longer by itself on a notorious monster under 70%: it fired on Promyvion's
+    -- Memory Receptacles (flagged notorious) and other easy NMs, and no other job uses its 2-hour ability by itself.
+    local afId = xi.effect and xi.effect.ASTRAL_FLOW
+    if afId == nil or not mob:hasStatusEffect(afId) then
+        mob:setLocalVar('SMN_AF_USED', 0)
+    elseif fighting and mob:getLocalVar('SMN_AF_USED') == 0 and st.sent == nil and (st.intent == nil or st.intent.kind ~= 'astral') then
+        local name = currentAvatar(mob)
+        local cost = 0
+        if S.ASTRAL[name or ''] == nil then
+            name = wantedAvatar(mob, master, level, has, defaultPick)
+            if S.AVATARS[S.choiceOf(mob, master)] == nil then
+                name = S.bestFor(target, level, has) or name
+            end
+
+            cost = S.summonCost(name)
+        end
+
+        if name ~= nil and mob:getMP() >= cost + S.pactCost(mob, S.ASTRAL[name]) then
+            cancelIntent(mob, master, 'Astral Flow comes first')
+            st.intent = { engine = true, ruleIndex = 0, aimId = target:getID(), aim = target, name = S.ASTRAL[name], avatar = name,
+                          kind = 'astral', expires = now + S.INTENT_SECONDS }
+            log(mob, string.format('Astral Flow: %s', pretty(S.ASTRAL[name])))
+        end
+    end
+
     if st.intent == nil and st.sent == nil then
         st.intent = chooseRule(mob, master, target, rules, settings, level, has, now, fighting)
         if st.intent then
@@ -1634,13 +1674,13 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
 
     -- an avatar for the fight when it has none: a paid summon that keeps 2 ticks of upkeep in hand
     -- (2026-11-30) not with the default avatar None: an avatar comes only for a pact
-    local noneChoice = master:getCharVar(S.choiceVar(mateId)) == S.NONE
+    local noneChoice = S.choiceOf(mob, master) == S.NONE
     local byRules = petByRules(mob)
     if fighting and pet == nil and st.intent == nil and not noneChoice and not byRules and now >= mob:getLocalVar('SQUAD_PET_NEXT') then
         local name = wantedAvatar(mob, master, level, has, defaultPick)
         -- (B8) Auto: the first summon of a fight is already the avatar the enemy is weakest to (before, the random
         -- default pick came first and the weakness switch paid a second summon a moment later)
-        if master:getCharVar(S.choiceVar(mateId)) == 0 and not manualHold(mob, now) then
+        if S.choiceOf(mob, master) == 0 and not manualHold(mob, now) then
             local best = S.bestFor(target, level, has)
             if best then
                 name = best
@@ -1650,7 +1690,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
 
         local ok = name ~= nil and S.summon(mob, name, now, has, 2 * math.max(0, S.netUpkeep(mob, name)))
         mob:setLocalVar('SQUAD_PET_NEXT', now + (ok and 120 or 10))
-        if ok and S.AVATARS[master:getCharVar(S.choiceVar(mateId))] == name then
+        if ok and S.AVATARS[S.choiceOf(mob, master)] == name then
             -- (2026-11-28) the fixed choice came out first: a buff for another avatar waits FIXED_HOLD seconds
             mob:setLocalVar('SMN_SWAP_NEXT', now + S.FIXED_HOLD)
             mob:setLocalVar('SMN_BORROWED', 0)
@@ -1683,7 +1723,7 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
         return
     end
 
-    local choice = master:getCharVar(S.choiceVar(mateId))
+    local choice = S.choiceOf(mob, master)
 
     -- Auto: a new fight against something weak to another element brings that avatar, if it can pay for it
     -- (2026-12-11) also after a pact borrowed another avatar (SMN_BORROWED, progressIntent): then not before the Rule Set's
@@ -1705,23 +1745,6 @@ local function plan(mob, master, target, now, has, defaultPick, fighting)
                 end
             end
         end
-    end
-
-    -- Astral Flow, once it is on (asked for in party chat: "2hr" or its name, or a Gambits rule): the avatar's own Astral
-    -- Flow pact (the player's check: Astral Flow on, MP >= level x 2).
-    -- (2026-12-02, Discord Seinto / the owner) no longer by itself on a notorious monster under 70%: it fired on Promyvion's
-    -- Memory Receptacles (flagged notorious) and other easy NMs, and no other job uses its 2-hour ability by itself.
-    local afId = xi.effect and xi.effect.ASTRAL_FLOW
-    if afId and fighting then
-        local flowing = mob:hasStatusEffect(afId)
-        if flowing and mob:getLocalVar('SMN_AF_USED') == 0 and current and S.ASTRAL[current] then
-            if dispatch(mob, pet, S.ASTRAL[current], target, now, nil) then
-                mob:setLocalVar('SMN_AF_USED', 1)
-                return
-            end
-        end
-    elseif afId and not mob:hasStatusEffect(afId) then
-        mob:setLocalVar('SMN_AF_USED', 0)
     end
 
     -- (owner, 2026-12-07: no built-in pact choice) a mate with a Rule Set (its own or the Stock set) uses a Blood Pact only by
@@ -1823,7 +1846,7 @@ function S.idleTick(mob, master, now, has, defaultPick)
     -- (2026-11-30) default avatar None: an avatar called for a pact between fights leaves when the pact is done
     -- (pets wholly in Gambits) with pet commands in its set, only a Release command sends the avatar away between fights
     local byRules = petByRules(mob)
-    if currentAvatar(mob) and st.intent == nil and st.sent == nil and master:getCharVar(S.choiceVar(mob:getLocalVar('SQUAD_ID'))) == S.NONE
+    if currentAvatar(mob) and st.intent == nil and st.sent == nil and S.choiceOf(mob, master) == S.NONE
         and not byRules and not manualHold(mob, now) and now >= mob:getLocalVar('SMN_RETURN_GRACE') then
         S.release(mob, 'pact done')
         return
@@ -1922,12 +1945,31 @@ end
 -- ---------------------------------------------------------------- your orders and the Gambits avatar setting
 -- set a mate's avatar (idx nil = Auto, S.KEEP = keep the current one). manual = a chat or command order (it wins for
 -- S.MANUAL_SECONDS); the Gambits setting is not an order. Naming the avatar that is out changes nothing.
-function S.setChoice(player, mateId, mateName, idx, outMate, has, manual)
-    player:setCharVar(S.choiceVar(mateId), idx or 0)
+-- orderOnly: said in party chat. The saved choice stays and comes back when the order is over ("auto" ends it).
+function S.setChoice(player, mateId, mateName, idx, outMate, has, manual, orderOnly)
+    if not orderOnly then
+        player:setCharVar(S.choiceVar(mateId), idx or 0)
+    end
+
+    if outMate then
+        outMate:setLocalVar('SMN_ORDER', orderOnly and idx or 0)
+    end
+
     local now = nowSecs()
     if idx == nil then
         if outMate then
             outMate:setLocalVar('SMN_MANUAL_UNTIL', 0)
+        end
+
+        if player:getCharVar(S.choiceVar(mateId)) ~= 0 then
+            if outMate then
+                outMate:setLocalVar('SMN_SWAP_NEXT', now)
+            end
+
+            return string.format('%s goes back to its own avatar setting.', mateName)
+        end
+
+        if outMate then
             outMate:setLocalVar('SMN_SWAP_NEXT', now + S.SWAP_SECONDS) -- (Auto again, but not this very moment)
         end
 
@@ -1966,6 +2008,7 @@ function S.orderRelease(player, mate)
     mate:setLocalVar('SMN_RELEASED_UNTIL', now + S.RELEASE_SECONDS)
     mate:setLocalVar('SQUAD_PET_NEXT', now + S.RELEASE_SECONDS)
     mate:setLocalVar('SMN_MANUAL_UNTIL', now + S.RELEASE_SECONDS)
+    mate:setLocalVar('SMN_ORDER', 0)
     S.release(mate, 'your order')
 end
 
@@ -2000,7 +2043,7 @@ function S.chat(player, askedMates, everyone, named, words, has)
             S.orderRelease(player, m)
             player:printToPlayer(string.format('%s releases the avatar for a minute.', mateName))
         else
-            player:printToPlayer(S.setChoice(player, m:getLocalVar('SQUAD_ID'), mateName, (not auto) and idx or nil, m, has, true))
+            player:printToPlayer(S.setChoice(player, m:getLocalVar('SQUAD_ID'), mateName, (not auto) and idx or nil, m, has, true, true))
         end
     end
 

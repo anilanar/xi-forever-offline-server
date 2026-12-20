@@ -58,7 +58,7 @@ check(has(trustC, 'return gambits::reach::SquadAreaSpellRadius(true, true, false
 
 -- D5 ------------------------------------------------------------------------------------------------------------------
 check(has(gambH, 'bool OutOfPlace = false;'), 'D5: the gate flag')
-check(has(gambC, 'if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit))'), 'D5: only support rules while out of place')
+check(has(gambC, 'if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules))'), 'D5: only support rules while out of place')
 check(has(trustC, 'm_GambitsContainer->OutOfPlace = false;') and has(trustC, 'm_GambitsContainer->OutOfPlace = PTrust->GetLocalVar("SQUAD_ID") != 0 && !flanking'),
     'D5: set each combat tick, reset first')
 check(has(trustC, 'trustDistance != TRUST_MOVEMENT_TYPE::MELEE') and has(trustH, 'OutOfPlaceYalms = { 3.0f }'), 'D5: melee mates are never held; 3-yalm threshold')

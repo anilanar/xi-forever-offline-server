@@ -30,6 +30,7 @@
 #include "gambits_host.h"
 #include "gambits_rule_note.h"
 #include "squad_add_target.h"
+#include "squad_alliance.h"
 
 #include "ai/ai_container.h"
 #include "ai/controllers/trust_controller.h"
@@ -40,6 +41,8 @@
 #include "status_effect_container.h"
 
 #include "data/enums/target_type.h"
+#include <array>
+#include <functional>
 #include <optional>
 #include <set>
 #include <utility>
@@ -75,6 +78,13 @@ enum class G_TARGET : uint16
     // XI: Forever Offline (2026-12-13, Discord krazy): a knocked out party member to Raise (squad_fallen_target.h). PARTY_DEAD
     // above stays as it is for the two trusts that use it
     PARTY_FALLEN               = 17,
+    // XI: Forever Offline (alliances, 2026-12-13): the main tank and the off tanks, from the tanks role (the members' local var
+    // ALLY_TANK: the lowest place alive is the main tank). With no tanks role: Main tank = the members with the party role
+    // Tank, Off tank = nobody. Used with a scope: "Cure IV on Main tank, scope alliance".
+    // Targets 40 to 49 are reserved for the alliance work; upstream keeps counting up from 18. A target id stays below 64:
+    // AddGambit reads the bits above it as role filters.
+    MAIN_TANK = 40,
+    OFF_TANK  = 41,
 };
 
 enum class G_LOGIC : uint16
@@ -245,6 +255,48 @@ enum class G_CONDITION : uint16
     // XI: Forever Offline (2026-12-13) that monster is readying or using this move (hash of the move's name): from "readies" until
     // the move's animation is over, so an instant move (a monster's Hundred Fists) is seen too.
     ENEMY_MOVE = 90,
+    // XI: Forever Offline (2026-12-16, Discord mark devlin: "a condition to delay the weapon skill until SATA is ready") the
+    // opposite of JA_ON_COOLDOWN: that ability's recast is not running (the same check, IsAbilityOnRecast); condition_arg = its id
+    JA_READY = 91,
+    // XI: Forever Offline (alliances). Conditions 150 to 179 are reserved for the alliance work; upstream keeps counting up
+    // from 91. The numbers travel only inside the server (Lua ai.c -> addGambit); Rule Sets, share codes and the editor
+    // protocol carry the names.
+    // (alliances, 2026-12-13, squad_alliance.h) Five marks, always true, that AddGambit takes out of the
+    // rule and keeps as the rule's own settings (an older xi_map makes them false: such a rule never runs there):
+    //   RULE_SCOPE     whom a party target may mean: 1-3 = that party of the alliance, 4 = the whole alliance (0: own party)
+    //   TACTIC_IN      the rule is in play only while one of these tactics is on (bits of the member's ALLY_TACTICS)
+    //   TACTIC_NOT     the rule is out of play while one of these tactics is on
+    //   IN_TURN        one member takes each event, by the role's turn order; the others step back
+    //   FREE_TWO_HOUR  a two-hour rule that fires on its own: the "hold two-hours" call does not stop it
+    RULE_SCOPE    = 150,
+    TACTIC_IN     = 151,
+    TACTIC_NOT    = 152,
+    IN_TURN       = 153,
+    FREE_TWO_HOUR = 154,
+    // the enemy (as for ENEMY_FAMILY) starts something on a watchlist: a TP move readied, a spell started, an ability used,
+    // matched by name. condition_arg = the hash of the watchlist's name; the names on it are the member's local vars
+    // "ALLY_WL_<list hash>_<name hash>" (gambits_member.lua writes them from the plan's watchlists).
+    ENEMY_WATCH = 155,
+    // that enemy has one of up to three effects (condition_arg: effect ids, 10 bits each): "has Chainspell or Manafont -> Stun"
+    ENEMY_EFFECTS = 156,
+    // that enemy is the kill target (the first alive in the kill order, ALLY_KILL); false with no kill order
+    ENEMY_KILL_NEXT = 157,
+    // XI: Forever Offline (alliances, 2026-12-14, the Stock sets' alliance rows; Lua R.ALLY_STOCK_NAMES):
+    //   NOT_FOUGHT       the target (a monster) is not fought by anyone of the alliance (SomebodyFights) and is not the kill target
+    //   READYING_MS_AOE  the target readies a TP move that hits an area or a cone (the mob skill data's aoe)
+    //   CASTING_MA_AOE   the target casts a spell that hits an area
+    NOT_FOUGHT      = 158,
+    READYING_MS_AOE = 159,
+    CASTING_MA_AOE  = 160,
+    // XI: Forever Offline (alliances, 2026-12-14, the owner: the player gets the tool) "My hate below N% of the tank's": this
+    // member's enmity on the monster (as for HATE_LT) is below condition_arg percent of the tank's enmity on it. The tank: whom
+    // the target MAIN_TANK means (MainTankPlace, IsMainTank), looked for in the whole alliance. squad_alliance.h HateBelowTank
+    // has the edge cases: no tank standing = HATE_LT; the member is the tank = true; the tank has no enmity on it = false.
+    HATE_LT_TANK = 161,
+    // XI: Forever Offline (2026-12-17, the owner: no hidden block) "the main tank is not on this monster": nobody whom the target
+    // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
+    // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
+    MAIN_TANK_NOT_ON = 162,
 };
 
 enum class G_REACTION : uint16
@@ -408,6 +460,16 @@ struct Gambit_t
     // high byte (squad Rule Sets: target | include << 8 | exclude << 12).
     uint8                         role_include{ 0 };
     uint8                         role_exclude{ 0 };
+    // XI: Forever Offline (alliances, 2026-12-13): the rule's own settings, read by AddGambit from its marks (RULE_SCOPE ...).
+    // All 0 / false = a rule as before. scope_wide and category are worked out from the action's data when the rule is added.
+    uint8                     scope{ 0 };          // squad::alliance::Scope, as the rule asks
+    bool                      scope_wide{ false }; // the action's data lets it reach past the member's own party
+    uint32                    tactics_in{ 0 };
+    uint32                    tactics_not{ 0 };
+    bool                      in_turn{ false };
+    bool                      free_two_hour{ false };
+    bool                      damage_two_hour{ false }; // (2026-12-17: squad_alliance.h IsDamageTwoHour)
+    squad::alliance::Category category{ squad::alliance::Category::Other };
     // XI: Forever Offline (2026-12-14, gear swaps for squads): the number of the gear set a squad mate's body wears for
     // this rule's action (modules/custom/v2/gearswap.lua gives the numbers; CGambitsContainer::SetGearSet). 0 = none.
     // While the rule's actions run the engine keeps it in the owner's local var GAMBIT_GEAR_SET, which the character host
@@ -517,8 +579,14 @@ public:
     // XI: Forever Offline (2026-12-14, gear swaps): the gear set number of the rule with this identifier (Gambit_t::gear_set)
     auto SetGearSet(const std::string& id, uint16 gearSet) -> bool;
     void RemoveAllGambits();
+
+    // the owner finished casting (CBattleEntity::OnCastFinished; not called for an interrupted cast): a rule's TIMER starts
+    void CastFinished(xi::Spell spell);
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
+    // XI: Forever Offline (alliances, 2026-12-13): could this member take a turn of that kind now (an "in turn" rule of the
+    // kind that is in play and ready: its spell or ability, in reach of what the turn is about)? Asked by the other members.
+    auto TurnReady(squad::alliance::Turn turn, const CBattleEntity* PEvent) -> bool;
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
@@ -533,6 +601,7 @@ public:
     void HeldTick(const timer::time_point tick)
     {
         ResumeAttacksAfterSata(tick);
+        ApplyHolds();
     }
 
     // XI: Forever Offline (unified gambits): the real player the owner answers to (a trust's master)
@@ -581,9 +650,71 @@ public:
     uint16                    tp_value{};
 
 private:
+    // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h): the member's alliance settings, read once a pass
+    struct AllyState
+    {
+        uint32 party{ 0 };
+        uint32 gates{ 0 };    // (with what an attack order lifts: squad_alliance.h LiftedGates)
+        uint32 addGates{ 0 }; // ... as they stand, for its rules on an add
+        uint32 tank{ 0 };
+        uint32 support{ 0 };
+        uint32 burst{ 0 };
+        uint32 kill{ 0 };
+        uint32 sleep{ 0 };
+        uint32 tactics{ 0 };
+    };
+
+    auto ReadAlly() const -> AllyState;
+    auto HoldGates() const -> uint32; // (the gates that count against the monster it fights)
+    // the party walks: the owner's own party (a trust's: its master's, as before), its whole alliance, the members a rule's
+    // scope means now, and the number (1-3) of a party of the alliance
+    void ForOwnParty(const std::function<void(CBattleEntity*)>& fn) const;
+    void ForOwnAlliance(const std::function<void(CBattleEntity*)>& fn) const;
+    auto PartyNumber(const CParty* PParty) const -> uint32;
+    auto ServedFirst(const Gambit_t& gambit, const AllyState& ally, const CBattleEntity* PMember) const -> bool; // ("support ptN")
+    auto ScopeMembers(const Gambit_t& gambit, const AllyState& ally) const -> std::vector<CBattleEntity*>;
+    auto Foes(const position_t& anchor, float radius) const -> std::vector<CBattleEntity*>; // the monsters fighting the owner's side
+    // the built-in gates and safeties
+    void ApplyHolds();                                              // normal attacks under "hold melee" / kiting
+    auto KillTarget(const AllyState& ally) const -> CBattleEntity*; // the kill order's first, when it can be fought now
+    auto GuardedAsleep(const CBattleEntity* PMob, const AllyState& ally) const -> bool;
+    auto SleeperInArea(const position_t& center, float radius, const CBattleEntity* PKill, const AllyState& ally) const -> bool;
+    auto HealComing(CSpell* PSpell, CBattleEntity* target) const -> bool; // (alliances) a Cure / the same -na already coming for that member
+    auto WeaponSkillHeld(const CWeaponSkill* PWeaponSkill, CBattleEntity* target) -> bool;
+    auto CanReachMember(const CSpell* PSpell, const CBattleEntity* target) const -> bool;
+    auto SpellBlocked(const Gambit_t& gambit, CSpell* PSpell, CBattleEntity* target, const AllyState& ally) -> std::optional<note::Reason>;
+    auto AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* target, const AllyState& ally) const -> bool; // an area sleep on an add
+    auto KeepAsleepAdd(float reach, const AllyState& ally) -> std::vector<CBattleEntity*>;                   // "keep asleep <t>": that add, or none
+    auto MainTankPlace() const -> uint32; // the lowest ALLY_TANK alive in the alliance, 0 = none
+    // whom the target MAIN_TANK means, and those members in the whole alliance (the condition HATE_LT_TANK)
+    auto IsMainTank(const CBattleEntity* PMember, uint32 mainPlace, uint32 activeTank) const -> bool;
+    auto ActingMainTanks(const CBattleEntity* PEnemy) const -> std::vector<const CBattleEntity*>;
+    auto ActiveTank(const CBattleEntity* PEnemy) const -> uint32; // (2026-12-17) told by Lua for this enemy: the player himself, or who took it from him; 0 = the order
+    auto HateLeftToTank(const AllyState& ally) const -> bool; // the owner's hate rows wait for a tank that stands
+    // taking turns
+    auto              TurnOf(const Gambit_t& gambit) const -> squad::alliance::Turn;
+    auto              MyTurn(const Gambit_t& gambit, CBattleEntity* target, timer::time_point tick) -> bool;
+    void              ClaimTurn(const Gambit_t& gambit, CBattleEntity* target);
+    // (the event another member was left the turn for, and since when: one for each kind of turn, squad::alliance::Turn)
+    std::array<uint32, 6>            m_turnWaitFor{};
+    std::array<timer::time_point, 6> m_turnWaitSince{};
+    void AfterSleepOnAdd(const Gambit_t& gambit, CBattleEntity* PAdd, int64_t now); // a sleep row cast on an add: marks, the report
+    auto SomebodyFights(const CBattleEntity* PMob, bool othersOnly = false) const -> bool; // a member of the alliance is on this monster now
+    bool m_holdPaused{ false }; // (the normal attacks are off for a hold; what they were before)
+    bool m_holdPausedWas{ true };
+
+    // (review E4) the pet the hold stopped and what its own setting was; the hold ends: the owner's and that pet's normal
+    // attacks as they were
+    squad::alliance::PetHold m_holdPet{};
+    void                     ReleaseHolds(bool rulesGone);
+    // (review E2 / E3, TurnReady) the row's target can be the event, and its action reaches it
+    auto RowCanTake(const Gambit_t& gambit, const CBattleEntity* PEvent, const AllyState& ally) -> bool;
+
     auto NoteDetail(const Gambit_t& gambit) -> note::Detail; // XI: Forever Offline: why its action cannot start (RuleReports)
     auto InRole(const CBattleEntity* PMember, uint8 bit) const -> bool; // XI: Forever Offline: role bit 1 tank, 2 melee, 4 caster, 8 ranged
-    auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup) -> bool;
+    // (dryRun, alliances review E1: another member asks whether the owner's rule would fire, TurnReady) the same answer without
+    // touching the owner: a TIMER window is read, not used up; the bar element is not noted; RANDOM counts as "may fire"
+    auto CheckTrigger(const CBattleEntity* triggerTarget, const Gambit_t& gambit, size_t predicateGroupIndex, PredicateGroup_t& predicateGroup, bool dryRun = false) -> bool;
     auto TryTrustSkill(bool dryRun = false) -> bool;                            // (dryRun: XI: Forever Offline, gambits_sata.h)
     auto TrySettingsTrustSkill(CBattleEntity* target, bool dryRun = false) -> bool; // the OPEN_AT_TP .. AT_TP triggers
     // XI: Forever Offline (Gambits-only plan, phase 2b): a weapon skill as a Rule Set row (G_REACTION::WS)
@@ -607,7 +738,8 @@ private:
     auto CloserOpening(const CBattleEntity* target) -> std::optional<std::pair<int64, int64>>; // (option B) ms since, duration
     auto RuleCloses(const std::list<xi::SkillchainType>& resonance, bool windowOpen) -> bool;  // (2026-12-14) by the rules
     auto SataClosePassDue(bool busy) -> bool;                                                  // (2026-12-14)
-    auto PotentialCloserReady(const CBattleEntity* target) const -> bool;
+    auto PotentialCloserReady(const CBattleEntity* target, uint32 opener) const -> bool;       // opener: the weapon skill a rule names, 0 = the opening pick
+    auto ClosesWith(const std::list<xi::SkillchainType>& resonance, const CBattleEntity* target, uint32 only) const -> bool; // only: 0 = any
     auto InWeaponSkillRange(const CWeaponSkill* PWeaponSkill, const CBattleEntity* target) const -> bool;
     auto ReachesWithWeaponSkill(const CBattleEntity* target) const -> bool;
     // (2026-12-05, Discord Jaymz; the owner: option 1) false for an area weapon skill: never chosen by itself (one picked by
@@ -624,8 +756,8 @@ private:
     auto BestBurstSpell(CBattleEntity* target, uint32 maxTier = 0) -> Maybe<xi::Spell>; // XI: Forever Offline (job expansion): MB_ELEMENT; (F10) tier cap
     auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<xi::Spell>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
     // XI: Forever Offline (F21, 2026-11-27): the add for an ENEMY_ADD rule (squad_add_target.h), or nullptr
-    auto PickFallen(const CSpell* PSpell) -> std::vector<CBattleEntity*>; // (2026-12-13) the fallen members this spell can go on now
-    auto PickAdds(float reach, bool allowAsleep = false, bool ignoreHolds = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
+    auto                                     PickFallen(const CSpell* PSpell, const std::vector<CBattleEntity*>& members) -> std::vector<CBattleEntity*>; // (2026-12-13) the fallen members this spell can go on now
+    auto                                     PickAdds(float reach, bool allowAsleep, bool ignoreHolds, bool sleepOnly) -> std::vector<CBattleEntity*>;    // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
     // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
@@ -683,7 +815,9 @@ private:
     bool              m_sataPausedWas{ true };
     timer::time_point m_sataPauseUntil{};
 
-    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger;
+    void                                    StartTimer(const Gambit_t& gambit, const CBattleEntity* PSubject);
+    HashMap<std::string, timer::time_point> m_timerConditionLastTrigger; // when each rule with a TIMER last acted, by member
+    Maybe<std::pair<xi::Spell, std::string>> m_timerOfCast;               // the spell a rule with a TIMER is casting now, and its key above
 
     // XI: Forever Offline: area rules that keep acting on a member they do not reach rest for a while (gambits_backoff.h)
     backoff::Guard m_AreaGuard;

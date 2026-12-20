@@ -117,7 +117,9 @@ for _, look in ipairs(C.LOOKS) do
     end
     keys[look.key], models[look.model] = true, true
     if look.item > 0 then items[look.item] = true withItem = withItem + 1 else bits[look.bit] = true story = story + 1 end
-    if not (look.race >= 1 and look.race <= 8 and look.key == plain(look.key) and #look.how > 5 and #look.how <= 70
+    local wire = string.format('squadsheet:cipherlock|%s|%s', look.name, look.how)
+    local how = look.how:gsub('; Randomized characters: a squad may bring it home from a venture$', '')
+    if not (look.race >= 1 and look.race <= 8 and look.key == plain(look.key) and #how > 5 and #how <= 70 and #wire <= 150
         and ((look.item > 0 and look.bit == -1 and C.isCipher(look.item)) or (look.item == 0 and look.bit >= 0 and look.bit <= 30))) then
         clean = false
         io.write('  not well formed: ', look.key, '\n')
@@ -319,7 +321,7 @@ quest(p, 'BASTOK', 'bastok', 'BLADE_OF_DARKNESS')
 mission(p, 'COP', 'cop', 'DAWN')
 C.checkMilestones(p)
 check(p.items[10112] == 1 and p.items[10173] == 1 and not C.has(p, C.byKey.zeid), 'a finished quest and mission hand over their Ciphers (Zeid, Selh\'teus): in the bags, not unlocked yet')
-check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Trade it to any squad mate: your mates can then look like Zeid%.$') ~= nil, 'the line says why and what to do with it')
+check(said(p, '^Cipher: Zeid! %(for the quest Blade of Darkness%) Trade it to a Classic squadmate or use !squad give 10112 to unlock the look%.$') ~= nil, 'the line says why and what to do with it')
 check(#p.special == 2 and p.special[1][1] == 6390, 'the game\'s own "obtained" line is shown')
 clear(p)
 C.checkMilestones(p)
@@ -530,7 +532,7 @@ C.command(p, squad)
 check(said(p, '^Cipher looks: 12 of 47%.') ~= nil and said(p, '^Hume F: Ayame, Lion$') ~= nil and said(p, '^Galka: Iron Eater$') ~= nil, 'alone: how many, and which, by race')
 clear(p)
 C.command(p, squad, 'all')
-check(said(p, '^To find: Zeid %(Galka%): finish the quest Blade of Darkness%.$') ~= nil and said(p, '^To find: Lion') == nil, 'all: everything still to find, with how')
+check(said(p, '^To find: Zeid %(Galka%): finish the quest Blade of Darkness; Randomized characters: a squad may bring it home from a venture%.$') ~= nil and said(p, '^To find: Lion') == nil, 'all: everything still to find, with how')
 clear(p)
 C.command(p, squad, 'Gregor')
 check(said(p, '^Gregor %(Galka%): looks like Iron Eater%.$') ~= nil and said(p, '^Can wear: Iron Eater%.$') ~= nil
@@ -547,7 +549,7 @@ C.command(p, squad, 'Elsa', 'iron', 'eater')
 check(p.vars[C.VAR_MATE .. 8] == 3004 and said(p, '^Elsa cannot look like Iron Eater: that look is for Galka mates, and Elsa is a Hume F%.$') ~= nil, 'a look of another race is refused, with the reason')
 clear(p)
 C.command(p, squad, 'Gregor', 'zeid')
-check(p.vars[C.VAR_MATE .. 7] == 3021 and said(p, '^Gregor cannot look like Zeid: not unlocked yet %(finish the quest Blade of Darkness%)%.$') ~= nil, 'a locked look is refused, with how to find it')
+check(p.vars[C.VAR_MATE .. 7] == 3021 and table.concat(p.lines, ' '):find('Gregor cannot look like Zeid: not unlocked yet (finish the quest Blade of Darkness; Randomized characters: a squad may bring it home from a venture).', 1, true) ~= nil, 'a locked look is refused, with both ways to find it')
 clear(p)
 C.command(p, squad, 'Bob', 'ark')
 check(said(p, 'More than one look fits "ark"') ~= nil, 'a word that fits several looks asks for more')
@@ -619,6 +621,40 @@ local lockedKey
 for _, look in ipairs(C.sorted) do if not C.unlocked(p)[look.key] then lockedKey = look.key break end end
 C.command(p, squad, 'Gregor', lockedKey)
 check(lockedKey ~= nil and said(p, 'not unlocked yet') ~= nil, 'a locked look is still refused')
+
+section('New and Classic trade hints')
+local newSquad = true
+xi.recruits = {
+    newBodies = function()
+        return newSquad
+    end,
+}
+p = newPlayer()
+for _, key in ipairs(C.VENTURE) do
+    local look = C.byKey[key]
+    clear(p)
+    check(C.award(p, look, 'found near Valkurm Dunes') == 'item', 'award a Cipher')
+    local text = table.concat(p.lines, ' ')
+    check(text:find(string.format('!squad give %d', look.item), 1, true) and text:find('Classic') and text:find('New')
+        and not text:find('Trade it'), 'explain how to save a Classic look with New squadmates')
+    check(p.items[look.item] == 1 and not C.has(p, look), 'reading the hint consumes nothing')
+    clear(p)
+    C.give(p, look.item)
+    check(C.has(p, look) and p.items[look.item] == 0 and said(p, 'Classic'), 'one used and the Classic unlock is saved')
+    p.items[look.item] = 1
+    C.give(p, look.item)
+    check(p.items[look.item] == 1, 'a duplicate stays in the bag')
+end
+clear(p)
+C.sheet(p, galka)
+check(#p.lines == 0, 'no unusable Cipher choices in a New profile')
+p.free = 0
+check(C.award(p, C.byKey.lion) == 'squad' and C.has(p, C.byKey.lion) and said(p, 'Classic'), 'full bags save the Classic look')
+newSquad = false
+clear(p)
+C.sheet(p, galka)
+check(said(p, 'squadsheet:cipheropt|3113|Ark Angel HM'), 'the same profile offers the saved look in Classic')
+check(longLine == nil, 'all trade hints fit the chat limit')
 
 io.write(string.format('\n%d passed, %d failed\n', passed, failed))
 if failed > 0 then os.exit(1) end

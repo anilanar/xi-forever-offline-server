@@ -93,12 +93,22 @@ end
 
 local function beside(bot, leader)
     local pos = leader:getPos()
-    BotStop(bot:getID())
-    if xi.navguard then
-        xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, nil, pos)
-    else
-        bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot)
+    -- (2026-12-15) with alliances switched off, the release's move
+    if not (type(xi.v2.party) == 'table' and xi.v2.party.alliancesOn()) then
+        BotStop(bot:getID())
+        if xi.navguard then
+            xi.navguard.setPos(bot, pos.x + 1, pos.y, pos.z + 1, pos.rot, nil, pos)
+        else
+            bot:setPos(pos.x + 1, pos.y, pos.z + 1, pos.rot)
+        end
+
+        return
     end
+
+    -- (alliances) each on a free place of its own: up to 17 come in with you (pace.lua)
+    local x, y, z = xi.v2.pace.beside(bot, leader)
+    BotStop(bot:getID())
+    bot:setPos(x, y, z, pos.rot)
 end
 
 local function still(bot)
@@ -107,6 +117,11 @@ local function still(bot)
     end
 
     BotStop(bot:getID())
+end
+
+-- "it waits outside" said to its player. (alliances) alliance_entry.lua says it in one line for many members of a formed alliance
+AR.tellOutside = function(leader, bot, why)
+    leader:printToPlayer(string.format('[Squad] %s waits outside: %s.', bot:getName(), why))
 end
 
 -- one turn of a living bot (bots.lua think). leader: the player it is with, or nil. -> true: it does nothing else this turn
@@ -143,7 +158,7 @@ function AR.tick(bot, st, leader)
             why = why or 'failed'
             if not st.arenaTold then -- (once per fight)
                 st.arenaTold = why
-                leader:printToPlayer(string.format('[Squad] %s waits outside: %s.', bot:getName(), AR.WHY[why] or 'it could not enter'))
+                AR.tellOutside(leader, bot, AR.WHY[why] or 'it could not enter')
             end
 
             still(bot)
@@ -161,7 +176,9 @@ function AR.tick(bot, st, leader)
 
     if st.arenaPlace or mine then
         local far = bot:checkDistance(leader)
-        if far > (st.arenaPlace and AR.BESIDE or AR.LOST) then
+        -- (alliances) one that holds a mark, kites or brings a monster is where you sent it (alliance_marks.lua st.markHold);
+        -- it is still put beside you when you have just entered or left
+        if far > (st.arenaPlace and AR.BESIDE or AR.LOST) and (st.arenaPlace or not st.markHold) then
             beside(bot, leader)
         end
 

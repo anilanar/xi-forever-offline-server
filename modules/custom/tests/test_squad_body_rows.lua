@@ -207,6 +207,23 @@ check(R.setBodyMode(owner, 'new') == true and owner.vars[R.BODY_VAR] == 2, 'New 
 check(R.callMate(owner, plain) == false and enlisted[1] == '1', 'New chosen: a plain squad mate is enlisted at its call (refused here: a Trust)')
 check(R.setBodyMode(owner, 'sideways') == false and owner.vars[R.BODY_VAR] == 2, 'an unknown word changes nothing')
 
+-- (2026-12-14, Era mode step P1) an Era character's squad is New only: no Classic, and no Trust when enlisting fails
+xi.hardcore = { ERA = 6, ERA_LABEL = 'Era rules', mode = function(p) return p.vars['[HC]Mode'] or 0 end }
+owner.vars['[HC]Mode'] = 6
+owner.vars[R.BODY_VAR] = 1
+mode, chosen = R.bodyMode(owner)
+check(mode == 'new' and chosen == true, 'Era: New, whatever the switch says')
+check(R.setBodyMode(owner, 'classic') == false and owner.vars[R.BODY_VAR] == 1, 'Era: Classic is refused')
+enlisted = {}
+check(R.callMate(owner, plain) == true and enlisted[1] == '1', 'Era: a plain squad mate is enlisted at its call; refused here, it does not come as a Trust')
+local realReady = BotLogin
+BotLogin = nil
+check(R.callMate(owner, plain) == true, 'Era: no bot players running, no Trust either')
+BotLogin = realReady
+owner.vars['[HC]Mode'] = nil
+owner.vars[R.BODY_VAR] = 2
+xi.hardcore = nil
+
 -- (2026-12-14) enlisted for real, with the map server's name rule (bots.cpp validName: a capital first)
 do
     local made, bots, told = {}, {}, {}

@@ -379,6 +379,8 @@ void SetTimeOffset(int32 offset); // Manipulate earth time forward or backward b
 void StartElevator(xi::Elevator elevatorID);
 auto GetElevatorState(xi::Elevator elevatorID) -> int16; // Reaches Lua as xi.elevatorState, or -1 when there is no such elevator.
 
+auto GetVoyageDeparture(xi::ZoneId zoneId) -> Maybe<uint32>; // When the leg under way left port. 0 between legs, nil if no leg crosses the zone.
+
 auto GetServerVariable(const std::string& name) -> int32;
 void SetServerVariable(const std::string& name, int32 value, const sol::object& expiry);
 auto GetVolatileServerVariable(const std::string& varName) -> int32;
@@ -549,6 +551,7 @@ auto GetFurthestValidPosition(CLuaBaseEntity* fromTarget, float distance, float 
 void OnPlayerDeath(CCharEntity* PChar);
 void OnPlayerLevelUp(CCharEntity* PChar);
 void OnPlayerLevelDown(CCharEntity* PChar);
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool; // XI: Forever Offline (2026-12-19)
 void OnPlayerMount(CCharEntity* PChar);
 void OnPlayerEmote(CCharEntity* PChar, xi::Emote emote);
 void OnPlayerVolunteer(CCharEntity* PChar, const std::string& text);

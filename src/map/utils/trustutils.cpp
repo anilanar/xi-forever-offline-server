@@ -115,7 +115,7 @@ struct TrustData
     uint16 m_MobSkillList{};
 
     // magic stuff
-    uint16 spellList{};
+    xi::MobSpellList spellList{};
 
     // resists
     int16 slash_sdt{};
@@ -276,7 +276,7 @@ void BuildTrustData(uint32 TrustID)
             data->m_Species = rset->get<uint16>("speciesid");
             data->mJob      = rset->get<uint8>("mJob");
             data->sJob      = rset->get<uint8>("sJob");
-            data->spellList = rset->get<uint16>("spellList");
+            data->spellList = rset->get<xi::MobSpellList>("spellList");
 
             data->cmbSkill   = rset->get<uint8>("cmbSkill");
             data->cmbDelay   = rset->get<uint16>("cmbDelay");
@@ -340,7 +340,7 @@ void BuildTrustData(uint32 TrustID)
 
 // Squad mates: the spell list of the first (lowest id) non-passive trust whose main job is `job`.
 // A squad mate's sub job spells come from that list, at the sub level.
-auto SquadSubJobSpellList(uint8 job) -> uint16
+auto SquadSubJobSpellList(uint8 job) -> xi::MobSpellList
 {
     const TrustData* best = nullptr;
     for (const auto& entry : g_PTrustData)
@@ -352,7 +352,7 @@ auto SquadSubJobSpellList(uint8 job) -> uint16
         }
     }
 
-    return best != nullptr ? best->spellList : 0;
+    return best != nullptr ? best->spellList : xi::MobSpellList{};
 }
 
 auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec* spec) -> CTrustEntity*
@@ -563,7 +563,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         PTrust->m_dualWield = true;
     }
 
-    auto* spellList = trustData->spellList != 0 ? mobSpellList::GetMobSpellList(trustData->spellList) : nullptr;
+    auto* spellList = trustData->spellList != xi::MobSpellList{} ? mobSpellList::GetMobSpellList(trustData->spellList) : nullptr;
     if (spellList != nullptr)
     {
         mobutils::SetSpellList(PTrust, trustData->spellList);
@@ -574,8 +574,8 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     // COR templates are like that), so a WAR/WHM still gets Cure and Protect from the sub job.
     if (spec != nullptr && spec->sJob != 0 && PTrust->SpellContainer != nullptr)
     {
-        const uint16 subListId = SquadSubJobSpellList(spec->sJob);
-        auto*        subList   = subListId != 0 ? mobSpellList::GetMobSpellList(subListId) : nullptr;
+        const auto subListId = SquadSubJobSpellList(spec->sJob);
+        auto*      subList   = subListId != xi::MobSpellList{} ? mobSpellList::GetMobSpellList(subListId) : nullptr;
         if (subList != nullptr)
         {
             const uint8 subLevel  = PTrust->GetSLevel();
@@ -604,7 +604,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     // level and the sub job at the sub level. This list is what the game checks when a spell is cast on request.
     if (spec != nullptr)
     {
-        auto*       known     = new CMobSpellList(Maybe<uint16>{});
+        auto*       known     = new CMobSpellList(Maybe<xi::MobSpellList>{});
         const uint8 mainLevel = PTrust->GetMLevel();
         const uint8 subLevel  = PTrust->GetSLevel();
         const auto  mainJob   = PTrust->GetMJob();
@@ -707,7 +707,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
         // squad has learned it; spells from below 18 stay automatic. Entries no job of the mate learns are kept.
         if (spec->spellScrolls)
         {
-            auto* kept = new CMobSpellList(Maybe<uint16>{});
+            auto* kept = new CMobSpellList(Maybe<xi::MobSpellList>{});
             for (const auto& entry : known->m_spellList)
             {
                 uint8 at = 255;
@@ -807,7 +807,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 set.push_back(PBlue);
             }
 
-            auto* setOnly = new CMobSpellList(Maybe<uint16>{});
+            auto* setOnly = new CMobSpellList(Maybe<xi::MobSpellList>{});
             for (const auto& entry : known->m_spellList)
             {
                 auto* PBlue = dynamic_cast<CBlueSpell*>(spell::GetSpell(entry.spellId));

@@ -1,10 +1,32 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.4.28** (commit `cedb361`, the version the launcher installed; merged 2026-12-15 evening)
+This branch is upstream XI: Forever Offline server **v0.5.3** (commit `ee74f3e`, the version the launcher installed; merged 2026-12-20)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
 
-## What changed
+## v0.5.3 merge (2026-12-20): upstream's new bot hunting, Anil's extras on top
+
+Upstream split `bots_hunt.lua` into seven parts (`bots_hunt_data/util/camps/fight/pull/think/parties.lua`) and added
+its own era camp table (`bots_camps.lua`, `bots_camps_data.lua`, 262 camps), night-monster avoidance
+(`bots_night_data.lua`, new format), walks around aggressive monsters, safer solo bots and party forming by the
+highest member. Anil chose to run upstream's versions of these and keep only his extras:
+
+- `bots_hunt_anil.lua` (new part, loaded last by `bots_hunt.lua`): live config (`H.applyTuning`), diagnosis (gambit
+  trace, party death snapshot, solo death line), bind and run (`H.runTurn`, `H.bindDrag`, `H.strongDetour`), cave
+  leave (`H.inCave`, `H.leaveCave`, `H.moveParty`), A/B experiments (`H.AB`) and NM camps (`H.NM`). The calls into it
+  sit in the other parts, each marked `(Anil`.
+- Dropped (upstream does it its own way now): party span 2 and the window/top-up rules, camp targets +1..+3 over the
+  highest member (LEVEL_CAP / LEVEL_WINDOW), solo home fields and no-beastmen camps, BEAST_SPACE / NIGHT_SPACE camp
+  spacing, the old night-spawn camp watch, the aggro watch, the add fix (H.partyAdd), the mage step-back, and the
+  zone list edits (Pashhow, Ordelle's, King Ranperre's out of some bands). Their settings were removed from
+  `bots_hunt_config.lua`. The old single-file version is in git history (`anil-custom` before this merge).
+- Anil's camp list for chat was renamed so it no longer clashes with upstream's camp table: `bots_camp_list.lua`,
+  `bots_camp_list_data.lua` / `.json`, `tools/gen_bots_camp_list.py`, `tools/bots_camp_list_source.json`
+  (`bots.lua`, `crowds_chat.lua`, `bots_dialogue.lua` read it).
+- `squad_rulesets.lua`: `R.stockSet(jobId, kind, module)` (upstream added `kind` for alliances); world bots still get
+  `bots_world_sets.lua` outside alliances.
+
+## What changed (before v0.5.3; see above for what was dropped)
 
 Bots (`modules/custom/lua/`)
 - `bots_hunt.lua`: party span 2 levels; camp targets +1..+3 vs the highest member, scaled by party size; solo rules

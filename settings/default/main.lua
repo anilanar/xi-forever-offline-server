@@ -249,7 +249,7 @@ xi.settings.main =
 
     -- (XI: Forever Offline, as Phoenix) Level Sync: less experience when your own level is more than 10 above the sync target.
     -- Tenths of a percent per level of the difference, once past 10 levels (15 = 1.5%: 11 levels = 16%, 20 levels = 30%), at most 50%. 0 = none.
-    -- Phoenix scales it with its population (0 below 500 players online); a world of your own uses Phoenix's first step. custom/late/level_sync_penalty_offline.lua
+    -- Applied by modules/custom/late/level_sync_penalty_offline.lua regardless of the population.
     LEVEL_SYNC_EXP_PENALTY      = 15,
 
     -- QUEST/MISSION SPECIFIC SETTINGS
@@ -278,17 +278,19 @@ xi.settings.main =
         START                       = { DAY = 6,  MONTH = 4 },
         FINISH                      = { DAY = 17, MONTH = 4 },
 
-        -- Default era is 2005
-        ERA_2006 = false, -- Orphic Egg
-        ERA_2007 = false, -- Jeweled Egg and Egg Helm
-        ERA_2008 = false, -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
-        ERA_2009 = false, -- Egg Buffet set
+        -- Phoenix's default era is 2005 (every year below false).
+        -- XI: Forever Offline (2026-12-17, the owner): every year's additions are on, out of era ones included
+        -- ("more items, I am OK with them being out of era").
+        ERA_2006 = true,  -- Orphic Egg
+        ERA_2007 = true,  -- Jeweled Egg and Egg Helm
+        ERA_2008 = true,  -- Tier 2 nation eggs, allows trading Hard-Boiled Eggs
+        ERA_2009 = true,  -- Egg Buffet set
         -- 2009, 2010, 2011 and 2012 are identical
-        ERA_2013 = false, -- Prinseggstarta
-        ERA_2014 = false, -- Hatchling Shield, Copse Candy, Cracker
-        ERA_2015 = false, -- Rabbit Cap, show Rabbit Cap wearing NPCs
-        ERA_2018 = false, -- Allows trading Sairui-Ran x99 and Imperial Egg
-        ERA_2019 = false, -- Allows trading Apkallu Egg
+        ERA_2013 = true,  -- Prinseggstarta
+        ERA_2014 = true,  -- Hatchling Shield, Copse Candy, Cracker
+        ERA_2015 = true,  -- Rabbit Cap, show Rabbit Cap wearing NPCs
+        ERA_2018 = true,  -- Allows trading Sairui-Ran x99 and Imperial Egg
+        ERA_2019 = true,  -- Allows trading Apkallu Egg
 
         -- Consolation prizes for repeating combinations where
         -- the player has already received the relevant reward
@@ -356,6 +358,9 @@ xi.settings.main =
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
+    LEVEL_CAPS_OFF               = 0,     -- 1 = on, 0 = off (the era). Level caps on fights and areas do not lower your level (not for Hardcore, Randomized or Era characters).
+    SIGNET_NEVER_EXPIRES         = 0,     -- 1 = on, 0 = off (the era). Signet, Sanction and Sigil stay until another one replaces them (not for Hardcore, Randomized or Era characters).
+    LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.
     TRADEABLE_DROPS              = 0,     -- 1 = on, 0 = off (as before). A drop that was later made Rare/Ex comes as its tradeable original (Bounding Boots -> Leaping Boots).
     GUILD_SHOPS_ALWAYS_STOCKED   = 0,     -- 1 = on, 0 = off (the era). Guild shops never run out of the items they sell.
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
@@ -365,10 +370,12 @@ xi.settings.main =
     ANCESTRY_MOOGLES             = 0,     -- 1 = on, 0 = off (default). The Ancestry Moogles in Port San d'Oria, Port Bastok and Windurst Walls (Seekers of Adoulin) change your race, face, hair and size, free and as often as you like. src/map/utils/zoneutils.cpp, modules/custom/late/comforts.lua
     TREASURE_WAIT_MULTIPLIER     = 1.000, -- Multiplies the wait after a treasure chest or coffer is opened before one in that area gives loot again (the 15-60 minute "illusion"; 1 = the era, 0 = none). modules/custom/late/comforts.lua
     SQUAD_UNLIMITED_JUICE        = 0,     -- 1 = on, 0 = off (default). A squad mate with none of the juices you gave it drinks one for its level, free. modules/custom/lua/squad_juice.lua
-    SQUAD_FALLEN_RECALL          = 0,     -- 1 = on, 0 = off (default). Comfort: a squad mate that fell can be called back at once, even mid-fight (as before 12-09). Iron, Steel and Silver characters always wait. modules/custom/lua/squad.lua xi.squad.fallenWait
+    SQUAD_FALLEN_RECALL          = 0,     -- Classic squadmates only (2026-12-19: New squadmates and bot players use the launcher's Call/death timer, modules/custom/lua/call_timer.lua; not shown by the launcher any more). 1 = on, 0 = off (default). A Classic squad mate that fell can be called back at once, even mid-fight. Iron, Steel and Silver characters always wait. modules/custom/lua/squad.lua xi.squad.fallenWait
     QUIET_CHATTER                = 0,     -- 1 = on, 0 = off (default). Comfort: squad mates and bot players stay silent (no greetings, fight, idle or camp lines, no AI chat, no bot chat or emotes); they play as before, and a bot still answers what you ask or order it in party chat. (Launcher: RULES > Comforts > No squad or bot chatter)
-    SQUAD_FALLEN_WAIT_MIN        = 2,     -- A squad mate that fell can't be called back while you or your squad is still fighting, nor for this many minutes after it fell (0-60; 0 = only the fight). A Raise brings it back at once. modules/custom/lua/squad.lua xi.squad.fallenWait
+    SQUAD_FALLEN_WAIT_MIN        = 2,     -- Classic squadmates only (2026-12-19: New squadmates and bot players use the Call/death timer, modules/custom/lua/call_timer.lua). A Classic squad mate that fell can't be called back while you or your squad is still fighting, nor for this many minutes after it fell (0-60; 0 = only the fight). A Raise brings it back at once. modules/custom/lua/squad.lua xi.squad.fallenWait
     SQUAD_MATES_RAISABLE         = 1,     -- 1 = on (default), 0 = off. A fallen squad mate stays where it fell for 5 minutes and can be Raised. src/map/entities/trust_entity.cpp, modules/custom/lua/squad.lua
+    SQUAD_BODIES                 = 2,     -- 2 = New (default): every squadmate comes as a character of its own; 1 = Classic: as a Trust; 0 = each character's own choice (!recruit body, the Squads menu's Bodies), as before. (Launcher: RULES > Squad > Squadmates) modules/custom/lua/squad_recruits.lua R.bodyMode
+    SQUAD_ALLIANCES              = 0,     -- 1 = on, 0 = off (default). Test feature: alliances, up to three parties of squadmates and bot players led by one player (!squad alliance, raid calls in party chat, plans). Off = nothing of it loads and the squad plays as before it. Needs a map server restart. modules/custom/lua/squad.lua xi.squad.alliancesOn (Launcher: RULES > Squad > Alliances (test))
     SQUAD_POSITION_FREE_ABILITIES = 1,    -- 1 = on (default), 0 = off (the era's positions). A squad mate's Sneak Attack works from any side, its Trick Attack gives the enmity to the party's tank (else the enemy's target, else the most enmity), and a squad mate Paladin's Cover protects its target while it is within 20 yalms of the enemy, wherever it stands. Players and ordinary trusts keep the positions. src/map/utils/squad_position_free.h, src/map/utils/battleutils.cpp
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua
     CHOCOBO_RAISING_PACE         = 0,     -- 0 = the era (default): one Chocobo Raising day is one Earth day; 1 = a Vana'diel week (7 h 41 min); 2 = a Vana'diel day (58 min). A chocobo being raised keeps its age when this changes. modules/custom/lua/chocobo_raising_pace.lua
@@ -388,6 +395,7 @@ xi.settings.main =
     XITROVE_CAPACITY             = 1000,  -- Stored stacks per account (1-65535). An account's own warehouse_account.capacity (not 0) wins.
     XITROVE_SQUAD_BAGS           = false, -- true/false. Level 3 of the launcher's choice: every squad mate uses only what is in its own bag (nothing free). Counts only with XITROVE_ENABLED; written by the launcher. modules/custom/lua/squad_bags.lua
     XITROVE_SQUAD_BAG_CAPACITY   = 150,   -- Stacks in ONE squad mate's bag (1-65535).
+    XITROVE_RANK_CAPACITY        = true,  -- true/false. The two sizes above grow with the highest nation rank the account ever reached (any nation; kept through a nation change or a character started over): the trove 1200 at rank 1 to 3000 at rank 10, a bag 100 + 40 per rank (500 at 10). Never below the sizes above.
 
     -- SYSTEM
     DISABLE_INACTIVITY_WATCHDOG = false, -- true/false. If this is enabled, the watchdog which detects if the main loop isn't being ticked will no longer be able to kill the process.

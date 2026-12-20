@@ -44,7 +44,7 @@ S.SETTLE_SECONDS = 1  -- an action is not looked at before this (it has only jus
 S.LOCK_VAR = 'SQUAD_GSLOCK_'
 S.MODES = { 'fight', 'idle', 'rest' }
 
-local st = {}   -- [bot id] = { job, names, index, modes, act, mode, held }
+local st = {}   -- [bot id] = { job, acts = { [n] = { name, start } }, index, modes, act, mode, held }
 local told = {} -- [bot id .. ':' .. item id] = true
 
 local function sets()
@@ -56,7 +56,7 @@ local function state(bot)
     local id, job = bot:getID(), bot:getMainJob()
     local s = st[id]
     if s == nil or s.job ~= job then
-        s = { job = job, names = {}, index = {}, modes = {}, held = {} }
+        s = { job = job, acts = {}, index = {}, modes = {}, held = {} }
         st[id] = s
     end
 
@@ -112,9 +112,13 @@ end
 -----------------------------------
 
 -- squad.lua applyRules: this rule of the body names a gear set. Its number goes to the engine with the rule.
-function S.rule(bot, gambitId, name)
+-- (2026-12-15) start: the set for the start of the cast or the shot only (rule.gss), laid over name until the action has
+-- begun (S.started). Either may be nil, not both.
+function S.rule(bot, gambitId, name, start)
     bot = real(bot)
-    if bot == nil or type(name) ~= 'string' or name == '' or gambitId == nil or gambitId == '' or card(bot) == nil then
+    name = (type(name) == 'string' and name ~= '') and name or nil
+    start = (type(start) == 'string' and start ~= '') and start or nil
+    if bot == nil or (name == nil and start == nil) or gambitId == nil or gambitId == '' or card(bot) == nil then
         return false
     end
 
@@ -124,10 +128,11 @@ function S.rule(bot, gambitId, name)
     end
 
     local s = state(bot)
-    local n = s.index[key(name)]
+    local k = key(name) .. '|' .. key(start) -- (a set's name never holds a "|")
+    local n = s.index[k]
     if n == nil then
-        n = #s.names + 1
-        s.names[n], s.index[key(name)] = name, n
+        n = #s.acts + 1
+        s.acts[n], s.index[k] = { name = name, start = start }, n
     end
 
     local ok, done = pcall(set, bot, gambitId, n)
@@ -143,7 +148,19 @@ function S.rules(bot, gear)
     end
 
     local s = state(bot)
-    s.names, s.index, s.modes = {}, {}, {}
+    s.acts, s.index, s.modes = {}, {}, {}
+    -- (2026-12-15) the start of a cast and of a shot, told by the map server right after it has worked out the cast time
+    -- and the aim time (magic_state.cpp, range_state.cpp): the start set comes off there (S.started)
+    pcall(function()
+        bot:removeListener('SQUAD_GS_MAGIC')
+        bot:removeListener('SQUAD_GS_RANGE')
+        bot:addListener('MAGIC_START', 'SQUAD_GS_MAGIC', function(caster)
+            S.started(caster)
+        end)
+        bot:addListener('RANGE_START', 'SQUAD_GS_RANGE', function(shooter)
+            S.started(shooter)
+        end)
+    end)
     for _, mode in ipairs(S.MODES) do
         local name = type(gear) == 'table' and gear[mode] or nil
         if type(name) == 'string' and name ~= '' then
@@ -199,9 +216,17 @@ function S.changed(owner, gear, runs, names)
                         end
                     end
 
-                    local n = s.index[key(names.old)]
-                    if n ~= nil then
-                        s.names[n], s.index[key(names.old)], s.index[key(names.new)] = names.new, nil, n
+                    s.index = {}
+                    for n, a in ipairs(s.acts) do
+                        if a.name and key(a.name) == key(names.old) then
+                            a.name = names.new
+                        end
+
+                        if a.start and key(a.start) == key(names.old) then
+                            a.start = names.new
+                        end
+
+                        s.index[key(a.name) .. '|' .. key(a.start)] = n
                     end
                 end
 
@@ -231,8 +256,14 @@ function S.setsFor(bot)
         end
     end
 
-    for _, name in ipairs(s.names) do
-        out.rules[#out.rules + 1] = name
+    local listed = {}
+    for _, a in ipairs(s.acts) do
+        for _, name in ipairs({ a.name or false, a.start or false }) do
+            if name and not listed[key(name)] then
+                listed[key(name)] = true
+                out.rules[#out.rules + 1] = name
+            end
+        end
     end
 
     if s.extra ~= nil then -- (a set tried on from the Gear sets tab)
@@ -298,6 +329,44 @@ local function itemInfo(id)
 
     local ok, info = pcall(get, id)
     return (ok and type(info) == 'table' and info.valid) and info or nil
+end
+
+-- May this body wear the piece now: its job, its race, its level? (2026-12-16, Discord blitz: a level 75 White Mage synced
+-- to 30 never wore its Cure set.) With the launcher's "Gear scaling under level sync" on (map.DISABLE_GEAR_SCALING false) the
+-- game goes by the body's OWN level and scales the piece down (charutils.cpp EquipArmor); canEquipItem's level check only
+-- knows the level it plays at, so the own level is compared here. With it off (the default) the level it plays at counts.
+local function mayWear(bot, id)
+    local map = xi.settings and xi.settings.map
+    local scaled = type(map) == 'table' and map.DISABLE_GEAR_SCALING == false
+    local ok, may = pcall(bot.canEquipItem, bot, id, not scaled)
+    if not ok or not may then
+        return false
+    end
+
+    if scaled then
+        local info = itemInfo(id)
+        local okL, own = pcall(function()
+            return bot:getJobLevel(bot:getMainJob())
+        end)
+        if info ~= nil and okL and (tonumber(info.level) or 0) > (tonumber(own) or 0) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Only the pieces of a set the body may wear now. The others are left out BEFORE the set is laid over the layer under it:
+-- a cloak above its level would otherwise empty the head slot, and a staff above it the shield's, for nothing.
+local function wearable(bot, pieces)
+    local out = {}
+    for slot, id in pairs(pieces) do
+        if mayWear(bot, id) then
+            out[slot] = id
+        end
+    end
+
+    return out
 end
 
 local function covers(info, slot)
@@ -373,7 +442,7 @@ function S.layer(bot, owner, mateId, want)
 
     s.mode = s.mode or S.modeOf(bot)
     local lock = locked(owner, mateId)
-    return overlay(out, piecesOf(owner, s.job, s.modes[s.mode], lock))
+    return overlay(out, wearable(bot, piecesOf(owner, s.job, s.modes[s.mode], lock)))
 end
 
 -- ... and with the set of the rule that runs now on top
@@ -384,7 +453,13 @@ local function withRule(bot, owner, mateId, layered)
     end
 
     local noWeapons = s.act.kind == 'ws' or locked(owner, mateId)
-    return overlay(layered, piecesOf(owner, s.job, s.act.name, noWeapons))
+    layered = overlay(layered, wearable(bot, piecesOf(owner, s.job, s.act.name, noWeapons)))
+    -- (2026-12-15) until the action has begun: its start set on top (Fast Cast for the cast time, Snapshot for the aim)
+    if s.act.phase == 'start' and s.act.start ~= nil then
+        layered = overlay(layered, wearable(bot, piecesOf(owner, s.job, s.act.start, noWeapons)))
+    end
+
+    return layered
 end
 
 -----------------------------------
@@ -446,11 +521,11 @@ function S.put(bot, owner, base, target)
 
         if slot == 0 and want ~= nil and want ~= now then
             local subWas = bot:getEquipID(1)
-            local okE, may = pcall(bot.canEquipItem, bot, want, true)
-            local loc = (okE and may) and carried(bot, want) or nil
+            local may = mayWear(bot, want)
+            local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif okE and may then
+            elseif may and want ~= base[0] then
                 missing(bot, owner, want)
             end
 
@@ -467,11 +542,11 @@ function S.put(bot, owner, base, target)
                 end
             end
         elseif want ~= nil and want ~= now then
-            local okE, may = pcall(bot.canEquipItem, bot, want, true)
-            local loc = (okE and may) and carried(bot, want) or nil
+            local may = mayWear(bot, want)
+            local loc = may and carried(bot, want) or nil
             if loc ~= nil then
                 pcall(bot.equipItem, bot, want, loc, slot)
-            elseif okE and may then
+            elseif may and want ~= base[slot] then -- (2026-12-19) a piece of the outfit itself is the kit's to hand out: no set's
                 missing(bot, owner, want)
             end
 
@@ -532,12 +607,32 @@ end
 -- 'ws' weapon skill; n: the number S.rule gave the set of the rule that runs
 function S.before(bot, kind, _, n)
     local s = st[bot:getID()]
-    local name = s and s.job == bot:getMainJob() and s.names[tonumber(n) or 0] or nil
-    if name == nil then
+    local a = s and s.job == bot:getMainJob() and s.acts[tonumber(n) or 0] or nil
+    if a == nil then
         return false
     end
 
-    s.act = { name = name, kind = kind, at = os.time() }
+    local start = (kind == 'ma' or kind == 'ra') and a.start or nil
+    if a.name == nil and start == nil then
+        return false -- (a start set on a rule whose action has no start of its own: nothing to wear)
+    end
+
+    s.act = { name = a.name, start = start, kind = kind, at = os.time(), phase = start and 'start' or 'run' }
+    S.apply(bot)
+    return true
+end
+
+-- The map server has begun the cast or the shot: the cast time and the aim time are worked out, so the start set has done
+-- its work. It comes off, and the rule's own set (or the mode's, or the outfit) is what the body wears when it lands.
+-- Called from the MAGIC_START / RANGE_START listeners S.rules puts on the body; S.tick does the same a moment later should
+-- a listener ever be missing. -> true when a start set came off
+function S.started(bot)
+    local s = st[bot:getID()]
+    if s == nil or s.act == nil or s.act.phase ~= 'start' then
+        return false
+    end
+
+    s.act.phase = 'run'
     S.apply(bot)
     return true
 end
@@ -623,6 +718,10 @@ function S.tick(bot)
     if s.act ~= nil then
         local age = os.time() - s.act.at
         local stillBusy = busy(bot)
+        if s.act.phase == 'start' and stillBusy == true then
+            S.started(bot) -- (the listener did not say so)
+        end
+
         -- (a map server that cannot say: after HOLD_SECONDS only)
         if age >= S.HOLD_SECONDS or (stillBusy == false and age >= S.SETTLE_SECONDS) then
             S.after(bot)

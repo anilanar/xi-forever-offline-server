@@ -100,6 +100,25 @@ check(e[2] == 8, 'a server without recruits: as Classic')
 comesNew, xi.recruits = true, { comesNew = function() return true end }
 e = run(harp, { [2] = 8, [3] = 2 }, 2 ^ 3)
 check(e[2] == nil and SET[2] == 0, 'New, stat ammunition locked: the instrument comes off')
+-- (2026-12-15, Discord tealeah_) nothing in Ranged: Ammo takes stat ammunition, never arrows or bolts
+e = run({ [2] = things[2] }, {})
+check(e[2] == nil and e[3] == 2, 'no ranged weapon: the stat ammunition (a tathlum) is put on')
+e = run({ [3] = things[3] }, {})
+check(e[3] == nil, 'no ranged weapon: arrows are not put on')
+e = run({ [2] = things[2], [3] = things[3] }, {})
+check(e[3] == 2, 'no ranged weapon: the tathlum, not the arrows of a higher level')
+e = run({ [2] = things[2] }, {}, 2 ^ 2)
+check(e[3] == 2, 'Ranged locked empty: the tathlum')
+e = run({ [2] = things[2], [8] = harp[8] }, { [2] = 8 }, 2 ^ 2)
+check(e[2] == 8 and e[3] == nil, 'an instrument locked in Ranged: no stat ammunition beside it')
+e = run({ [2] = things[2], [6] = things[6] }, { [3] = 6 }, 2 ^ 3)
+check(e[3] == 6, 'bolts locked in Ammo: they stay')
+-- (2026-12-15, code review of r175) a Ninja's shuriken in Ammo (throwing, skill 27) and nothing in Ranged: it stays
+local shuriken = { [2] = things[2], [9] = weapon(30, AMMO, 27, 0) }
+e = run(shuriken, { [3] = 9 })
+check(e[3] == 9 and SET[3] == nil, 'shuriken worn in Ammo, nothing in Ranged: it stays, no tathlum over it')
+e = run({ [10] = weapon(1, AMMO, 0, 0), [11] = weapon(30, AMMO, 0, 0) }, { [3] = 10 })
+check(e[3] == 11, 'weaker stat ammunition worn: the better one')
 -- which mates come as New: the real R.comesNew and R.newBodies, cut out of squad_recruits.lua
 do
     local h = assert(io.open(SERVER .. '/modules/custom/lua/squad_recruits.lua', 'rb')); local recruits = h:read('*a'); h:close()
@@ -109,8 +128,8 @@ do
     end
     local R, entry, converted, chosen, isReady, others = { BODY_VAR = 'SQUAD_BODYMODE' }, nil, false, 0, true, {}
     R.convertedOn = function() return converted end
-    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVar(player)', '-- the names of the player')
-        .. piece('R.comesNew = function(player, mate)', '-- what the conversion would do with each')
+    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVarOf(player, name)', '-- the names of the player')
+        .. piece('R.comesNew = function(player, mate)', '-- The names to try for its character')
     assert(loadstring(chunk, 'comesNew'))(R, function() return isReady end, function() if entry then return 77, entry end end,
         function() return entry and { [77] = entry } or others end)
     local player = { getID = function() return 1 end, getCharVar = function() return chosen end }

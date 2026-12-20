@@ -46,11 +46,13 @@
 #include "utils/hardcoreutils.h"
 
 #include "ai/ai_container.h"
+#include "ai/helpers/squad_alliance_on.h"
 #include "ai/states/attack_state.h"
 #include "ai/states/item_state.h"
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 
+#include "packets/c2s/0x077_group_change2.h"
 #include "packets/char_status.h"
 #include "packets/char_sync.h"
 #include "packets/s2c/0x009_message.h"
@@ -3354,54 +3356,54 @@ void BuildingCharPetAbilityTable(CCharEntity* PChar, CPetEntity* PPet, uint32 Pe
             {
                 if (PetID == PETID_CARBUNCLE)
                 {
-                    if (PAbility->getID() >= ABILITY_HEALING_RUBY && PAbility->getID() <= ABILITY_SOOTHING_RUBY)
+                    if (PAbility->getID() >= xi::JobAbility::HealingRuby && PAbility->getID() <= xi::JobAbility::SoothingRuby)
                     {
-                        addPetAbility(PChar, PAbility->getID() - ABILITY_HEALING_RUBY);
+                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
                     }
-                    else if (PAbility->getID() == ABILITY_PACIFYING_RUBY)
+                    else if (PAbility->getID() == xi::JobAbility::PacifyingRuby)
                     {
                         addPetAbility(PChar, 261);
                     }
                 }
                 else if (PetID >= PETID_FENRIR && PetID <= PETID_RAMUH)
                 {
-                    if (PAbility->getID() >= (ABILITY_HEALING_RUBY + ((PetID - 8) * 16)) && PAbility->getID() < (ABILITY_HEALING_RUBY + ((PetID - 7) * 16)))
+                    if (std::to_underlying(PAbility->getID()) >= (std::to_underlying(xi::JobAbility::HealingRuby) + ((PetID - 8) * 16)) && std::to_underlying(PAbility->getID()) < (std::to_underlying(xi::JobAbility::HealingRuby) + ((PetID - 7) * 16)))
                     {
-                        addPetAbility(PChar, PAbility->getID() - ABILITY_HEALING_RUBY);
+                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
                     }
                 }
                 else if (PetID == PETID_DIABOLOS)
                 {
-                    if (PAbility->getID() >= ABILITY_CAMISADO && PAbility->getID() <= ABILITY_BLINDSIDE)
+                    if (PAbility->getID() >= xi::JobAbility::Camisado && PAbility->getID() <= xi::JobAbility::Blindside)
                     {
-                        addPetAbility(PChar, PAbility->getID() - ABILITY_HEALING_RUBY);
+                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
                     }
                 }
                 else if (PetID == PETID_CAIT_SITH)
                 {
-                    if (PAbility->getID() > ABILITY_SOOTHING_RUBY && PAbility->getID() < ABILITY_MOONLIT_CHARGE)
+                    if (PAbility->getID() > xi::JobAbility::SoothingRuby && PAbility->getID() < xi::JobAbility::MoonlitCharge)
                     {
-                        addPetAbility(PChar, PAbility->getID() - ABILITY_HEALING_RUBY);
+                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
                     }
                 }
                 else if (PetID == PETID_SIREN)
                 {
-                    if (PAbility->getID() >= ABILITY_CLARSACH_CALL && PAbility->getID() <= ABILITY_HYSTERIC_ASSAULT)
+                    if (PAbility->getID() >= xi::JobAbility::ClarsachCall && PAbility->getID() <= xi::JobAbility::HystericAssault)
                     {
                         uint16 sirenAbilltyPacketOffset = 0x1C0;
-                        uint16 sirenAbilityPacketBit    = (PAbility->getID() - ABILITY_CLARSACH_CALL) + sirenAbilltyPacketOffset;
+                        uint16 sirenAbilityPacketBit    = (std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::ClarsachCall)) + sirenAbilltyPacketOffset;
                         addPetAbility(PChar, sirenAbilityPacketBit);
                     }
                 }
             }
         }
     }
-    if (PPet->getPetType() == PET_TYPE::JUG_PET && !hasAbility(PChar, ABILITY_SIC) && PChar->GetMLevel() >= 25)
+    // Temporary: shim for jug pet Ready abilities. Move to pet data when pets are migrated to YAML.
+    if (PPet->getPetType() == PET_TYPE::JUG_PET && !hasAbility(PChar, std::to_underlying(xi::JobAbility::Sic)) && PChar->GetMLevel() >= 25)
     {
-        // jug pet lists hold the job ability ids of the pet's Ready moves
-        for (const auto abilityid : battleutils::GetMobSkillList(PPet->m_MobSkillList))
+        for (const auto abilityId : battleutils::GetMobSkillListAbilities(PPet->m_MobSkillList))
         {
-            addPetAbility(PChar, std::to_underlying(abilityid) - ABILITY_HEALING_RUBY);
+            addPetAbility(PChar, abilityId - std::to_underlying(xi::JobAbility::HealingRuby));
         }
     }
 
@@ -3427,7 +3429,7 @@ void BuildingCharAbilityTable(CCharEntity* PChar)
 
     const auto learn = [&](CAbility* PAbility)
     {
-        addAbility(PChar, PAbility->getID());
+        addAbility(PChar, std::to_underlying(PAbility->getID()));
         const auto* charge     = ability::GetCharge(PChar, static_cast<uint16>(PAbility->getRecastId()));
         auto        chargeTime = timer::duration{ 0s };
         auto        maxCharges = 0;
@@ -3459,7 +3461,7 @@ void BuildingCharAbilityTable(CCharEntity* PChar)
                     break;
                 }
 
-                if (PAbility->getID() < ABILITY_HEALING_RUBY && PAbility->getID() != ABILITY_PET_COMMANDS && PAbility->getID() != ABILITY_PROVOKE && CheckAbilityAddtype(PChar, PAbility))
+                if (PAbility->getID() < xi::JobAbility::HealingRuby && PAbility->getID() != xi::JobAbility::PetCommands && PAbility->getID() != xi::JobAbility::Provoke && CheckAbilityAddtype(PChar, PAbility))
                 {
                     learn(PAbility);
                 }
@@ -3478,7 +3480,7 @@ void BuildingCharAbilityTable(CCharEntity* PChar)
 
         if (PChar->GetMLevel() >= PAbility->getLevel())
         {
-            if (PAbility->getID() < ABILITY_HEALING_RUBY && PAbility->getID() != ABILITY_PET_COMMANDS && CheckAbilityAddtype(PChar, PAbility))
+            if (PAbility->getID() < xi::JobAbility::HealingRuby && PAbility->getID() != xi::JobAbility::PetCommands && CheckAbilityAddtype(PChar, PAbility))
             {
                 learn(PAbility);
             }
@@ -3504,9 +3506,9 @@ void BuildingCharAbilityTable(CCharEntity* PChar)
 
         if (PChar->GetSLevel() >= PAbility->getLevel())
         {
-            if (PAbility->getLevel() != 0 && PAbility->getID() < ABILITY_HEALING_RUBY)
+            if (PAbility->getLevel() != 0 && PAbility->getID() < xi::JobAbility::HealingRuby)
             {
-                if (PAbility->getID() != ABILITY_PET_COMMANDS && CheckAbilityAddtype(PChar, PAbility) && !(PAbility->getAddType() & ADDTYPE_MAIN_ONLY))
+                if (PAbility->getID() != xi::JobAbility::PetCommands && CheckAbilityAddtype(PChar, PAbility) && !PAbility->hasAddType(xi::AbilityAddType::MainOnly))
                 {
                     learn(PAbility);
                 }
@@ -4249,7 +4251,7 @@ void setTitle(CCharEntity* PChar, const xi::Title Title)
     // (XI: Forever Offline, 2026-11-23) Iron, Steel, Silver and Randomized characters always wear their mode's title
     // (hardcoreutils::modeTitle). Any other title they earn is still added to their list; it just doesn't go on.
     // A mode's title never goes on a character without that mode.
-    // (2026-11-29) Phoenix made titles a typed enum (xi::Title); the mode titles are plain numbers (1078 - 1081)
+    // (2026-11-29) Phoenix made titles a typed enum (xi::Title); the mode titles are plain numbers (1078 - 1082)
     const uint16 locked  = hardcoreutils::modeTitle(hardcoreutils::mode(PChar));
     const uint16 titleId = static_cast<uint16>(std::to_underlying(Title));
     if ((locked != 0 && titleId != locked) || (locked == 0 && hardcoreutils::isModeTitle(titleId)))
@@ -5005,6 +5007,17 @@ void DelExperiencePoints(CCharEntity* PChar, float retainPercent, uint16 forcedX
 
     // Save exp lost.
     PChar->setCharVar("expLost", exploss);
+
+    // XI: Forever Offline (2026-12-19, Discord Euthice: squad mates levelled down at a fall with "Never lose a level" on):
+    // a squad mate's body with that perk loses the exp it has in its level, never the level. The perk was kept only in
+    // the squad record (squad_recruits.lua R.chargeFall), so the body went down a level here ("falls to level N", gear
+    // above it taken off) and was put back only once it was up and out of the fight. expLost above stays the whole loss:
+    // the record is charged from it and a Raise gives back part of it, as before. Only a death (a script's delExp is
+    // exact), and Lua is asked only when the level would go: players, bot players and the perk off are unchanged.
+    if (forcedXpLoss == 0 && PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] < exploss && luautils::KeepsLevelOnFall(PChar))
+    {
+        exploss = static_cast<uint16>(PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())]);
+    }
 
     // Handle deleveling
     if (PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] < exploss)
@@ -6386,7 +6399,7 @@ void CheckUnarmedWeapon(CCharEntity* PChar)
 
 auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
 {
-    if (PAbility->getAddType() & ADDTYPE_MERIT)
+    if (PAbility->hasAddType(xi::AbilityAddType::Merit))
     {
         if (!PChar->PMeritPoints->GetMerit(static_cast<xi::Merit>(PAbility->getMeritModID())))
         {
@@ -6399,35 +6412,35 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_ASTRAL_FLOW)
+    if (PAbility->hasAddType(xi::AbilityAddType::AstralFlow))
     {
         if (!PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AstralFlow))
         {
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_LEARNED)
+    if (PAbility->hasAddType(xi::AbilityAddType::Learned))
     {
-        if (!hasLearnedAbility(PChar, PAbility->getID()))
+        if (!hasLearnedAbility(PChar, std::to_underlying(PAbility->getID())))
         {
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_LIGHT_ARTS)
+    if (PAbility->hasAddType(xi::AbilityAddType::LightArts))
     {
         if (!PChar->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::LightArts, xi::StatusEffect::AddendumWhite }))
         {
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_DARK_ARTS)
+    if (PAbility->hasAddType(xi::AbilityAddType::DarkArts))
     {
         if (!PChar->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::DarkArts, xi::StatusEffect::AddendumBlack }))
         {
             return false;
         }
     }
-    if ((PAbility->getAddType() & (ADDTYPE_JUGPET | ADDTYPE_CHARMPET)) == (ADDTYPE_JUGPET | ADDTYPE_CHARMPET))
+    if (PAbility->hasAddType(xi::AbilityAddType::JugPet) && PAbility->hasAddType(xi::AbilityAddType::CharmPet))
     {
         if (!PChar->PPet || !(PChar->PPet->objtype == TYPE_MOB ||
                               (PChar->PPet->objtype == TYPE_PET && static_cast<CPetEntity*>(PChar->PPet)->getPetType() == PET_TYPE::JUG_PET)))
@@ -6435,21 +6448,21 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
             return false;
         }
     }
-    if ((PAbility->getAddType() & (ADDTYPE_JUGPET | ADDTYPE_CHARMPET)) == ADDTYPE_JUGPET)
+    if (PAbility->hasAddType(xi::AbilityAddType::JugPet) && !PAbility->hasAddType(xi::AbilityAddType::CharmPet))
     {
         if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::JUG_PET)
         {
             return false;
         }
     }
-    if ((PAbility->getAddType() & (ADDTYPE_JUGPET | ADDTYPE_CHARMPET)) == ADDTYPE_CHARMPET)
+    if (PAbility->hasAddType(xi::AbilityAddType::CharmPet) && !PAbility->hasAddType(xi::AbilityAddType::JugPet))
     {
         if (!PChar->PPet || PChar->PPet->objtype != TYPE_MOB)
         {
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_AVATAR)
+    if (PAbility->hasAddType(xi::AbilityAddType::Avatar))
     {
         if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::AVATAR)
         {
@@ -6463,7 +6476,7 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
             return false;
         }
     }
-    if (PAbility->getAddType() & ADDTYPE_AUTOMATON)
+    if (PAbility->hasAddType(xi::AbilityAddType::Automaton))
     {
         if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::AUTOMATON)
         {
@@ -6582,9 +6595,260 @@ void LeaveParty(CCharEntity* PChar)
     PChar->PParty->RemoveMember(PChar);
 }
 
+// (XI: Forever Offline, alliances co-op, 2026-12-14) A real player whose session ends leaves the party as the game rule
+// says (the lead passes on), and the party lives on in memory while other members are online. When that party holds bot
+// players, its place is kept here: at the next log in the player goes back into the same party (the alliance with it)
+// and gets the party lead, and the alliance lead, back. The party's id changes with its leader, so it is found again
+// through its bot players. Parties of real players only keep no seat: nothing changes for them.
+// (2026-12-14, review) A seat is kept only for a lost connection: a session that ends through leaveGame (/logout,
+// /shutdown, a GM's logoff) is the player's own choice, and keeps none. A seat lasts SEAT_KEEP (the alliance's AWAY_FREE).
+// It is used only in a party whose real players were all in his party when he left (co-op: a visitor's own party is not
+// his seat), and a lead goes back to him only from a bot or from a player who had him as leader then (his party for the
+// party lead, the alliance for the alliance lead). At most SEAT_MAX seats are kept.
+namespace
+{
+
+constexpr auto        SEAT_KEEP = std::chrono::minutes(30);
+constexpr std::size_t SEAT_MAX  = 64;
+
+struct PartySeat
+{
+    std::vector<uint32> bots;
+    std::vector<uint32> party;    // the other real players of his party when he left
+    std::vector<uint32> alliance; // and of his alliance (his party too)
+    timer::time_point   at{};
+    bool                leader{ false };
+    bool                allianceLeader{ false };
+};
+
+std::unordered_map<uint32, PartySeat> partySeats;
+
+auto seatKnows(const std::vector<uint32>& players, const CBattleEntity* PEntity) -> bool
+{
+    return std::find(players.begin(), players.end(), PEntity->id) != players.end();
+}
+
+// a real player, not a bot player
+auto isRealPlayer(CBattleEntity* PEntity) -> bool
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(PEntity);
+    return PChar != nullptr && !hardcoreutils::isBotPlayer(PChar);
+}
+
+void keepPartySeat(CCharEntity* PChar)
+{
+    partySeats.erase(PChar->id);
+
+    // (2026-12-14) none with alliances switched off: the player leaves the party at session end, as before them
+    CParty* PParty = PChar->PParty;
+    if (PParty == nullptr || hardcoreutils::isBotPlayer(PChar) || PChar->GetLocalVar("[seat]leftGame") != 0 || !squad::alliance::SwitchedOn())
+    {
+        return;
+    }
+
+    PartySeat seat{};
+    for (auto* PMember : PParty->members)
+    {
+        if (auto* PBot = dynamic_cast<CCharEntity*>(PMember); PBot != nullptr && PBot != PChar && hardcoreutils::isBotPlayer(PBot))
+        {
+            seat.bots.emplace_back(PBot->id);
+        }
+    }
+
+    if (seat.bots.empty())
+    {
+        return;
+    }
+
+    const std::vector<CParty*> parties = [&]() -> std::vector<CParty*>
+    {
+        if (PParty->m_PAlliance != nullptr)
+        {
+            return PParty->m_PAlliance->partyList;
+        }
+
+        return { PParty };
+    }();
+
+    for (auto* POther : parties)
+    {
+        for (auto* PMember : POther->members)
+        {
+            if (PMember != PChar && isRealPlayer(PMember))
+            {
+                seat.alliance.emplace_back(PMember->id);
+                if (POther == PParty)
+                {
+                    seat.party.emplace_back(PMember->id);
+                }
+            }
+        }
+    }
+
+    const auto now = timer::now();
+    for (auto it = partySeats.begin(); it != partySeats.end();)
+    {
+        if (now - it->second.at > SEAT_KEEP)
+        {
+            it = partySeats.erase(it);
+            continue;
+        }
+
+        ++it;
+    }
+
+    if (partySeats.size() >= SEAT_MAX)
+    {
+        const auto oldest = std::min_element(partySeats.begin(), partySeats.end(), [](const auto& a, const auto& b)
+                                             {
+                                                 return a.second.at < b.second.at;
+                                             });
+        partySeats.erase(oldest);
+    }
+
+    seat.at               = now;
+    seat.leader           = PParty->GetLeader() == PChar;
+    seat.allianceLeader   = seat.leader && PParty->m_PAlliance != nullptr && PParty->m_PAlliance->getMainParty() == PParty;
+    partySeats[PChar->id] = std::move(seat);
+}
+
+// -> true when the player is back in the party
+auto restorePartySeat(CCharEntity* PChar) -> bool
+{
+    const auto it = partySeats.find(PChar->id);
+    if (it == partySeats.end())
+    {
+        return false;
+    }
+
+    const PartySeat seat = it->second;
+    partySeats.erase(it);
+
+    if (PChar->PParty != nullptr || timer::now() - seat.at > SEAT_KEEP)
+    {
+        return false;
+    }
+
+    // the party most of its bot players still stand in
+    std::unordered_map<CParty*, std::size_t> votes;
+    CParty*                                  PParty = nullptr;
+    for (const uint32 botId : seat.bots)
+    {
+        const auto* PBot = zoneutils::GetChar(botId);
+        if (PBot != nullptr && PBot->PParty != nullptr)
+        {
+            const std::size_t count = ++votes[PBot->PParty];
+            if (PParty == nullptr || count > votes[PParty])
+            {
+                PParty = PBot->PParty;
+            }
+        }
+    }
+
+    if (PParty == nullptr || PParty->IsFull() || !monstrosity::CanParty(PChar))
+    {
+        return false;
+    }
+
+    // a real player in that party who was not with him when he left: it is that player's party now (a visitor lined
+    // his bots up), not his seat
+    for (auto* PMember : PParty->members)
+    {
+        if (isRealPlayer(PMember) && !seatKnows(seat.party, PMember))
+        {
+            return false;
+        }
+    }
+
+    PParty->AddMember(PChar);
+    if (PChar->PParty != PParty)
+    {
+        return false;
+    }
+
+    // (a lead goes back to him from a bot, or from a player who had him as leader when he left)
+    auto* PLeader = PParty->GetLeader();
+    if (seat.leader && PLeader != PChar && (PLeader == nullptr || !isRealPlayer(PLeader) || seatKnows(seat.party, PLeader)))
+    {
+        PParty->AssignPartyRole(PChar->getName(), GP_CLI_COMMAND_GROUP_CHANGE2_CHANGEKIND::SetPartyLeader);
+    }
+
+    CAlliance* PAlliance = PParty->m_PAlliance;
+    if (seat.allianceLeader && PAlliance != nullptr && PParty->GetLeader() == PChar && PAlliance->getMainParty() != PParty)
+    {
+        CParty*              PMain       = PAlliance->getMainParty();
+        CBattleEntity* const PMainLeader = [&]() -> CBattleEntity*
+        {
+            if (PMain == nullptr)
+            {
+                return nullptr;
+            }
+
+            return PMain->GetLeader();
+        }();
+
+        if (PMainLeader == nullptr || !isRealPlayer(PMainLeader) || seatKnows(seat.alliance, PMainLeader))
+        {
+            PAlliance->assignAllianceLeader(PChar->getName());
+        }
+    }
+
+    // the lead changes the party's and the alliance's ids: everyone reloads by the new ones
+    if (PParty->m_PAlliance != nullptr)
+    {
+        message::send(ipc::AllianceReload{
+            .allianceId = PParty->m_PAlliance->m_AllianceID,
+        });
+    }
+    else
+    {
+        message::send(ipc::PartyReload{
+            .partyId = PParty->GetPartyID(),
+        });
+    }
+
+    const std::string leaderName = [&]() -> std::string
+    {
+        if (PParty->GetLeader() == nullptr)
+        {
+            return "nobody";
+        }
+
+        return PParty->GetLeader()->getName();
+    }();
+
+    ShowInfoFmt("[party] {} is back in the party of {} after a log out (lead kept: {}, alliance: {})", PChar->getName(), leaderName, seat.leader, PParty->m_PAlliance != nullptr);
+    return true;
+}
+
+} // namespace
+
+// (XI: Forever Offline, 2026-12-18, Discord Dexee: "Crossed zone line, tracking of buffs are gone ... Upon entering
+// combat and states getting updated, it fills out") The party's effect list (packet 0x076, what party windows such as
+// XIUI's draw the members' buffs from) is only sent when somebody's status icons change, and it lists the members that
+// are in the receiver's area at that moment. A member that arrives in the area afterwards (a New squad mate walks in
+// after its player; a co-op friend zones in) changed no icon by arriving, so nobody was sent its buffs until the next
+// buff or debuff. A character that has just been put back in its party says so here: the list goes out again to every
+// member at this tick (CCharEntity::PostTick, right after this reload).
+static void partyEffectsAfterReload(CCharEntity* PChar)
+{
+    if (PChar != nullptr && PChar->PParty != nullptr)
+    {
+        PChar->m_EffectsChanged = true;
+        PChar->PParty->EffectsChanged();
+    }
+}
+
 void ReloadParty(CCharEntity* PChar)
 {
     TracyZoneScoped;
+
+    if (PChar->PParty == nullptr && restorePartySeat(PChar))
+    {
+        PChar->ReloadPartyDec();
+        partyEffectsAfterReload(PChar);
+        return;
+    }
 
     const auto rset = db::preparedStmt("SELECT partyid, allianceid, partyflag & ? AS partyflag "
                                        "FROM accounts_sessions s JOIN accounts_parties p ON "
@@ -6646,17 +6910,7 @@ void ReloadParty(CCharEntity* PChar)
             }
         }
 
-        CBattleEntity* PSyncTarget = PChar->PParty->GetSyncTarget();
-        if (PSyncTarget && PChar->getZone() == PSyncTarget->getZone() && !(PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync)) &&
-            PSyncTarget->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync) &&
-            PSyncTarget->StatusEffectContainer->GetStatusEffect(xi::StatusEffect::LevelSync)->GetDuration() == 0s)
-        {
-            PChar->pushPacket<GP_SERV_COMMAND_BATTLE_MESSAGE>(PChar, PChar, 0, PSyncTarget->GetMLevel(), xi::MsgBasic::LevelSyncActivated);
-            PChar->StatusEffectContainer->DelStatusEffectsByFlag(xi::StatusEffectFlag::Dispelable);
-            PChar->health.tp = 0;
-            PChar->updatemask |= UPDATE_HP;
-            PChar->StatusEffectContainer->AddStatusEffectSilent(xi::StatusEffect::LevelSync, static_cast<uint16>(xi::StatusEffect::LevelSync), PSyncTarget->GetMLevel(), 0s, 0s);
-        }
+        PChar->PParty->SyncMember(PChar);
 
         if (allianceid != 0)
         {
@@ -6700,6 +6954,7 @@ void ReloadParty(CCharEntity* PChar)
 
         // once parties and alliances have been reassembled, reload the party/parties
         PChar->PParty->ReloadParty();
+        partyEffectsAfterReload(PChar);
     }
     else
     {
@@ -7680,6 +7935,8 @@ void removeCharFromZone(CCharEntity* PChar)
     {
         if (PChar->PParty != nullptr)
         {
+            keepPartySeat(PChar); // (only for a party with bot players: back in it at the next log in)
+
             if (PChar->PParty->m_PAlliance != nullptr)
             {
                 if (PChar->PParty->GetLeader() == PChar)

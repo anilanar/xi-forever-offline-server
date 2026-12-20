@@ -13,7 +13,7 @@
 -- (2026-12-12, Discord Zathura) its share is worked out with its owner's bonuses too, as a Classic squad mate's always was
 -- (squad.lua memberForMate): the exp ring (without using it up), Signet and Sanction, the Rhapsodies, exp gear and food.
 --
--- At the top (its record at the level cap) the kill is the game's again: the body earns limit points for its own
+-- At the top (its own job at level 75) the kill is the game's again: the body earns limit points for its own
 -- merits (design 3.4: a squad mate always has merits of its own).
 -- Fields and Grounds pages: B.page (fov_no_buffs.lua). Not yet: exp from other scripts (quests) still reaches only the
 -- character, so it is not in the record (step 7).
@@ -44,17 +44,27 @@ local function rateOf(owner)
     return rate
 end
 
--- the highest level the record may reach: the owner's level cap (its limit breaks), at most B.MAX_LEVEL
-local function capOf(owner)
-    local ok, genkai = pcall(owner.getLevelCap, owner)
-    genkai = ok and tonumber(genkai) or 0
-    return (genkai > 0) and math.min(B.MAX_LEVEL, genkai) or B.MAX_LEVEL
-end
-
+-- A limit break holds a mate's level. Its record still banks exp to one short of the next
+-- level in AddSquadExp, just as it does for Ventures. Only a job at 75 earns limit points.
 -- (2026-12-12) pay exp into the record through fn (the squad's own payment), then build the body again when its level
 -- changed. false, and nothing paid: it is at the top.
+-- (2026-12-18, Discord Albe: "level 49 with 4 level 75 squad members, they do not gain limit points"; tealeah: still
+-- in v0.5.0) "At the top" was asked of the level it plays at. Since "Level: never above yours" a mate of 75 with an
+-- owner of 49 plays at 49, which is under the owner's cap: its share was paid into a record that is 75 and can take
+-- nothing, and the character got 0, so no limit points ever (v0.4.29 put it on limit points, but nothing arrived to
+-- count). A mate whose own job is at the top level is at the top whatever level it plays at.
+B.atTop = function(_, member)
+    local played = tonumber(member:getMainLvl()) or 0
+    if played >= B.MAX_LEVEL then
+        return true
+    end
+
+    local ok, own = pcall(function() return member:getJobLevel(member:getMainJob()) end)
+    return ok and (tonumber(own) or 0) >= B.MAX_LEVEL
+end
+
 B.record = function(owner, member, fn)
-    if (tonumber(member:getMainLvl()) or 0) >= capOf(owner) then
+    if B.atTop(owner, member) then
         return false
     end
 

@@ -93,14 +93,14 @@ local function eraCap(level)
 end
 
 -- (2026-12-09) "Retail page EXP": the page's own reward (regimes.lua gave reward x BOOK_EXP_RATE), times the rate
--- only when that is above 1, and no cap. Off, or for a hardcore character, the era cap above.
+-- only when that is above 1, and no cap. Off, or for a hardcore or Era character, the era cap above.
 local function retailOn(player)
     if (tonumber(xi.settings.main.FOV_RETAIL_EXP) or 0) ~= 1 then
         return false
     end
 
     local mode = player and player.getCharVar and player:getCharVar('[HC]Mode') or 0
-    return not (mode >= 1 and mode <= 3)
+    return not ((mode >= 1 and mode <= 3) or (xi.hardcore and mode == xi.hardcore.ERA))
 end
 
 local function pageGain(player, pageExp, level)

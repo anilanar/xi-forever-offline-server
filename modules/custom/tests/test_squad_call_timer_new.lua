@@ -1,0 +1,165 @@
+-- The squad call timer for New squadmates (squad.lua callWithCooldown, squad_recruits.lua R.call): a call by the player waits
+-- for it and starts it, whatever way it is made; the game bringing a squadmate back does neither.
+--   luajit test_squad_call_timer_new.lua <server folder>
+local SERVER = assert(arg[1], 'usage: test_squad_call_timer_new.lua <server folder>')
+package.path = string.format('%s/?.lua;%s', SERVER, package.path)
+local passed, failed = 0, 0
+local realPrint = print
+local function check(ok, label)
+    if ok then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        realPrint(string.format('FAIL: %s', label))
+    end
+end
+
+print = function() end
+
+local clock = 1000000
+os.time = function()
+    return clock
+end
+
+local STATE = string.format('%s/test_squad_call_timer_state.lua', os.getenv('TEMP') or '.')
+local function clean()
+    for _, ending in ipairs({ '', '.bak', '.tmp' }) do
+        os.remove(string.format('%s%s', STATE, ending))
+    end
+end
+
+clean()
+
+-- ---------------------------------------------------------------- the world: one player, two New squadmates
+local MATE, BODY, MATE2, BODY2 = 7, 16000020, 8, 16000021
+local rows = {
+    { id = MATE, slot = 1, name = 'Zelda', race = 6, face = 3, mjob = 5, sjob = 3, jobs = { [5] = { level = 30, exp = 0 } } },
+    { id = MATE2, slot = 2, name = 'Ayame', race = 1, face = 1, mjob = 12, sjob = 1, jobs = { [12] = { level = 30, exp = 0 } } },
+}
+local online = {}
+function GetSquad() return rows end
+function BotIsBot(id) return id >= 16000000 end
+function BotList() return { [BODY] = { online = online[BODY] == true }, [BODY2] = { online = online[BODY2] == true } } end
+function BotLogin() return true end
+function BotLogout() return true end
+function BotJoinParty() return true end
+function BotLeaveParty() end
+
+Module = { new = function() return { addOverride = function() end } end }
+for _, name in ipairs({ 'modules/module_utils', 'modules/custom/v2/member', 'modules/custom/v2/pace', 'modules/custom/v2/party' }) do
+    package.preload[name] = function() return true end
+end
+
+package.preload['modules/custom/lua/squad_config'] = function() return { call_cooldown_min = 5 } end
+
+local said, vars, people = {}, {}, {}
+local you = {}
+function you:getID() return 21 end
+function you:getName() return 'You' end
+function you:getCharVar(k) return vars[k] or 0 end
+function you:setCharVar(k, v) vars[k] = v end
+function you:getLocalVar() return 0 end
+function you:setLocalVar() end
+function you:getZoneID() return 100 end
+function you:getGMLevel() return 0 end
+function you:inMogHouse() return false end
+function you:isAlive() return true end
+function you:getParty() return { you } end
+function you:getPartyWithTrusts() return { you } end
+function you:printToPlayer(text) said[#said + 1] = text end
+people[21] = you
+function GetPlayerByID(id) return people[id] end
+
+xi = {
+    msg = { channel = { SYSTEM_3 = 29 } },
+    recruits = { STATE_PATH = STATE },
+    squad = { MAX_SLOTS = 18, alliancesOn = function() return false end, plansOn = function() return false end, fallenWait = function() return nil end },
+    settings = { main = {}, map = {} }, objType = { PC = 1, TRUST = 4 }, zoneMisc = {}, zone = {},
+    v2 = { member = { perk = function() return false end }, pace = {} },
+}
+assert(loadfile(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER)))()
+local R = xi.recruits
+R.newBodies = function() return true end
+local state = R.loadState()
+local function entry(mate)
+    return { owner = 21, at = 1, out = 0, name = mate.name, mj = mate.mjob, ml = 30, sj = 1, sl = 15, ws = {}, mate = mate.id, built = 1, off = 0,
+             snap = '', rec = 1, mn = mate.name, lk = mate.race * 256 + mate.face }
+end
+
+state[BODY], state[BODY2] = entry(rows[1]), entry(rows[2])
+
+-- ---------------------------------------------------------------- squad.lua: the call timer's own lines, and the two ways to call
+local f = assert(io.open(string.format('%s/modules/custom/lua/squad.lua', SERVER), 'rb'))
+local squad = f:read('*a'):gsub('\r\n', '\n')
+f:close()
+local function cut(from)
+    local at = assert(squad:find(from, 1, true), from)
+    return squad:sub(at, select(2, squad:find('\nend\n', at, true)))
+end
+
+local code = string.format([[
+local function say(player, text) player:printToPlayer(text) end
+local function isSummoned() return false end
+local function callMate(player, mate, opts)
+%s
+end
+%s
+%s
+%s
+xi.squad.callTimerLeft = cooldownLeft
+return callWithCooldown, callMate]], (squad:match('local function callMate%(player, mate, opts%)\n(.-\n    end\n)')), cut('local function callCooldownSec()'), cut('local function cooldownLeft('), cut('local function callWithCooldown('))
+local call, bringBack = assert(loadstring(code))()
+
+local function lastSaid(text)
+    return tostring(said[#said] or ''):find(text, 1, true) ~= nil
+end
+
+local function left(mateId)
+    return xi.squad.callTimerLeft(you, { id = mateId })
+end
+
+local function home(id)
+    state[id].out = 0
+    online[id] = nil
+end
+
+-- ---------------------------------------------------------------- the squad's Call
+check(left(MATE) == 0, 'never called: no timer')
+call(you, rows[1])
+check(state[BODY].out == 1 and left(MATE) == 300, 'called: it comes, and the timer starts (5 minutes)')
+check(left(MATE2) == 0, 'each squadmate has its own')
+home(BODY)
+clock = clock + 100
+call(you, rows[1])
+check(state[BODY].out == 0 and lastSaid('Zelda is not ready to come out yet: 3 min 20 s left.'), 'dismissed and called again: it has to wait, and you are told how long')
+check(left(MATE) == 200, 'a refused call does not start the timer again')
+
+-- ---------------------------------------------------------------- the game brings it back (a town's edge, off a mount)
+bringBack(you, rows[1])
+check(state[BODY].out == 1 and left(MATE) == 200, 'the game brings it back: at once, and the timer runs on as it was')
+home(BODY)
+clock = clock + 201
+call(you, rows[1])
+check(state[BODY].out == 1 and left(MATE) == 300, 'the timer is over: called, and it starts anew')
+clock = clock + 10
+call(you, rows[1])
+check(not lastSaid('not ready'), 'calling one that is out already says nothing about the timer')
+
+-- ---------------------------------------------------------------- !recruit call and the alliance form
+home(BODY)
+R.command(you, 'call', 'Zelda')
+check(state[BODY].out == 0 and lastSaid('not ready to come out yet'), '!recruit call waits too')
+R.command(you, 'call', 'Ayame')
+check(state[BODY2].out == 1 and left(MATE2) == 300, '... and starts it')
+local ok, why = R.call(you, tostring(BODY), true)
+check(ok == false and tostring(why):find('its call timer: ', 1, true) ~= nil, 'the plan\'s row gets the reason')
+
+-- ---------------------------------------------------------------- (2026-12-19) the call/death timer: none in a town
+you.getZone = function() return { getTypeMask = function() return 1 end } end
+call(you, rows[1])
+check(state[BODY].out == 1, 'in a town: it comes at once (test_call_death_timer.lua has the rest)')
+you.getZone = nil
+
+clean()
+realPrint(string.format('squad_call_timer_new: %d passed, %d failed', passed, failed))
+os.exit(failed == 0 and 0 or 1)

@@ -13,6 +13,7 @@
 --   !craftzilla craft <recipe> [1]     one craft; with 1, what is missing is bought first (auto-rebuy)
 --   !craftzilla buy <item> <count>     buy materials: the guild / NPC shop price or the auction house price, the lower
 --   !craftzilla stock <recipe> <n>     buy what is missing for n crafts of a recipe (1-12)
+--   !craftzilla trove <recipe>         (2026-12-18) what XITrove holds of a recipe's materials
 --
 -- * One craft every 30 seconds a character (the window waits them out; a craft asked for sooner is refused).
 -- * A hardcore character (Iron, Steel, Silver) buys only what guild and NPC shops sell: no auction house, as in the game.
@@ -22,6 +23,13 @@
 --     cz|hello|rate|hq|cap|spec|modern|ahRate|ah|mode|tags|gil|seconds      cz|skills|8 skills (tenths)|8 ranks
 --     cz|bought|item|count|price|shop or ah|gil                             cz|stocked|recipe|crafts|spent|gil
 --     cz|result|recipe|outcome|item|qty|lost items|craft:tenths,...|gil     cz|stop|why
+--     cz|trove|recipe|item:count,...   ("-" in the place of the list: no XITrove for this character)
+--     (2026-12-18) hello has a 13th field: 1 = XITrove is read for this character (the window then asks "trove")
+-- * (2026-12-18, Discord, Hasuko; Hurami: "yes craftzilla should read the trove") XITrove counts as well: its craft
+--   storage and its plain stacks. The bags come first; what they lack for a craft is taken out of XITrove into the
+--   inventory (its own withdrawals: XiTroveBagTake / XiTroveTake, wildthing's, nothing of his is changed here) and the
+--   craft then runs as always. Auto-rebuy and "stock" buy only what bags and XITrove together do not hold. A world
+--   without XITrove, a hub visitor, a refusal: everything is as it was before.
 --
 -- A command and nothing else, so there is no Module:new here (see drop_subjob.lua).
 -----------------------------------
@@ -197,14 +205,195 @@ CZ.sayHello = function(player)
         end
     end
 
-    send(player, string.format('hello|%s|%s|%d|%d|%d|%s|%d|%d|%s|%d|%d', tostring(world.rate), tostring(world.hq), world.cap, world.spec,
-        world.modern and 1 or 0, tostring(world.ahRate), world.ah and 1 or 0, world.mode, table.concat(tags, ','), player:getGil(), R.CRAFT_SECONDS))
+    -- (2026-12-18) the 13th: XITrove is read for this character (CZ.troveOf is further down: asked for when this runs)
+    send(player, string.format('hello|%s|%s|%d|%d|%d|%s|%d|%d|%s|%d|%d|%d', tostring(world.rate), tostring(world.hq), world.cap, world.spec,
+        world.modern and 1 or 0, tostring(world.ahRate), world.ah and 1 or 0, world.mode, table.concat(tags, ','), player:getGil(), R.CRAFT_SECONDS,
+        CZ.troveOf(player) ~= nil and 1 or 0))
     send(player, 'skills|' .. skillLine(CZ.skillsOf(player)))
 end
 
 local function stop(player, why)
     send(player, 'stop|' .. why)
     return false, why
+end
+
+-----------------------------------
+-- (2026-12-18) XITrove
+-----------------------------------
+local TROVE_CRAFT = 4294967295     -- xitrove.cpp CraftMate: the craft storage in the place of a bag; a row's id is its item id
+local TROVE_PAGE  = 50             -- XiTrovePage rejects larger requests (xitrove.cpp MaxPageRows)
+local TROVE_PAGES = 4000 / TROVE_PAGE
+local troveSeq    = 0
+
+local function troveCall(name, ...)
+    local fn = rawget(_G, name)
+    if type(fn) ~= 'function' then
+        return nil
+    end
+
+    local ok, r = pcall(fn, ...)
+    return ok and type(r) == 'table' and r or nil
+end
+
+-- What XITrove holds of the things recipes use: { item = { in the craft storage, in the trove } }. nil: this world has
+-- no XITrove (or an older one), or it does not answer this character (a hub visitor, a bot player, a halt).
+CZ.troveOf = function(player)
+    for _, name in ipairs({ 'XiTroveScope', 'XiTroveBagTake', 'XiTroveTake', 'XiTrovePage' }) do
+        if type(rawget(_G, name)) ~= 'function' then
+            return nil
+        end
+    end
+
+    local r = troveCall('XiTroveStock', player)
+    if r == nil or r.ok ~= true or type(r.rows) ~= 'table' then
+        return nil
+    end
+
+    local stock = {}
+    for _, row in ipairs(r.rows) do
+        stock[tonumber(row.itemId) or 0] = { tonumber(row.craft) or 0, tonumber(row.trove) or 0 }
+    end
+
+    return stock
+end
+
+local function troveCount(stock, item)
+    local s = stock and stock[item]
+    return s and (s[1] + s[2]) or 0
+end
+
+-- Take things out of XITrove into the inventory: `pulls` is { { item, count }, ... }. The craft storage first, then the
+-- trove's plain stacks, the smallest first (as XITrove's own crafting does). Returns true, or false and why
+-- ('full', 'rare', 'materials' or 'trove'). What came out before a refusal stays in the inventory: nothing is lost.
+CZ.troveTake = function(player, pulls, stock)
+    local okScope, scope = pcall(rawget(_G, 'XiTroveScope'), player)
+    if not okScope or type(scope) ~= 'string' then
+        return false, 'trove'
+    end
+
+    local function reqid()
+        troveSeq = troveSeq + 1
+        return string.format('cz%x-%x-%x', player:getID(), os.time(), troveSeq)
+    end
+
+    local function refusal(r)
+        local code = r and tostring(r.code) or ''
+        return false, (code == 'invfull' and 'full') or (code == 'rare' and 'rare') or 'trove'
+    end
+
+    -- the trove's stacks of the things wanted from it (one walk through its pages for all of them)
+    local wanted, rows = {}, {}
+    for _, pull in ipairs(pulls) do
+        local s = stock[pull[1]] or { 0, 0 }
+        if pull[2] > s[1] + s[2] then
+            return false, 'materials'
+        end
+
+        if pull[2] > s[1] then
+            wanted[pull[1]], rows[pull[1]] = true, {}
+        end
+    end
+
+    if next(wanted) ~= nil then
+        local after = 0
+        for _ = 1, TROVE_PAGES do
+            local page = troveCall('XiTrovePage', player, after, TROVE_PAGE)
+            if page == nil or page.ok ~= true or type(page.rows) ~= 'table' then
+                return refusal(page)
+            end
+
+            for _, row in ipairs(page.rows) do
+                after = math.max(after, tonumber(row.id) or 0)
+                if wanted[row.itemId] and row.signed ~= true and row.extra ~= true and row.corrupt ~= true and row.unknown ~= true then
+                    table.insert(rows[row.itemId], { tonumber(row.id) or 0, tonumber(row.qty) or 0 })
+                end
+            end
+
+            if page.more ~= true then
+                break
+            end
+        end
+    end
+
+    for _, pull in ipairs(pulls) do
+        local item, left = pull[1], pull[2]
+        local stack = math.max(1, D.items[item] and D.items[item][2] or 1)
+        local inCraft = stock[item] and stock[item][1] or 0
+        while left > 0 and inCraft > 0 do
+            local n = math.min(left, inCraft, stack)
+            local r = troveCall('XiTroveBagTake', player, TROVE_CRAFT, scope, reqid(), item, item, n)
+            if r == nil or r.ok ~= true then
+                return refusal(r)
+            end
+
+            left, inCraft = left - n, inCraft - n
+        end
+
+        if left > 0 then
+            table.sort(rows[item] or {}, function(x, y)
+                if x[2] ~= y[2] then
+                    return x[2] < y[2]
+                end
+
+                return x[1] < y[1]
+            end)
+
+            for _, row in ipairs(rows[item] or {}) do
+                if left <= 0 then
+                    break
+                end
+
+                local n = math.min(left, row[2], stack)
+                if n > 0 then
+                    local r = troveCall('XiTroveTake', player, scope, reqid(), row[1], item, n)
+                    if r == nil or r.ok ~= true then
+                        return refusal(r)
+                    end
+
+                    left = left - n
+                end
+            end
+        end
+
+        if left > 0 then
+            return false, 'materials'
+        end
+    end
+
+    return true
+end
+
+-- cz|trove|recipe|item:count,...: what XITrove holds of a recipe's materials (both crystals), for the window
+CZ.sayTrove = function(player, id)
+    local recipe = byId[id]
+    if recipe == nil then
+        return stop(player, 'recipe')
+    end
+
+    local stock = CZ.troveOf(player)
+    if stock == nil then
+        send(player, string.format('trove|%d|-', id))
+        return false
+    end
+
+    local items, seen = {}, {}
+    local function add(item)
+        if not seen[item] and troveCount(stock, item) > 0 then
+            items[#items + 1] = item
+        end
+
+        seen[item] = true
+    end
+
+    add(recipe[4])
+    add(recipe[4] + R.HQ_CRYSTAL_STEP)
+    for _, ingredient in ipairs(recipe[5]) do
+        add(ingredient)
+    end
+
+    table.sort(items)
+    send(player, string.format('trove|%d|%s', id, list(items, function(item) return item .. ':' .. troveCount(stock, item) end)))
+    return true
 end
 
 -- Buy `count` of an item into the inventory. Returns true, source, price; or false, why.
@@ -244,13 +433,14 @@ CZ.stock = function(player, id, crafts)
 
     local world = CZ.worldOf(player)
     local have = CZ.bagsOf(player)
+    local stock = CZ.troveOf(player)       -- (2026-12-18) what XITrove holds is not bought again
     local need = R.needOf(recipe)
     need[recipe[4]] = (need[recipe[4]] or 0) + 1
     local buying, cost, slots, unsold = {}, 0, 0, false
     for item, count in pairs(need) do
-        local short = count * crafts - (have[item] or 0)
+        local short = count * crafts - (have[item] or 0) - troveCount(stock, item)
         if item == recipe[4] then
-            short = short - (have[item + R.HQ_CRYSTAL_STEP] or 0)
+            short = short - (have[item + R.HQ_CRYSTAL_STEP] or 0) - troveCount(stock, item + R.HQ_CRYSTAL_STEP)
         end
 
         if short > 0 then
@@ -332,18 +522,42 @@ CZ.craft = function(player, id, rebuy, rng)
     end
 
     -- what it takes: the ingredients and one crystal (the HQ crystal when it is the only one at hand)
+    -- (2026-12-18) XITrove counts too, and is only asked when the bags are short: `stock` stays nil otherwise
     local have = CZ.bagsOf(player)
-    local crystal = recipe[4]
-    local hqCrystal = crystal + R.HQ_CRYSTAL_STEP
-    if (have[crystal] or 0) < 1 and (have[hqCrystal] or 0) > 0 then
-        crystal = hqCrystal
+    local stock = nil
+    local hqCrystal = recipe[4] + R.HQ_CRYSTAL_STEP
+    local crystal, need
+    local function plan()
+        crystal = recipe[4]
+        if (have[crystal] or 0) + troveCount(stock, crystal) < 1 and (have[hqCrystal] or 0) + troveCount(stock, hqCrystal) > 0 then
+            crystal = hqCrystal
+        end
+
+        need = R.needOf(recipe)
+        need[crystal] = (need[crystal] or 0) + 1
     end
 
-    local need = R.needOf(recipe)
-    need[crystal] = (need[crystal] or 0) + 1
+    plan()
+    for item, count in pairs(need) do
+        if (have[item] or 0) < count then
+            stock = CZ.troveOf(player)
+            if stock ~= nil then
+                plan()
+            end
+
+            break
+        end
+    end
+
     local buying, cost, slots = {}, 0, 0
     for item, count in pairs(need) do
-        local short = count - (have[item] or 0)
+        local lacking = count - (have[item] or 0)                   -- what the bags do not hold
+        local short = lacking - troveCount(stock, item)             -- and XITrove does not either: that is bought
+        if lacking > 0 and stock ~= nil then
+            -- (what comes out of XITrove needs room in the inventory until the craft uses it)
+            slots = slots + math.ceil(math.min(lacking, troveCount(stock, item)) / math.max(1, D.items[item][2]))
+        end
+
         if short > 0 then
             local source, price = R.offerOf(D.items[item], world)
             if not rebuy or not source then
@@ -375,6 +589,30 @@ CZ.craft = function(player, id, rebuy, rng)
     -- look again (what was bought is in the bags now): nothing is taken unless all of it is there
     local stacks
     have, stacks = CZ.bagsOf(player)
+    if stock ~= nil then
+        -- (2026-12-18) what the bags still lack comes out of XITrove into the inventory, when it holds all of that
+        local pulls = {}
+        for item, count in pairs(need) do
+            if (have[item] or 0) < count then
+                if count - (have[item] or 0) > troveCount(stock, item) then
+                    return stop(player, 'materials')
+                end
+
+                pulls[#pulls + 1] = { item, count - (have[item] or 0) }
+            end
+        end
+
+        if #pulls > 0 then
+            table.sort(pulls, function(x, y) return x[1] < y[1] end)
+            local ok, why = CZ.troveTake(player, pulls, stock)
+            if not ok then
+                return stop(player, why)
+            end
+
+            have, stacks = CZ.bagsOf(player)
+        end
+    end
+
     for item, count in pairs(need) do
         if (have[item] or 0) < count then
             return stop(player, 'materials')
@@ -457,6 +695,8 @@ command.onTrigger = function(player, verb, a, b)
         end
     elseif verb == 'stock' then
         CZ.stock(player, tonumber(a) or 0, math.floor(tonumber(b) or 0))
+    elseif verb == 'trove' then
+        CZ.sayTrove(player, tonumber(a) or 0)
     else
         player:printToPlayer('Craftzilla runs from its window: turn on "craftzilla" in the launcher (OPTIONS > Addons), then type /craftzilla.',
             xi.msg.channel.SYSTEM_3)

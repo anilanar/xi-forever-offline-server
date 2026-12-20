@@ -220,7 +220,11 @@ K.supplies(full, owner, mate)
 check(full:getItemCount(ANTIDOTE) == 0 and owner:getCharVar(sqm(ANTIDOTE)) == 6, 'no free slot: nothing moved, nothing lost')
 full.bag[17018] = 0
 K.supplies(full, owner, mate)
-check(full:getItemCount(ANTIDOTE) == 6 and owner:getCharVar(sqm(ANTIDOTE)) == 0, 'a slot free: moved on the next pass')
+-- (2026-12-15, the owner: mate inventory) a new stack leaves K.SUPPLY_ROOM places free for loot
+check(full:getItemCount(ANTIDOTE) == 0, 'one slot free: still nothing (it is kept for loot)')
+full.size = 3 + K.SUPPLY_ROOM
+K.supplies(full, owner, mate)
+check(full:getItemCount(ANTIDOTE) == 6 and owner:getCharVar(sqm(ANTIDOTE)) == 0, 'room past the reserve: moved on the next pass')
 W.supplies = true
 K.supplies(full, owner, mate)
 check(owner:getCharVar(sqm(ANTIDOTE)) == 6 and full:getItemCount(ANTIDOTE) == 0, 'the perk on: back on your count')

@@ -46,6 +46,11 @@ enum class Reason : uint8_t
     Refused    = 10, // the action was tried and did not start (detail)
     Turn       = 11, // a rule before it acted on this pass
     Walking    = 12, // on its way to a fallen member
+    // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h)
+    Gated      = 13, // its tactics gate: the rule is not in play now
+    Held       = 14, // a hold call stops this kind of row (hold melee, hold magic, hold two-hours, kiting)
+    OthersTurn = 15, // an "in turn" rule: another member takes this one; or an off tank's hate row while the main tank stands
+    Asleep     = 16, // it would wake a sleeping monster that is not the kill target
 };
 
 enum class Detail : uint8_t

@@ -109,6 +109,7 @@
 #include "status_effect_container.h"
 #include "trade_container.h"
 #include "transports/elevator_handler.h"
+#include "transports/ship_handler.h"
 #include "weapon_skill.h"
 #include "zone.h"
 #include "zone_entities.h"
@@ -417,6 +418,7 @@ void init(IPP mapIPP, bool isRunningInCI)
     lua.set_function("SetTimeOffset", &luautils::SetTimeOffset);
     lua.set_function("RunElevator", &luautils::StartElevator);
     lua.set_function("GetElevatorState", &luautils::GetElevatorState);
+    lua.set_function("GetVoyageDeparture", &luautils::GetVoyageDeparture);
     lua.set_function("GetServerVariable", &luautils::GetServerVariable);
     lua.set_function("SetServerVariable", &luautils::SetServerVariable);
     lua.set_function("GetVolatileServerVariable", &luautils::GetVolatileServerVariable);
@@ -785,7 +787,12 @@ void TryReloadFilewatchList()
 
     for (const auto& [filename, action] : changedFiles)
     {
-        const auto pathStr = filename.generic_string();
+        const auto pathStr = filename.lexically_normal().generic_string();
+        if (pathStr.starts_with("scripts/tests/"))
+        {
+            continue;
+        }
+
         if (action == Filewatcher::Action::Add || action == Filewatcher::Action::Modified)
         {
             ShowInfo("[FileWatcher] %s", pathStr.c_str());
@@ -5638,6 +5645,13 @@ auto GetElevatorState(const xi::Elevator elevatorID) -> int16
     return -1;
 }
 
+auto GetVoyageDeparture(const xi::ZoneId zoneId) -> Maybe<uint32>
+{
+    TracyZoneScoped;
+
+    return ShipHandler::getInstance()->departureAt(zoneutils::GetZone(zoneId), earth_time::vanadiel_timestamp());
+}
+
 auto GetServerVariable(const std::string& name) -> int32
 {
     return serverutils::GetServerVar(name);
@@ -6047,7 +6061,7 @@ auto GetAbility(uint16 id) -> CAbility*
 {
     TracyZoneScoped;
 
-    return ability::GetAbility(id);
+    return ability::GetAbility(static_cast<xi::JobAbility>(id));
 }
 
 auto GetSpell(xi::Spell id) -> CSpell*
@@ -6121,6 +6135,31 @@ void OnPlayerLevelDown(CCharEntity* PChar)
     TracyZoneScoped;
 
     callGlobal<void>("xi.player.onPlayerLevelDown", PChar);
+}
+
+// XI: Forever Offline (2026-12-19, Discord Euthice): does this character keep its level at a fall? Asked by
+// charutils::DelExperiencePoints only when the fall would cost a level. Lua answers (modules/custom/v2/member.lua
+// xi.v2.member.keepsLevel: a squad mate's body with the perk "Never lose a level" on). No answer, or an error, is false:
+// the game's own rule.
+auto KeepsLevelOnFall(CCharEntity* PChar) -> bool
+{
+    TracyZoneScoped;
+
+    auto func = detail::findGlobalLuaFunction("xi.v2.member.keepsLevel");
+    if (!func.valid())
+    {
+        return false;
+    }
+
+    const auto result = func(PChar);
+    if (!result.valid())
+    {
+        sol::error err = result;
+        ShowError("luautils::KeepsLevelOnFall: %s", err.what());
+        return false;
+    }
+
+    return result.get_type() == sol::type::boolean && result.get<bool>();
 }
 
 void OnPlayerMount(CCharEntity* PChar)
@@ -6685,8 +6724,8 @@ auto GenerateDynamicEntity(CZone* PZone, CInstance* PInstance, sol::table table)
             PMob->setMobMod(xi::MobMod::SkillList, skillList);
         }
 
-        const auto spellList = table["spellList"].get_or<uint16>(0);
-        if (spellList > 0)
+        const auto spellList = static_cast<xi::MobSpellList>(table["spellList"].get_or<uint16>(0));
+        if (spellList != xi::MobSpellList::None)
         {
             mobutils::SetSpellList(PMob, spellList);
         }

@@ -211,7 +211,7 @@ do
     check(n(page, 'rs|') == 4 and has(page, 'squadpanel:rs|1|') and has(page, 'squadpanel:rs|4|'), 'the Rules line also for the two that are out')
     check(n(none, 'page|') == 0 and n(none, 'opt|') == 6, 'no such slot: the whole answer')
     check(has(whole, 'panelpage,presets1') and has(page, 'squadpanel:end'), 'the menu is told it can ask that way')
-    check(has(whole, 'squadpanel:preset|2|Duo|1:WAR/MNK,4:THF/WAR'), 'the presets are in the answer')
+    check(has(whole, 'squadpanel:preset|2|Duo|1:WAR/MNK#0,4:THF/WAR#0'), 'the presets are in the answer (#0: their job rules)')
     for line in (whole .. '\n' .. page):gmatch('[^\n]+') do if line:find('cap3|', 1, true) or line:find('preset|', 1, true) then check(#line < 150, 'the line fits: ' .. #line) end end
 end
 
@@ -225,6 +225,93 @@ do
     check(has(d, 'call 4') and has(d, 'call 12') and not has(d, 'call 18'), 'three are out, so two more come (before: none did): ' .. d)
     check(has(said, 'so Last stays home'), 'and the sixth is named')
 end
+
+-- (2026-12-16, Discord blitz) a preset keeps each mate's Rule Set for its job; a call makes it the choice again
+local R = require('modules/custom/lua/squad_rulesets')
+local realLoad, realCommand = R.load, xi.squad.command
+local function storeOf(sets)
+    local s = { byNum = {}, byId = {}, list = {}, problems = {} }
+    for _, set in ipairs(sets) do s.byNum[set.num], s.byId[set.id] = set, set; s.list[#s.list + 1] = set end
+    return s
+end
+local TANK, HEAL, HEAL2, WAR2 = { num = 7, id = 'tank-b', job = 'WAR' }, { num = 12, id = 'heal-a', job = 'WHM' },
+    { num = 13, id = 'heal-b', job = 'WHM' }, { num = 9, id = 'war-c', job = 'WAR' }
+local STORE = storeOf({ TANK, HEAL, HEAL2, WAR2 })
+R.load = function() return STORE end
+xi.squad.command = function(p, action, a1, ...)
+    if action == 'reapply' then DID[#DID + 1] = 'reapply ' .. tostring(a1) return end
+    return realCommand(p, action, a1, ...)
+end
+local function choice(p, id, job) return R.selectedNum(p, id, job) .. '/' .. (p.vars[R.hashVarName(id, job)] or 0) end
+
+section('Rule Sets in a preset, New bodies')
+do
+    local p = world(squad({ [1] = true, [2] = true }))
+    R.select(p, 101, WAR, TANK)
+    R.select(p, 102, WHM, nil)
+    run(p, 'preset', 'save', '1', 'RS')
+    check(p.vars[P.rsVar(101, 1)] == 7 and p.vars[P.rsHashVar(101, 1)] == R.idHash('tank-b'), 'save: the set and its id check')
+    check(p.vars[P.rsVar(102, 1)] == -1 and (p.vars[P.rsHashVar(102, 1)] or 0) == 0, 'save: its job rules are kept as -1')
+    for k in pairs(p.vars) do
+        if k:find('PRERS', 1, true) then check(k:match('^SQUAD_[A-Z_]*_101_1$') or k:match('^SQUAD_[A-Z_]*_102_1$'), 'the launcher reads the mate id first: ' .. k) end
+    end
+
+    -- changed since: the healer got a set, the tank none
+    R.select(p, 102, WHM, HEAL2)
+    R.select(p, 101, WAR, nil)
+    DID = {}
+    local said = run(p, 'preset', 'call', '1')
+    check(choice(p, 101, WAR) == '7/' .. R.idHash('tank-b') and choice(p, 102, WHM) == '0/0', 'call: the preset\'s sets are the choices again')
+    local d = did()
+    check(d == 'reapply 1 | reapply 2' and #LOOKED == 0, 'both build their rules again where they stand (no job change): ' .. d)
+    check(has(said, 'is with you'), 'nobody else is called: ' .. said)
+
+    p.lv.SQUAD_PRESET_BUSY = 0
+    run(p, 'preset', 'call', '1')
+    check(did() == '' and #TIMERS == 0, 'the same job and set: nothing happens')
+
+    -- the tank's set got a new number: followed by its id
+    STORE = storeOf({ { num = 8, id = 'tank-b', job = 'WAR' }, HEAL, HEAL2, WAR2 })
+    R.select(p, 101, WAR, WAR2)
+    p.lv.SQUAD_PRESET_BUSY = 0
+    run(p, 'preset', 'call', '1')
+    check(choice(p, 101, WAR) == '8/' .. R.idHash('tank-b') and did() == 'reapply 1', 'a set with a new number is found by its id')
+
+    -- the tank's set was deleted: the current choice stays, said once
+    STORE = storeOf({ HEAL, HEAL2, WAR2 })
+    R.select(p, 101, WAR, WAR2)
+    p.lv.SQUAD_PRESET_BUSY = 0
+    said = run(p, 'preset', 'call', '1')
+    check(choice(p, 101, WAR) == '9/' .. R.idHash('war-c') and did() == '', 'a deleted set: the choice stays, no reapply')
+    check(has(said, 'Tank keeps its Rule Set: set 7 of this preset is gone.'), 'and it is said: ' .. said)
+    for line in said:gmatch('[^\n]+') do check(#line <= 150, 'the line fits: ' .. #line) end
+
+    -- a preset saved before this: nothing kept, the choice is left alone
+    p.vars[P.rsVar(101, 1)], p.vars[P.rsHashVar(101, 1)] = 0, 0
+    p.lv.SQUAD_PRESET_BUSY = 0
+    run(p, 'preset', 'call', '1')
+    check(choice(p, 101, WAR) == '9/' .. R.idHash('war-c') and did() == '', 'an older preset: the choice is not touched')
+    STORE = storeOf({ TANK, HEAL, HEAL2, WAR2 })
+
+    -- another job now, and another set for the preset's job: the job comes back, its set with it, no reapply on top
+    W.squad[2].mjob = RDM
+    R.select(p, 102, WHM, HEAL)
+    p.lv.SQUAD_PRESET_BUSY = 0
+    run(p, 'preset', 'call', '1')
+    check(W.squad[2].mjob == WHM and choice(p, 102, WHM) == '0/0', 'job and set are the preset\'s')
+    d = did()
+    check(table.concat(LOOKED, ',') == '2' and d == '', 'the character takes its job (and that job\'s set) by itself: ' .. table.concat(LOOKED, ',') .. ' / ' .. d)
+
+    -- the menu line: the set number after the jobs; the menu\'s own reading still finds slot and jobs
+    p.vars[P.rsVar(101, 1)], p.vars[P.rsHashVar(101, 1)] = 7, R.idHash('tank-b')
+    local panel = run(p, 'panel')
+    local line = panel:match('squadpanel:preset|1|[^\n]*') or ''
+    check(line == 'squadpanel:preset|1|RS|1:WAR/MNK#7,2:WHM/RDM#0', 'the menu line: ' .. line)
+    local seen = {}
+    for s, jobs in (line:match('^squadpanel:preset|%d+|[^|]*|(.*)$') or ''):gmatch('(%d+):([%u%?/]+)') do seen[#seen + 1] = s .. ':' .. jobs end
+    check(table.concat(seen, ',') == '1:WAR/MNK,2:WHM/RDM', 'servermenu 1.75 reads it as before: ' .. table.concat(seen, ','))
+end
+xi.squad.command = realCommand
 
 section('Call, Classic (Trusts)')
 do
@@ -247,6 +334,28 @@ do
     check(did() == 'off 103 | off 101', 'the one not in it goes; the one whose job changed is sent off to come back as Apply does')
     check(#TIMERS == 2, 'two come: one again, one called')
 end
+
+section('Rule Sets in a preset, Classic (Trusts)')
+do
+    local p = world(squad({}))
+    local trusts = {}
+    local function trust(id) return setmetatable({ getID = function() return 5000 + id end, getObjType = function() return xi.objType.TRUST end, getZoneID = function() return 116 end,
+        isEngaged = function() return false end, getLocalVar = function(_, k) return k == 'SQUAD_ID' and id or 0 end }, { __index = function() return function() return 0 end end }) end
+    function p:getPartyWithTrusts() local all = { self } for _, t in ipairs(trusts) do all[#all + 1] = t end return all end
+    function p:getParty() return { self } end
+    SquadDismissMate = function(t) for i, o in ipairs(trusts) do if o == t then table.remove(trusts, i) end end DID[#DID + 1] = 'off ' .. (t:getID() - 5000); return true end
+    trusts = { trust(101), trust(102) }
+    R.select(p, 102, WHM, HEAL)
+    run(p, 'preset', 'save', '1', 'T')
+    DID = {}
+    run(p, 'preset', 'call', '1')
+    check(did() == '' and #TIMERS == 0, 'Classic, the same jobs and sets: nobody is sent off')
+    R.select(p, 102, WHM, HEAL2)
+    p.lv.SQUAD_PRESET_BUSY = 0
+    run(p, 'preset', 'call', '1')
+    check(did() == 'off 102' and choice(p, 102, WHM) == '12/' .. R.idHash('heal-a'), 'Classic, another set: the set comes back and only that Trust is sent off to come back (Apply)')
+end
+R.load = realLoad
 end
 
 io.write(string.format('\npassed %d, failed %d\n', passed, failed))

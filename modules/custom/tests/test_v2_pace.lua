@@ -7,7 +7,8 @@ local function check(c, l) if c then passed = passed + 1 else failed = failed + 
 local clock = 1000
 os.time = function() return clock end
 local OV, WEIGHT = 169, 77
-xi = { mod = { MOVE_SPEED_OVERRIDE = OV, MOVE_SPEED_WEIGHT_PENALTY = WEIGHT }, effect = { MOUNTED = 252 }, bots = {} }
+xi = { mod = { MOVE_SPEED_OVERRIDE = OV, MOVE_SPEED_WEIGHT_PENALTY = WEIGHT }, effect = { MOUNTED = 252 }, bots = {},
+    v2 = { party = { alliancesOn = function() return true end } } } -- (2026-12-14: alliances switched on, squad.lua's switch)
 local casting = false
 xi.bots.isCasting = function() return casting end
 local stops = 0
@@ -37,11 +38,16 @@ local function char(id, base)
     function c:checkDistance(o) return math.sqrt((self.x - o.x) ^ 2 + (self.z - o.z) ^ 2) end
     function c:getPos() return { x = self.x, y = self.y, z = self.z, rot = 0 } end
     function c:setPos(x, y, z) self.x, self.y, self.z = x, y, z end
+    function c:getXPos() return self.x end
+    function c:getZPos() return self.z end
+    function c:getAlliance() return GROUP end
     return c
 end
 
 local P = assert(loadfile(ROOT .. '/modules/custom/v2/pace.lua'))()
 local you, a, st = char(5, 60), char(16000001, 60), {}
+GROUP = { you, a }
+function BotIsBot(id) return id >= 16000000 end
 local function turn(far, follows) a.x, a.z = you.x - far, you.z; P.tick(a, st, you, follows ~= false); return a:getMod(OV) end
 
 check(turn(3) == 0, 'close to you, the same pace: nothing is changed')
@@ -109,9 +115,10 @@ stays('not while it casts', function() casting = true end, function() casting = 
 stays('not while it rests', function() st.resting = true end, function() st.resting = nil end)
 stays('not while you are in the Mog House', function() you.flags.mog = true end, function() you.flags.mog = nil end)
 local forgot, spot = 0, nil
-xi.navguard = { setPos = function(e, x, y, z, rot, zone, anchor) spot = { zone = zone, anchor = anchor }; e:setPos(x, y, z) end, forget = function() forgot = forgot + 1 end }
+xi.navguard = { snap = function(ref, cand, anchor, prefer) spot = { anchor = anchor, prefer = prefer }; return cand.x, cand.y, cand.z, 'ok' end, forget = function() forgot = forgot + 1 end }
+xi.navguard.check = function(ref, cand, anchor) spot = { anchor = anchor, prefer = 'anchor' }; return cand.x, cand.y, cand.z, 'ok' end
 st.farSince = nil; wait(40, 4)
-check(spot and spot.zone == nil and spot.anchor.x == 100 and forgot == 1, 'placed on the walking map from your spot, in this area; the stuck guard starts over')
+check(spot and spot.prefer == 'anchor' and spot.anchor.x == 100 and forgot == 1, 'placed on the walking map from your spot, in this area; the stuck guard starts over')
 
 -- ---------------------------------------------------------------- you dropped off a ledge (Discord Jaymz)
 local clear = false
@@ -195,6 +202,111 @@ local stairs = floors(function(x) return math.floor(x) * 0.5 end)
 check(NG.walkClear(stairs, { x = -5, y = -2.5, z = 0 }, { x = 5, y = 2.5, z = 0 }) == true, 'stairs are a way')
 local none = { isNavigablePoint = function() return true end, findClosestNavPoint = function() return nil end }
 check(NG.walkClear(none, { x = 0, y = 0, z = 0 }, { x = 5, y = 5, z = 0 }) == nil, 'an area without a walking map: cannot be told')
+
+-- ---------------------------------------------------------------- alliances: a place of its own beside you, the long line
+you.x, you.y, you.z, a.y = 100, 0, 50, 0
+local crowd = { you }
+for i = 1, 17 do crowd[#crowd + 1] = char(16000100 + i, 60) end
+for i = 2, 18 do crowd[i].x, crowd[i].z = 500, 500 end
+GROUP = crowd
+P.placed = {}
+local seen, clash, behind = {}, 0, 0
+for i = 2, 18 do
+    local x, _, z = P.beside(crowd[i], you)
+    for _, s in ipairs(seen) do
+        if (s.x - x) ^ 2 + (s.z - z) ^ 2 < 1.2 * 1.2 then clash = clash + 1 end
+    end
+    seen[#seen + 1] = { x = x, z = z }
+    behind = behind + (x <= you.x - 3 and 1 or 0)
+end
+check(clash == 0 and behind == 17, '17 members put beside you at once: each a place of its own, in rows behind you')
+P.placed = {}
+crowd[2].x, crowd[2].z = 97, 50
+local bx, _, bz = P.beside(crowd[3], you)
+check(not (bx == 97 and bz == 50), 'a place where a member stands is not given again')
+P.placed = {}
+crowd[2].x, crowd[2].z = 500, 500
+xi.navguard.check = function(ref, cand, anchor) return cand.x, cand.y, cand.z, (cand.x < anchor.x - 1) and 'bad' or 'ok' end
+bx, _, bz = P.beside(crowd[3], you)
+check(bx >= you.x - 1 and math.abs(bz - you.z) >= 3, 'no walkable ground behind you (a wall, a ledge): at your side')
+-- (2026-12-14, review 2-B finding 12) a corridor: no place is good as it is. Each arrival checks at most P.BESIDE.tries places
+-- with one probe each and pulls the first free one in once; the place the search moved is kept
+local checks, snaps = 0, 0
+xi.navguard.check = function(ref, cand) checks = checks + 1; return cand.x, cand.y, cand.z, 'bad' end
+xi.navguard.snap = function(ref, cand, anchor) snaps = snaps + 1; return anchor.x - 1, cand.y, anchor.z, 'moved' end
+P.placed = {}
+bx, _, bz = P.beside(crowd[3], you)
+check(checks == P.BESIDE.tries and snaps == 1 and bx == you.x - 1 and bz == you.z,
+    string.format('a corridor: %d checks and one search, its moved place is taken (%d checks, %d searches)', P.BESIDE.tries, checks, snaps))
+xi.navguard.check = function(ref, cand) return cand.x, cand.y, cand.z, 'ok' end
+xi.navguard.snap = function(ref, cand) return cand.x, cand.y, cand.z, 'ok' end
+P.lines = {}
+local far, still = P.line(you)
+check(far > 2.5 + 17 * 1.9 and still > 2.5 + 17 * 1.9, 'with 17 followers "far behind" and "stuck" start past the end of the line behind you')
+GROUP = { you, a }
+P.lines = {}
+far, still = P.line(you)
+check(far == P.PLACE and still == P.STUCK, 'in one party: 30 and 20 yalms, as before')
+
+-- ---------------------------------------------------------------- (2026-12-14) alliances switched off: as before them
+xi.v2.party.alliancesOn = function() return false end
+local crowdOff = {}
+for i = 1, 17 do
+    crowdOff[i] = char(16000300 + i, 60)
+end
+
+GROUP = { you, unpack(crowdOff) }
+P.lines = {}
+far, still = P.line(you)
+check(far == P.PLACE and still == P.STUCK, 'off, 17 followers: 30 and 20 yalms, as before alliances')
+local spotted = nil
+xi.navguard.spot = function(ref, x, y, z, anchor) spotted = { ref = ref, anchor = anchor }; return x, y, z end
+local ox, _, oz = P.beside(crowdOff[1], you)
+local ox2, _, oz2 = P.beside(crowdOff[2], you)
+check(ox == you.x + 1 and oz == you.z + 1 and ox2 == ox and oz2 == oz and spotted.ref == you:getZoneID() and spotted.anchor.x == you.x,
+    'off: everyone put beside you goes to the one spot beside you on the walking map, as before alliances')
+local setAt = nil
+xi.navguard.setPos = function(e, x, y, z, rot, zone, anchor) setAt = { x = x, z = z, anchor = anchor }; e:setPos(x, y, z) end
+forgot = 0
+xi.navguard.forget = function() forgot = forgot + 1 end -- (v0.4.27: loading nav_guard.lua above put its own forget in)
+a.x, a.z, st.farSince, st.stuckSince = you.x - 40, you.z, nil, nil
+moving = true
+wait(40, 4)
+check(setAt ~= nil and setAt.anchor ~= nil and math.abs(setAt.x - (you.x - 3)) < 0.01 and forgot == 1,
+    'off: one that fell far behind is put 3 yalms behind you through the walking map, as before alliances')
+xi.v2.party.alliancesOn = function() return true end
+
+
+-- (2026-12-18, the owner: V2 mates fall behind on worlds with a faster Run speed) the gap watch
+do
+    P.placed, P.lines = {}, {}
+    local me, b, s2 = char(7, 100), char(16000009, 100), {}
+    GROUP = { me, b }
+    local function run(step, gap)               -- you run `step` yalms this turn and it ends `gap` yalms behind
+        me.x = me.x + step
+        b.x, b.z = me.x - gap, me.z
+        P.tick(b, s2, me, true)
+        return b:getMod(OV)
+    end
+    run(0, 5)
+    check(run(10, 5) == 0, 'fast world, 5 yalms behind and holding: no change')
+    check(run(10, 5) == 0, 'fast world, gap steady: still its own pace')
+    local v1 = run(10, 6.5)
+    check(v1 > 100, 'fast world, the gap opens while you run: a little faster (' .. v1 .. ')')
+    local v2 = run(10, 7.5)
+    check(v2 > v1, 'the gap keeps opening: faster again (' .. v2 .. ')')
+    for _ = 1, 20 do run(10, 7.9 + _ * 0.8) end
+    check(b:getMod(OV) <= 255 and (s2.gain or 1) <= P.GAIN.max + 1e-9, 'never past the top gain or the engine top speed')
+    for _ = 1, 30 do run(10, 4) end
+    check(b:getMod(OV) == 0 and (s2.gain or 1) == 1, 'holding its place again: back to its own pace')
+    run(10, 6); run(10, 7.5)
+    check((s2.gain or 1) > 1, 'gain up again')
+    for _ = 1, 30 do run(0, 7.5) end
+    check((s2.gain or 1) == 1, 'you stop: the gain settles back')
+    run(10, 6); run(10, 7.5); P.tick(b, s2, me, false)
+    check(s2.gain == nil and b:getMod(OV) == 0, 'told to stay: gain forgotten, own pace')
+    GROUP = { you, a }
+end
 
 io.write(string.format('test_v2_pace: %d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

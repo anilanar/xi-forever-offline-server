@@ -144,7 +144,7 @@ local SPOT, CASTS, CAST_OK, CASTING = nil, {}, true, false
 BotMoveTo = function(id, x, y, z) DID[#DID + 1] = 'BotMoveTo ' .. id; SPOT = { x = x, y = y, z = z }; return true end
 BotIsMoving = function() return false end
 BotCast = function(_, spell) if CAST_OK then CASTS[#CASTS + 1] = spell end return CAST_OK end
-rawset(xi, 'bots', { isCasting = function() return CASTING end })
+rawset(xi, 'bots', { isCasting = function() return CASTING end, planned = function() return false end })
 local TALK = {}
 local function did(name) for _, d in ipairs(DID) do if d:find(name .. ' ', 1, true) then return true end end return false end
 local src
@@ -196,6 +196,52 @@ do
     pcall(xi.squad.grantExp, p, whm, 8, 100)
     AddSquadExp, SquadNewSpells = add, new
     check('a level up says whose it is', said[1] == 'Whm reaches level 41!', said[1])
+end
+
+section('a released mate in the party needs a break in combat to get back')
+do
+    local war, whm, brd = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM), character(BRDB, 'Brd', BRD)
+    local p, c = world({ war, whm, brd }, WARP)
+    local now = os.time()
+    local timer = xi.callTimer
+    function whm:getZoneID() return 230 end
+    timer.noteFall(p, WHMB, now)
+    p.vars.SQUAD_PULL_AT_HP = 40
+    local foe = monster(60, 'Orcish Fighter', 5, brd)
+    foe.hpp, war.target, brd.target, FOES = 20, foe, foe, { foe }
+    c.state = 'fighting'
+    check(not turn(p, war, {}), 'no early pull with a released mate still in the party')
+    war.target, brd.target, FOES = nil, nil, {}
+    c.state, c.nextPull = 'idle', 0
+    check(not turn(p, war, {}) and has(c.waitText, 'Whm'), 'out of combat, wait and name the returning mate')
+    check(timer.fell(p, WHMB) == now, 'camp checks do not consume the death timer')
+    local seconds = timer.baseSeconds
+    timer.baseSeconds = function() return 0 end
+    check(SQUAD_CAMPX.returning(p, whm, now + 5), 'zero timer leaves time for the zone follow')
+    check(not SQUAD_CAMPX.returning(p, whm, now + 20), 'a stalled return does not block a peaceful camp beyond the grace period')
+    p.vars['[HC]Mode'] = 1
+    check(SQUAD_CAMPX.returning(p, whm, now + 100), 'the Hardcore wait still applies')
+    p.vars['[HC]Mode'] = 0
+    timer.baseSeconds = seconds
+    p.vars.SQUAD_FELL_8 = now - timer.fallSeconds(p)
+    c.nextPull = 0
+    check(not turn(p, war, {}), 'leave time for the trip back even at zero seconds')
+    function whm:getZoneID() return 116 end
+    whm.hpp, c.nextPull = 15, 0
+    check(not turn(p, war, {}) and c.waitIds[WHMB], 'back and hurt: wait for HP as usual')
+    whm.hpp, c.nextPull = 100, 0
+    check(turn(p, war, {}), 'back and ready: resume')
+end
+
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    function whm:getZoneID() return 230 end
+    local p = world({ war, whm }, WARP)
+    p.vars.SQUAD_FELL_8 = os.time() - xi.callTimer.FIGHT_HOLD_S - 60
+    check(turn(p, war, {}), 'a stale fall never holds the camp')
+    p = world({ war }, WARP)
+    p.vars.SQUAD_FELL_8 = os.time()
+    check(turn(p, war, {}), 'a dismissed mate never holds the camp')
 end
 
 section('U1: no pull while the party is low (Altair: Ready HP 60, Healer MP 60, Others MP 40)')
@@ -609,6 +655,226 @@ do
     xi.squad.campKeep(p)
     check(camps[p:getID()] == nil and has(p.printed[#p.printed], 'Camp lifted'), 'you left the area: the camp is lifted')
     xi.squad.campKeep(p)
+end
+
+section('the panel after a zone change without a mate tick')
+do
+    local p, c = world({}, nil)
+    p.lv.SQUAD_CAMP_FOCUS = 99
+    p.zone = 117
+    local answer = run(p, 'panel')
+    check(has(answer, 'squadpanel:camp|0|0|0|0') and has(answer, 'squadpanel:campst|0|0|off|0|'), 'the camp bar gets no camp')
+    p.zone = c.zone
+    check(xi.squad.campInfo(p) == nil and p.lv.SQUAD_CAMP_FOCUS == 0, 'the old camp stays lifted when going back')
+end
+
+section('2026-12-16: a mate keeps the monster it fights at camp (Discord Syfin / Jaymz / Kupo Nut "Squad Attacking Adds")')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p = world({ war, whm }, WARP)
+    local a, b = monster(70, 'Orc A', 5, war), monster(71, 'Orc B', 3, war)
+    war.target = a
+    p.lv.SQUAD_CAMP_FOCUS = 71
+    check(campTarget(p, campOf(p), {}, war) == a, 'it fights A at camp: it keeps A, though B is the camp\'s focus')
+    check(campTarget(p, campOf(p), {}, whm) == b, 'one that fights nothing takes the focus, as before')
+    check(campTarget(p, campOf(p), {}) == b, 'asked without the character (as before): the focus')
+    a.alive = false
+    check(campTarget(p, campOf(p), {}, war) == b, 'A is down: on to B')
+    a.alive, a.x = true, 30
+    check(campTarget(p, campOf(p), {}, war) == b, 'A far out of camp, not at a member\'s side: not kept')
+    a.x, a.target = 5, nil
+    check(campTarget(p, campOf(p), {}, war) == a, 'A at camp, on nobody (yet): still the camp\'s, kept')
+    a.alive, b.alive, war.target = false, false, nil
+end
+
+section('2026-12-16: the fight goes on away from camp (Discord Jaymz "squad resets on tank death")')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p, c = world({ war, whm }, WARP)
+    local plain = SquadPartyFoes
+    SquadPartyFoes = function(_, x, _, _, r)
+        local near = {}
+        for _, m in ipairs(FOES) do if m.alive and math.abs(m.x - x) <= r then near[#near + 1] = m end end
+        return #near, near[1] and near[1]:getName() or '', near[1] and near[1]:getTargID() or 0
+    end
+    p.vars.SQUAD_CAMP_FIGHT = 10
+    local orc = monster(72, 'Orc', 16, whm)
+    whm.x, FOES = 18, { orc }
+    check(campTarget(p, campOf(p), {}, war) == orc, 'the healer ran to 18 yalms, the monster after it (Fight radius 10): still the camp\'s')
+    war.target = orc
+    check(campTarget(p, campOf(p), {}, war) == orc, 'and one that fights it keeps it')
+    orc.x, whm.x = 21, 23
+    check(campTarget(p, campOf(p), {}, war) == nil, 'past twice the Fight radius: let go')
+    war.target, whm.x, orc.x = nil, 0, 15
+    check(campTarget(p, campOf(p), {}) == nil, 'one that stopped short of the healer at camp: not fought yet (as before)')
+    whm.x, orc.x = 9, 14
+    check(campTarget(p, campOf(p), {}) == orc, 'at the side of a member near the edge: fought')
+    whm.x = 0
+    local pet = character(30, 'Carbuncle', 1)
+    function pet:getMaster() return whm end
+    orc.target, pet.x, orc.x = pet, 16, 17
+    check(campTarget(p, campOf(p), {}) == orc, 'on a member\'s pet out there: fought')
+    orc.target = character(31, 'Stranger', 1)
+    check(campTarget(p, campOf(p), {}) == nil, 'on someone outside the party: not ours out there')
+
+    -- the camp does not go idle (campNextPull): Fight radius 20, the monster 25 yalms out on the healer
+    p.vars.SQUAD_CAMP_FIGHT = nil
+    orc.target, orc.x, whm.x, c.state, c.nextPull = whm, 25, 27, 'fighting', 0
+    check(xi.squad.campNextPull(p, war, false) == nil and c.state == 'fighting', 'a monster on the healer 25 yalms out: still a fight, no pull')
+    orc.x, whm.x = 45, 47
+    xi.squad.campNextPull(p, war, false)
+    check(c.state == 'idle', 'past the leash (40): the fight is over for the camp')
+    SquadPartyFoes, FOES = plain, {}
+end
+
+section('2026-12-16: a new pull does not call the mates off the one they fight')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p, c = world({ war, whm }, WARP)
+    local add = monster(73, 'Orc', 3, whm)
+    whm.target, pullable.target, pullable.x = add, war, 5
+    xi.squad.campPullEnd(p, pullable, 5)
+    check((p.lv.SQUAD_ATTACK_TARGET or 0) == 0, 'a character brought it, the party fights another: no order onto the new one')
+    check(p.lv.SQUAD_CAMP_FOCUS == 99, 'it is the camp\'s focus, next once that one is down')
+    whm.target, add.alive, c.state = nil, false, 'idle'
+    xi.squad.campPullEnd(p, pullable, 5)
+    check(p.lv.SQUAD_ATTACK_TARGET == 99, 'nobody fights another: everyone goes in, as before')
+    p.lv.SQUAD_ATTACK_TARGET, add.alive, whm.target = 0, true, add
+    local trust = { isAlive = function() return true end, getAnimation = function() return 0 end, setAnimation = function() end }
+    c.targetEnt = pullable
+    SQUAD_CAMPX.home(p, c, { trust }, true)
+    check(p.lv.SQUAD_ATTACK_TARGET == 99, 'a Classic mate is out: the order as before')
+    p.lv.SQUAD_ATTACK_TARGET = 0
+    SQUAD_CAMPX.home(p, c, {})
+    check(p.lv.SQUAD_ATTACK_TARGET == 99, 'a Trust puller (campTick): as before')
+    add.alive, whm.target, pullable.target = false, nil, nil
+end
+
+section('2026-12-16: the camp\'s tank holds the monster in the middle (the owner)')
+do
+    local clock, realTime, realMoving = os.time(), os.time, BotIsMoving
+    os.time = function() return clock end
+    local campSpot = assert((loadstring or load)(part('local function campSpot(', '-- (2026-12-12) tell the camp that a pull is over') ..
+        '\nreturn campSpot', '=bots.lua tank'))()
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p = world({ war, whm }, WARP)
+    local camp = campOf(p)
+    local orc = monster(74, 'Orc', 10, war)
+    local st = {}
+    war.x = 9
+    check(not xi.bots.campTankTurn(war, st, camp, orc), 'not chosen as Tank in Party roles: it follows the monster, as before')
+    for _, case in ipairs({ { 1, true }, { 19, true }, { 18, false }, { 3, false }, { 0, false }, { 47, true } }) do
+        war.vars.SQUAD_ROLE = case[1]
+        check(xi.bots.campTank(war) == case[2], 'SQUAD_ROLE ' .. case[1] .. ': tank ' .. tostring(case[2]))
+    end
+    war.vars.SQUAD_ROLE = 1
+    BotIsMoving = function() return true end
+    SPOT = nil
+    check(xi.bots.campTankTurn(war, st, camp, orc) and SPOT and SPOT.x == 0, 'Tank, the monster 10 yalms out on it: it walks to the camp spot')
+    SPOT = nil
+    check(xi.bots.campTankTurn(war, st, camp, orc) and SPOT == nil, 'one walk, not a new one every second')
+    war.x, orc.x, DID = 0.5, 6, {}
+    check(xi.bots.campTankTurn(war, st, camp, orc) and did('BotStop'), 'there, the monster on its way: it stands and waits')
+    orc.x = 2
+    check(not xi.bots.campTankTurn(war, st, camp, orc) and st.tankHome == nil, 'the monster is in: it fights')
+    orc.x = 4
+    check(not xi.bots.campTankTurn(war, st, camp, orc), 'inside the dead zone (4.5): it does not move')
+    orc.x = 8
+    check(xi.bots.campTankTurn(war, st, camp, orc), 'out of it again: back to the middle')
+    clock = clock + 4
+    check(not xi.bots.campTankTurn(war, st, camp, orc), 'the monster does not come (it casts): after 4 s it is fought where it is')
+    clock = clock + 5
+    check(not xi.bots.campTankTurn(war, st, camp, orc), 'and no new walk for a while')
+    clock = clock + 6
+    check(xi.bots.campTankTurn(war, st, camp, orc), 'then it tries again')
+    orc.target = whm
+    check(not xi.bots.campTankTurn(war, st, camp, orc) and st.tankHome == nil, 'the monster is on someone else: nothing')
+    orc.target = war
+    check(not xi.bots.campTankTurn(war, {}, nil, orc), 'no camp: nothing')
+    BotIsMoving = realMoving
+
+    function war:getZone() return nil end
+    local spot = campSpot(war, st, camp)
+    check(spot.x == 0 and spot.z == 0, 'after the fight the tank\'s camp spot is the middle')
+    war.vars.SQUAD_ROLE = 0
+    spot = campSpot(war, st, camp)
+    local r = math.sqrt(spot.x ^ 2 + spot.z ^ 2)
+    check(not spot.tank and r >= 2 and r <= 4, 'no longer the Tank: a spot of its own round the middle again')
+    check(src:find('elseif xi.bots.campTankTurn(bot, st, camp, target) then', 1, true) ~= nil, 'think lets the tank walk before it follows the monster')
+    os.time = realTime
+end
+
+section('2026-12-18: casters outside the Fight radius (Discord Tetsu "Mates disengaging combat", "Puller disengages BLM mobs")')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p, c = world({ war, whm }, WARP)
+    p.vars.SQUAD_CAMP_FIGHT = 10
+    FOES = {}
+    local blm = monster(80, 'Yagudo Theurge', 25, whm)
+    check(campTarget(p, campOf(p), {}, war) == nil, 'a caster 25 yalms out on the healer (Fight 10): not the camp\'s by itself, as before')
+    function p:isAlive() return true end
+    function p:isEngaged() return true end
+    function p:getTarget() return blm end
+    check(campTarget(p, campOf(p), {}, war) == blm, 'you fight it: your target comes first')
+    local add = monster(81, 'Orc', 3, war)
+    war.target = add
+    check(campTarget(p, campOf(p), {}, war) == blm, '... also before the one it fights')
+    blm.target = nil
+    check(campTarget(p, campOf(p), {}, war) == add, 'yours is on nobody: it keeps its own')
+    blm.target, blm.x = whm, 65
+    check(campTarget(p, campOf(p), {}, war) == add, 'yours beyond 60 yalms of camp: not that one')
+    function p:isEngaged() return false end
+    war.target, add.alive = nil, false
+
+    blm.x, blm.target, p.lv.SQUAD_CAMP_FOCUS = 25, war, 80
+    check(campTarget(p, campOf(p), {}, war) == blm, 'the camp\'s focus casting from 25 yalms at the puller: still fought')
+    p.lv.SQUAD_CAMP_FOCUS = 0
+    check(campTarget(p, campOf(p), { pullMob = 80 }, war) == blm, 'the monster it brought itself (st.pullMob): it does not drop it')
+    check(campTarget(p, campOf(p), {}, whm) == nil, 'not the focus, nor brought by this one: left alone, as before')
+    p.lv.SQUAD_CAMP_FOCUS = 80
+    c.state, c.targetEnt = 'pulling', blm
+    check(campTarget(p, campOf(p), {}, whm) == nil, 'still being pulled, short of camp: nobody runs out to it')
+    c.state, c.targetEnt = 'fighting', nil
+    blm.x = 65
+    check(campTarget(p, campOf(p), {}, war) == nil, 'beyond 60 yalms: let go')
+
+    -- campNextPull: a caster on the party 30 yalms out with Fight 10 is still a fight (at least 35 yalms)
+    local plain = SquadPartyFoes
+    SquadPartyFoes = function(_, x, _, _, r)
+        local near = {}
+        for _, m in ipairs(FOES) do if m.alive and math.abs(m.x - x) <= r then near[#near + 1] = m end end
+        return #near, near[1] and near[1]:getName() or '', near[1] and near[1]:getTargID() or 0
+    end
+    p.lv.SQUAD_CAMP_FOCUS = 0
+    blm.x, blm.target, FOES, c.state, c.nextPull = 30, whm, { blm }, 'fighting', 0
+    check(xi.squad.campNextPull(p, war, false) == nil and c.state == 'fighting', 'a caster 30 yalms out on the party (Fight 10): no new pull')
+    SquadPartyFoes, FOES, blm.alive = plain, {}, false
+end
+
+section('2026-12-18: a puller stuck on its way back fights the monster where it stands (Discord Dragus)')
+do
+    local clock, realTime = os.time(), os.time
+    os.time = function() return clock end
+    local lines, rawPrint = {}, print
+    print = function(s) lines[#lines + 1] = s end
+    local p, c, war, _, st = out()
+    pullable.target, war.x, pullable.x = war, 70, 72
+    check(turn(p, war, st) and st.pull.phase == 'back', '(on its way back)')
+    for _ = 1, 7 do
+        clock = clock + 1
+        turn(p, war, st)
+    end
+    check(st.pull ~= nil, '7 s on one spot: still on its way')
+    clock = clock + 1
+    check(not turn(p, war, st) and st.pull == nil and st.pullHere == 99 and st.pullMob == 99, '8 s: the drag is given up')
+    check(c.state ~= 'pulling' and has(lines[#lines], 'stuck on its way back'), 'the pull is over, and the log says where')
+    check(campTarget(p, campOf(p), st, war) == pullable, '72 yalms from camp: it fights it there all the same')
+    check(campTarget(p, campOf(p), {}, character(WHMB, 'Whm', WHM)) == nil, 'the others do not run 72 yalms out for it')
+    os.time, print = realTime, rawPrint
+    pullable.target = nil
+
+    -- the way out: a new plan at 8 s walks it at once (BotFollow), also when it stands next to the monster
+    check(src:find('BotStop(bot:getID())\n        BotFollow(bot:getID(), mob, 2)', 1, true) ~= nil, 'the replan walks it again itself')
 end
 end
 

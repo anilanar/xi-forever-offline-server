@@ -77,7 +77,7 @@ CAMP_FIGHT = 20
 nearCamp = function() return true end
 campTarget = function() return nil end
 local card = { nil, nil } -- (the mate's card and its owner: xi.v2.member.cardOf)
-xi = { objType = { MOB = 2 }, bots = {}, squad = {}, v2 = { member = { cardOf = function() return card[1], card[2] end } } }
+xi = { objType = { MOB = 2 }, bots = {}, squad = {}, v2 = { member = { cardOf = function() return card[1], card[2] end }, party = { alliancesOn = function() return false end } } }
 assert(loadstring(cut('xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE', '-- (2026-12-06, parity audit gap 5) its gambit engine holds', 'the two choices')))()
 local pick = cut('        local target = xi.bots.orderedTarget(leader)', '        -- (2026-12-06, parity audit) the squad\'s skillchain wait', 'the tick')
 local choose = assert(loadstring('return function(bot, leader, camp, st)\n' .. pick .. '\nreturn target\nend'))()

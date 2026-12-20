@@ -103,6 +103,17 @@ TEST_CASE("F21 an add: eligible, reserved, backed off", "[squad][f21]")
     c.backedOff = true;
     CHECK_FALSE(at::Eligible(c));
 
+    // the camp puller's monster: the fight (Jaymz), also when the player hit the wrong one while the puller brings it; an add
+    // when the camp fights another and nobody else is on it (tealeah); any other monster never because of this
+    CHECK(at::FocusIsFight(true, false, false, true));
+    CHECK(at::FocusIsFight(true, true, true, true));
+    CHECK_FALSE(at::FocusIsFight(true, true, false, true));
+    CHECK_FALSE(at::FocusIsFight(false, false, true, true));
+
+    // A target switch does not make the pull an add for a damage, debuff or mixed rule.
+    CHECK(at::FocusIsFight(true, true, false, false));
+    CHECK_FALSE(at::FocusIsFight(false, true, false, false));
+
     // one caster at a time; a hold runs out; your own hold is not "another's"
     CHECK(at::ReservedByOther(7, 108, 9, 100));
     CHECK_FALSE(at::ReservedByOther(7, 108, 7, 100));

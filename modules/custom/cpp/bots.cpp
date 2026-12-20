@@ -16,6 +16,8 @@
   Lua API (global functions, used by modules/custom/lua/bots.lua):
     BotCreate(name, race, face, job, nation, zone, x, y, z) -> charId or 0, message
     BotLogin(charId) -> true/false, message          BotLogout(charId)
+    BotRename(charId, name) -> true/false, message    (only while logged out)
+    BotNameTaken(name) -> true when any character has it (a failed query counts as taken)
     BotIsBot(charId) -> bool                          BotList() -> { charId = { name, online, zone } }
     BotMoveTo(charId, x, y, z) -> bool                BotFollow(charId, entity, distance)   BotStop(charId)
     BotIsMoving(charId) -> bool
@@ -24,7 +26,9 @@
     BotShoot(charId, target) (a ranged attack, /shoot)
     BotChat(charId, kind, text)  kind: 0 say, 1 shout, 4 party
     BotAnswerInvite(charId, accept)                   BotLeaveParty(charId)
-    BotInvite(charId, playerEntity) (the bot invites you)  BotMakeLeader(charId, name)
+    BotInvite(charId, playerEntity[, "alliance"]) (the bot invites you)  BotMakeLeader(charId, name)
+    BotAllianceJoin(leaderBotId, playerId) -> ok, reason (its party joins the player's alliance)  BotAllianceLeave(leaderBotId)
+    BotAllianceBreakup(playerId) (the alliance the player leads ends, as /acmd breakup)
     BotMoveItem(charId, from, slot, to[, qty]) -> ok, reason
     BotLot(charId, slot) -> ok, reason                BotPass(charId, slot) -> bool
     BotUseItem(charId, bag, slot) -> ok, reason       BotCollectReturns(charId, max) -> { { id, qty } }
@@ -34,6 +38,8 @@
 */
 
 #include "bot_navigation.h"
+#include "bot_pearl_trade.h"
+#include "bot_search_invite.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -42,6 +48,8 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
+#include "map/ai/helpers/squad_alliance_on.h"
+#include "map/alliance.h"
 #include "map/autotranslate.h"
 #include "map/ai/states/item_state.h"
 #include "map/ai/states/magic_state.h"
@@ -53,6 +61,7 @@
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
+#include "map/ximesh/ximesh.h"
 #include "map/packets/basic.h"
 #include "map/packets/c2s/0x00a_login.h"
 #include "map/packets/c2s/0x011_zone_transition.h"
@@ -60,6 +69,10 @@
 #include "map/packets/c2s/0x01a_action.h"
 #include "map/packets/c2s/0x032_trade_req.h"
 #include "map/packets/c2s/0x033_trade_res.h"
+#include "map/packets/c2s/0x034_trade_list.h"
+#include "map/packets/s2c/0x023_item_trade_list.h"
+#include "map/utils/jailutils.h"
+#include "map/utils/hardcoreutils.h"
 #include "map/packets/c2s/0x036_item_transfer.h"
 #include "map/packets/s2c/0x022_item_trade_res.h"
 #include "map/items/transactions/player_trade.h"
@@ -158,6 +171,7 @@ struct Bot
     bool                        followReserved = false;
     int                         followSlot = -1;
     bool                        followNarrow = false;
+    bool                        followRows = false; // (alliances) its place is in the rows of a large following
     position_t                  followGoal{};
     timer::time_point           followNarrowUntil{};
     bool                        combatReserved = false;
@@ -175,6 +189,8 @@ struct Bot
     bool                        standWaitLogged = false;
     float                       moveCounter = 0.0f;
     timer::time_point           retryAt = {};
+    uint32                      pearlRecipient = 0;
+    timer::time_point           pearlInvite    = {};
 };
 
 // Never freed on purpose: at server exit the zones are gone before static objects are destroyed, and a bot
@@ -201,7 +217,7 @@ Scheduler::Token* g_moveTimer = nullptr;
 
 // (2026-11-21) gifts: a real player can trade items to a bot player. The bot has no game client to open the trade
 // window or press OK, so the module does both: it opens the trade a moment after the request, and accepts when the
-// player presses OK. A bot never puts anything in, so it only ever receives.
+// player presses OK. Bot-initiated pearl trades use answerPearlTrade separately.
 struct GiftTrade
 {
     uint32            bot;
@@ -238,6 +254,39 @@ auto botOf(uint32 charId) -> Bot*
 auto charOf(Bot* b) -> CCharEntity*
 {
     return (b && b->session) ? b->session->PChar.get() : nullptr;
+}
+
+// /sea carries only the low 20 bits. Resolve an online bot before the party
+// mode check, even if Hardcore runs first. Never redirect a live player.
+auto resolveSearchInvite(MapSession* session, CCharEntity* PChar, GP_CLI_COMMAND_GROUP_SOLICIT_REQ& invite) -> bool
+{
+    if (invite.UniqueNo >= 0x100000 || botOf(invite.UniqueNo) || zoneutils::GetChar(invite.UniqueNo))
+    {
+        return true;
+    }
+
+    // All current bot IDs share the same high four bits. Only a registered,
+    // online bot in that range can be the expanded target.
+    constexpr uint32 searchMask = 0xFFFFF;
+    static_assert((BotCharBase & ~searchMask) == ((BotCharEnd - 1) & ~searchMask));
+    const uint32 fullId = (BotCharBase & ~searchMask) | invite.UniqueNo;
+    const auto*  target = botOf(fullId);
+    if (fullId < BotCharBase || !target || !target->online)
+    {
+        return true;
+    }
+
+    auto resolved     = invite;
+    resolved.UniqueNo = fullId;
+    resolved.ActIndex = 0;
+    if (!resolved.validate(session, PChar).valid())
+    {
+        return false;
+    }
+
+    invite = resolved;
+    ShowInfoFmt("[bots] {}'s invite from the search list goes to {}", PChar->getName(), target->name);
+    return true;
 }
 
 // Any real player's scheduler (some packet handlers need PSession->scheduler)
@@ -285,6 +334,293 @@ auto inject(Bot* b, T& pkt) -> bool
     }
 
     pkt.process(b->session.get(), PChar);
+    return true;
+}
+
+// A bot invites a player for its own shell. Never treat a return offer as a gift.
+auto pearlFor(CCharEntity* character, uint32 shellId) -> CItemLinkshell*
+{
+    auto* inventory = character->getStorage(xi::Container::Inventory);
+    for (uint8 slot = 1; slot <= inventory->GetSize(); ++slot)
+    {
+        auto* pearl = dynamic_cast<CItemLinkshell*>(inventory->GetItem(slot));
+        if (pearl && pearl->GetLSID() == shellId && pearl->GetLSType() != LSTYPE_BROKEN)
+        {
+            return pearl;
+        }
+    }
+
+    return nullptr;
+}
+
+auto readyForPearl(CCharEntity* character) -> bool
+{
+    return character->loc.zone && character->status != xi::Status::Disappear && !character->requestedZoneChange &&
+           !character->isDead() && !character->isInEvent() && !character->m_PMonstrosity && !character->m_moghouseID &&
+           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !jailutils::InPrison(character) &&
+           character->PAI && !character->PAI->IsEngaged();
+}
+
+auto canBringPearl(CCharEntity* bot, CCharEntity* player, uint32 shellId) -> bool
+{
+    if (!bot || !player || !shellId || botOf(player->id) || bot->PParty || !readyForPearl(bot) || !readyForPearl(player) ||
+        hardcoreutils::isBotPlayer(player) || !hardcoreutils::isBotPlayer(bot) || hardcoreutils::squadMateOwnerId(bot) != 0 ||
+        charutils::IsAidBlocked(bot, player) || bot->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0 ||
+        player->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return false;
+    }
+
+    auto* pearl = bot->getLinkshell(SLOT_LINK2);
+    return pearl && pearl->getID() == ITEMID::LINKPEARL && pearl->GetLSType() == LSTYPE_LINKPEARL &&
+           pearl->GetLSID() == shellId && !pearlFor(player, shellId);
+}
+
+// Only a matching bot-initiated request can be polled or cancelled. A later player gift is independent.
+auto tradePearl(uint32 botId, uint32 playerId, uint32 shellId, const std::string& action) -> std::string
+{
+    auto* entry  = botOf(botId);
+    auto* bot    = charOf(entry);
+    auto* player = zoneutils::GetChar(playerId);
+    if (!bot || !entry || !entry->online || entry->zoning)
+    {
+        return "away";
+    }
+
+    const bool ours = bot->TradePending.initiator && bot->TradePending.entity.UniqueNo == playerId &&
+                      entry->pearlRecipient == playerId && entry->pearlInvite == bot->TradePending.invitedAt;
+    if (action == "cancel")
+    {
+        if (ours)
+        {
+            PlayerTradeTransaction::cancel(bot);
+            // Before Start the departing player may have cleared its half already. The stock
+            // cancel cannot find that partner. Release only this exact orphaned invitation.
+            if (bot->TradePending.initiator && bot->TradePending.entity.UniqueNo == playerId &&
+                bot->TradePending.invitedAt == entry->pearlInvite && entry->pearlRecipient == playerId &&
+                !bot->activePlayerTradeTransaction() && !bot->tradePartner())
+            {
+                bot->TradePending.clean();
+            }
+        }
+
+        return "closed";
+    }
+
+    if (action == "return")
+    {
+        if (readyForPearl(bot) && !bot->PParty && !bot->tradePartner() && !bot->activePlayerTradeTransaction())
+        {
+            return "ready";
+        }
+
+        return "busy";
+    }
+
+    if (!player || !shellId)
+    {
+        return "away";
+    }
+
+    if (pearlFor(player, shellId))
+    {
+        return "owned";
+    }
+
+    if (player->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return "full";
+    }
+
+    if (!canBringPearl(bot, player, shellId))
+    {
+        return "busy";
+    }
+
+    if (action == "wait")
+    {
+        if (ours && bot->tradePartner() == player && bot->loc.zone == player->loc.zone && distance(bot->loc.p, player->loc.p) <= 6.0f)
+        {
+            return "open";
+        }
+
+        return "closed";
+    }
+
+    if (bot->tradePartner() || player->tradePartner() || bot->activePlayerTradeTransaction() || player->activePlayerTradeTransaction())
+    {
+        return "busy";
+    }
+
+    if (action == "check")
+    {
+        return "ready";
+    }
+
+    if (action != "invite" || bot->loc.zone != player->loc.zone || distance(bot->loc.p, player->loc.p) > 6.0f)
+    {
+        return "away";
+    }
+
+    GP_CLI_COMMAND_TRADE_REQ request{};
+    request.UniqueNo = player->id;
+    request.ActIndex = player->targid;
+    if (inject(entry, request) && bot->tradePartner() == player && bot->TradePending.initiator)
+    {
+        entry->pearlRecipient = playerId;
+        entry->pearlInvite    = bot->TradePending.invitedAt;
+        return "open";
+    }
+
+    return "busy";
+}
+
+// The ordinary request and trade responses run through the same handlers as a player's. Preview the
+// bot's own pearl on Start. Create the loose copy only within Make, so a timeout, disconnect or refused
+// invitation never leaves a spare item in either bag. The worn pearl never leaves its equipment slot.
+void answerPearlTrade(MapSession* session, CCharEntity* player, CCharEntity* bot, const GP_CLI_COMMAND_TRADE_RES* response)
+{
+    const auto kind = static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(response->Kind);
+    if (kind != GP_CLI_COMMAND_TRADE_RES_KIND::Start && kind != GP_CLI_COMMAND_TRADE_RES_KIND::Make)
+    {
+        response->process(session, player);
+        return;
+    }
+
+    const auto requested = ::lua["BotRequestedPearl"].get<sol::optional<sol::protected_function>>();
+    if (!requested || !requested->valid())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto result = (*requested)(CLuaBaseEntity(bot), CLuaBaseEntity(player), false);
+    if (!result.valid() || result.get_type() != sol::type::number)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    const auto shellId = result.get<uint32>();
+    if (!canBringPearl(bot, player, shellId) || bot->loc.zone != player->loc.zone || distance(bot->loc.p, player->loc.p) > 6.0f)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto* source = bot->getLinkshell(SLOT_LINK2);
+    if (kind == GP_CLI_COMMAND_TRADE_RES_KIND::Start)
+    {
+        if (!player->activePlayerTradeTransaction())
+        {
+            response->process(session, player);
+            if (player->activePlayerTradeTransaction())
+            {
+                player->pushPacket<GP_SERV_COMMAND_ITEM_TRADE_LIST>(source, 1, 1);
+            }
+        }
+
+        return;
+    }
+
+    auto* transaction = player->activePlayerTradeTransaction();
+    if (!transaction || !transaction->offered(player).empty() || !transaction->offered(bot).empty())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    auto       copy = ItemClaimTransaction::start(bot);
+    const auto slot = copy->give(xi::Container::Inventory, xi::items::clone(*source), Silence::Yes);
+    if (!slot)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    GP_CLI_COMMAND_TRADE_LIST offer{};
+    offer.ItemNum    = 1;
+    offer.ItemNo     = ITEMID::LINKPEARL;
+    offer.ItemIndex  = *slot;
+    offer.TradeIndex = 1;
+    if (!inject(botOf(bot->id), offer))
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    const auto listed = transaction->offered(bot);
+    if (listed.size() != 1 || listed.front().transactionSlot != 1 || listed.front().itemId != ITEMID::LINKPEARL ||
+        listed.front().qty != 1 || !transaction->offered(player).empty())
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return;
+    }
+
+    transaction->accept(bot);
+    response->process(session, player);
+    if (!pearlFor(player, shellId))
+    {
+        return; // The stock trade refused the transfer. The loose copy rolls back with its claim.
+    }
+
+    if (copy->commit())
+    {
+        auto confirmed = (*requested)(CLuaBaseEntity(bot), CLuaBaseEntity(player), true);
+        if (!confirmed.valid())
+        {
+            sol::error err = confirmed;
+            ShowErrorFmt("[bots] Linkpearl delivered, membership update failed: {}", err.what());
+        }
+        else if (confirmed.get_type() != sol::type::number || confirmed.get<uint32>() != shellId)
+        {
+            ShowErrorFmt("[bots] Linkpearl {} delivered to {}, missing confirmation", shellId, player->id);
+        }
+    }
+}
+
+// Identify the specific invitation, including its time. Neither a subsequent trade between the
+// same characters nor a player-initiated gift qualifies for this exception.
+auto handlePearlResponse(MapSession* session, CCharEntity* player, CBasicPacket& packet) -> bool
+{
+    const auto type = packet.getType();
+    if ((type != 0x033 && type != 0x034) || player->TradePending.initiator || hardcoreutils::isBotPlayer(player))
+    {
+        return false;
+    }
+
+    auto* bot = player->tradePartner();
+    if (!bot)
+    {
+        return false;
+    }
+
+    auto* entry = botOf(bot->id);
+    if (!entry || !bot->TradePending.initiator || entry->pearlRecipient != player->id ||
+        entry->pearlInvite != bot->TradePending.invitedAt || entry->pearlInvite != player->TradePending.invitedAt)
+    {
+        return false;
+    }
+
+    if (!entry->online || entry->zoning || charOf(entry) != bot)
+    {
+        PlayerTradeTransaction::cancel(bot);
+        return true;
+    }
+
+    if (type == 0x034)
+    {
+        // A positive quantity includes gil in slot zero. Cancel before the stock handler can
+        // stage the first offer. Clearing a slot cannot turn the cancelled exchange back on.
+        if (packet.as<GP_CLI_COMMAND_TRADE_LIST>()->ItemNum > 0)
+        {
+            PlayerTradeTransaction::cancel(bot);
+        }
+
+        return true;
+    }
+
+    answerPearlTrade(session, player, bot, packet.as<GP_CLI_COMMAND_TRADE_RES>());
     return true;
 }
 
@@ -450,6 +786,35 @@ bool enhancedMovementFor(CCharEntity* character)
     return watched;
 }
 
+// (2026-12-19) a character off the walking map, near enough to step straight back onto it at `ground` (its nearest
+// point): at most stepOnReach away sideways, 1.5 up or down, and no wall in between (the zone's collision mesh, at
+// chest height as in line of sight checks).
+constexpr float stepOnReach = 2.5f; // (the reach of the navmesh's own start search, DetourNavMesh polyPickExt)
+
+auto canStepOnto(CZone* PZone, const position_t& at, const position_t& ground) -> bool
+{
+    if (!PZone || botnav::horizontalDistanceSquared(at, ground) > stepOnReach * stepOnReach || std::abs(at.y - ground.y) > 1.5f)
+    {
+        return false;
+    }
+
+    constexpr float chest = 2.0f;
+    return !PZone->xiMesh()->rayIntersect(Vector3{ at.x, at.y - chest, at.z }, Vector3{ ground.x, ground.y - chest, ground.z });
+}
+
+// (2026-12-19) is it standing off the walking map (more than a step's tolerance from the ground under it)?
+auto offWalkingMap(NavMesh* nav, const position_t& at, position_t& ground) -> bool
+{
+    const auto nearest = nav->findClosestValidPoint(at);
+    if (!nearest)
+    {
+        return false;
+    }
+
+    ground = *nearest;
+    return botnav::horizontalDistanceSquared(at, ground) > 0.15f * 0.15f || std::abs(at.y - ground.y) > 1.5f;
+}
+
 auto legacyPlanPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
 {
     std::vector<position_t> out;
@@ -512,6 +877,13 @@ auto legacyPlanPath(CCharEntity* PChar, const position_t& goal) -> std::vector<p
     return out;
 }
 
+// (2026-12-19, Discord Dexee: a squad mate stayed "Springfielda") a deleted character (accid 0) keeps its row and its name, and does not
+// hold that name: it is renamed to _<charid>, as at the character creation (login_helpers.cpp characterCreationError).
+void freeDeletedName(const std::string& name)
+{
+    db::preparedStmt("UPDATE chars SET charname = CONCAT('_', charid) WHERE charname = ? AND accid = 0", name);
+}
+
 auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<position_t>
 {
     if (!enhancedMovementFor(PChar))
@@ -531,8 +903,12 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     position_t end = goal;
     const auto groundStart = nav->findClosestValidPoint(start);
     const auto groundEnd = nav->findClosestValidPoint(end);
-    if (!groundStart || !groundEnd ||
-        botnav::horizontalDistanceSquared(start, *groundStart) > 0.75f * 0.75f || std::abs(start.y - groundStart->y) > 1.5f ||
+    // (2026-12-19) a member standing a little off the walking map (by a wall, or set down there by a warp or a call)
+    // never walked again: the start was refused. Within stepOnReach of the ground, with no wall in between, the plan
+    // starts there and the first leg steps back onto it (stepMovement walks that leg straight).
+    const bool startOk = groundStart && std::abs(start.y - groundStart->y) <= 1.5f &&
+                         (botnav::horizontalDistanceSquared(start, *groundStart) <= 0.75f * 0.75f || canStepOnto(PChar->loc.zone, start, *groundStart));
+    if (!startOk || !groundEnd ||
         botnav::horizontalDistanceSquared(end, *groundEnd) > 0.75f * 0.75f || std::abs(end.y - groundEnd->y) > 2.0f)
     {
         return out;
@@ -554,7 +930,9 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     return out;
 }
 
-auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
+// (2026-12-19, Discord Yurial, Hexblood: New tanks ran away from Trick Attack) players: count real players too. A new spot keeps clear of
+// them; a spot it already has is not given up because a player steps up to it (to stand behind it for Trick Attack).
+auto combatOccupants(CCharEntity* PChar, bool players = true) -> std::vector<position_t>
 {
     std::vector<position_t> occupied;
     // The zone/instance already owns this list. Do not scan the global bot
@@ -566,6 +944,10 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
             return;
         }
         Bot* otherBot = botOf(other->id);
+        if (!otherBot && !players)
+        {
+            return;
+        }
         if (!otherBot || otherBot->path.empty())
         {
             occupied.push_back(other->loc.p);
@@ -602,8 +984,11 @@ auto combatOccupants(CCharEntity* PChar) -> std::vector<position_t>
 }
 
 // Explicit ability/camp destinations use the same claims as normal following.
-// A nearby alternative must still be walkable, reachable and unoccupied.
-bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted)
+// A nearby alternative must still be walkable and reachable; the room to others is a wish (botnav::Gaps).
+// besidePlayers: the place is meant to be close to a player (the Trick Attack partner spot), so players do not push it aside.
+// exactGap: (2026-12-19) this very point with this room to others, or nothing: refused, what it was doing goes on (the caller has another
+// point: the arc behind the monster, bots.lua behindTurn).
+bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& wanted, bool besidePlayers = false, std::optional<float> exactGap = std::nullopt)
 {
     if (!enhancedMovementFor(PChar))
     {
@@ -617,22 +1002,27 @@ bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& want
         return !b->path.empty();
     }
     // Camp/ability callers often repeat an unchanged destination every second.
-    // Keep the existing route/arrival if its claim is still free.
+    // Keep the existing route/arrival, also when somebody stepped close to it since (2026-12-19).
     if (b->combatReserved && b->combatManual && distance(b->combatGoal, wanted) <= 0.15f &&
-        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f) &&
-        botnav::separated(b->combatGoal, combatOccupants(PChar)))
+        (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f))
     {
         b->combatExpires = timer::now() + std::chrono::seconds(5);
         return true;
     }
-    const auto occupied = combatOccupants(PChar);
+    const auto occupied = combatOccupants(PChar, !besidePlayers);
     auto* nav = PChar->loc.zone->navMesh();
-    const auto accept = [&](position_t& candidate)
+    std::vector<position_t> noWay; // (no route there: not planned again with less room)
+    const auto accept = [&](position_t& candidate, const float gap, bool& crowded)
     {
         auto ground = nav ? nav->findClosestValidPoint(candidate) : std::nullopt;
         if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
-            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied))
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, noWay, 0.01f))
         {
+            return false;
+        }
+        if (!botnav::separated(*ground, occupied, gap))
+        {
+            crowded = true;
             return false;
         }
         candidate = *ground;
@@ -644,14 +1034,29 @@ bool reserveCombatDestination(Bot* b, CCharEntity* PChar, const position_t& want
         auto path = planPath(PChar, candidate);
         if (path.empty() || distance(path.back(), candidate) > 0.1f)
         {
+            noWay.push_back(candidate);
             return false;
         }
         b->path = std::move(path);
         b->pathIdx = 0;
         return true;
     };
-    const float angle = std::atan2(PChar->loc.p.z - wanted.z, PChar->loc.p.x - wanted.x);
-    auto selected = botnav::chooseCombatPosition(wanted, 0.0f, angle, 0.8f, accept);
+    std::optional<position_t> selected;
+    if (exactGap)
+    {
+        position_t exact   = wanted;
+        bool       crowded = false;
+        if (!accept(exact, *exactGap, crowded))
+        {
+            return false;
+        }
+        selected = exact;
+    }
+    else
+    {
+        const float angle = std::atan2(PChar->loc.p.z - wanted.z, PChar->loc.p.x - wanted.x);
+        selected          = botnav::chooseSpacedPosition(wanted, 0.0f, angle, 0.8f, accept);
+    }
     b->followId = 0;
     b->followReserved = false;
     b->followSlot = -1;
@@ -679,13 +1084,15 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         b->pathIdx = 0;
         return;
     }
-    const auto occupied = combatOccupants(PChar);
+    // the spot it has: it keeps it while the monster stands, whoever steps close (2026-12-19); when the monster moves, it goes along
+    // unless another bot is in the way. A new one keeps clear of players too (combatOccupants)
+    auto       occupied = combatOccupants(PChar, false);
     position_t held = target->loc.p;
     held.x += b->combatOffset.x;
     held.y += b->combatOffset.y;
     held.z += b->combatOffset.z;
     if (b->combatReserved && !b->combatManual && std::abs(b->combatDistance - b->followDist) < 0.1f &&
-        distance(held, b->combatGoal) <= 0.15f && botnav::separated(b->combatGoal, occupied) &&
+        distance(held, b->combatGoal) <= 0.15f &&
         (!b->path.empty() || distance(PChar->loc.p, b->combatGoal) <= 0.15f))
     {
         return; // stationary target and a valid route/arrival: no navmesh search
@@ -696,7 +1103,8 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     const bool melee = b->followDist < 5.0f;
     const float maxRadius = melee ? std::max(1.8f, PChar->GetMeleeRange(target) - 0.4f) : b->followDist + 0.8f;
     const float radius = melee ? std::clamp(std::max(b->followDist, target->modelHitboxSize + 0.8f), 1.8f, maxRadius) : b->followDist;
-    const auto accept = [&](position_t& candidate)
+    std::vector<position_t> noWay; // (no route there: not planned again with less room)
+    const auto accept = [&](position_t& candidate, const float gap, bool& crowded)
     {
         if (!nav)
         {
@@ -704,9 +1112,14 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         }
         auto ground = nav->findClosestValidPoint(candidate);
         if (!ground || botnav::horizontalDistanceSquared(candidate, *ground) > 0.35f * 0.35f ||
-            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, occupied) ||
+            std::abs(candidate.y - ground->y) > 2.0f || !botnav::separated(*ground, noWay, 0.01f) ||
             (melee && distance(*ground, target->loc.p) > maxRadius))
         {
+            return false;
+        }
+        if (!botnav::separated(*ground, occupied, gap))
+        {
+            crowded = true;
             return false;
         }
         candidate = *ground;
@@ -718,6 +1131,7 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
         auto path = planPath(PChar, candidate);
         if (path.empty() || distance(path.back(), candidate) > 0.1f)
         {
+            noWay.push_back(candidate);
             return false; // a partial path is not a reachable combat slot
         }
         b->path = std::move(path);
@@ -730,11 +1144,13 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     candidate.y += b->combatOffset.y;
     candidate.z += b->combatOffset.z;
     // Keep a valid reservation rather than choosing a fresh side every turn.
-    bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate);
+    bool crowded = false;
+    bool found = b->combatReserved && std::abs(b->combatDistance - b->followDist) < 0.1f && accept(candidate, botnav::KeepGap, crowded);
     if (!found)
     {
+        occupied = combatOccupants(PChar); // (accept reads it)
         const float angle = std::atan2(PChar->loc.p.z - target->loc.p.z, PChar->loc.p.x - target->loc.p.x);
-        if (auto chosen = botnav::chooseCombatPosition(target->loc.p, radius, angle, maxRadius, accept))
+        if (auto chosen = botnav::chooseSpacedPosition(target->loc.p, radius, angle, maxRadius, accept))
         {
             candidate = *chosen;
             found = true;
@@ -751,7 +1167,7 @@ void reserveCombatPosition(Bot* b, CCharEntity* PChar, CBattleEntity* target)
     }
     else
     {
-        b->path.clear(); // crowded corridor: wait, never fall back to an occupied slot
+        b->path.clear(); // nowhere to stand or no way there: wait
 
         // (2026-12-13, Discord Jaymz: a puller stood still on its way to a monster) still far from it, the exact spot does not
         // matter yet: towards the walkable ground nearest to it, by the same strict route. Closer than this, or already at the
@@ -796,22 +1212,35 @@ void reserveFollowPosition(Bot* b, CCharEntity* character, CCharEntity* leader)
     state.lastSeen = now;
     const auto occupied = combatOccupants(character);
     std::vector<int> taken;
+    int following = 1; // (this bot, and every other one that follows this leader now)
     character->loc.zone->ForEachCharInstance(character, [&](CCharEntity* other)
     {
         Bot* follower = botOf(other->id);
-        if (follower && follower != b && follower->online && !follower->zoning && !other->isDead() &&
-            follower->followReserved && follower->followId == leader->id)
+        if (follower && follower != b && follower->online && !follower->zoning && !other->isDead() && follower->followId == leader->id)
         {
-            taken.push_back(follower->followSlot);
+            ++following;
+            if (follower->followReserved)
+            {
+                taken.push_back(follower->followSlot);
+            }
         }
     });
     auto* nav = character->loc.zone->navMesh();
-    const auto trySlot = [&](int slot, bool narrow)
+    // (alliances, 2026-12-14) rows: more than FollowRowsAbove follow and the leader stands still. Otherwise as before.
+    const auto trySlotIn = [&](int slot, bool narrow, bool rows)
     {
         if (std::find(taken.begin(), taken.end(), slot) != taken.end()) return false;
-        position_t candidate = botnav::followPosition(state.trail, slot, narrow, b->followDist);
+        const position_t candidate = [&]
+        {
+            if (rows)
+            {
+                return botnav::followRowPosition(state.trail, slot, b->followDist);
+            }
+
+            return botnav::followPosition(state.trail, slot, narrow, b->followDist);
+        }();
         // Reuse an unchanged destination and route. Facing in place never moves the trail.
-        if (b->followReserved && slot == b->followSlot && narrow == b->followNarrow &&
+        if (b->followReserved && slot == b->followSlot && narrow == b->followNarrow && rows == b->followRows &&
             distance(candidate, b->followGoal) <= 0.6f && botnav::separated(b->followGoal, occupied, 1.5f) &&
             (!b->path.empty() || distance(character->loc.p, b->followGoal) <= 0.3f)) return true;
         auto ground = nav ? nav->findClosestValidPoint(candidate) : std::nullopt;
@@ -828,10 +1257,27 @@ void reserveFollowPosition(Bot* b, CCharEntity* character, CCharEntity* leader)
         if (narrow && (!b->followReserved || !b->followNarrow)) b->followNarrowUntil = now + std::chrono::seconds(3);
         b->followSlot = slot;
         b->followNarrow = narrow;
+        b->followRows = rows;
         b->followGoal = *ground;
         b->followReserved = true;
         return true;
     };
+    const auto trySlot = [&](int slot, bool narrow)
+    {
+        return trySlotIn(slot, narrow, false);
+    };
+    constexpr int FollowSlots = 18;
+    // (2026-12-15) rows only with alliances switched on: off, the line of before them
+    if (botnav::FollowInRows(following, now - state.lastMovement > std::chrono::seconds(1), squad::alliance::SwitchedOn()))
+    {
+        if (b->followSlot >= 0 && b->followRows && trySlotIn(b->followSlot, false, true)) return;
+        for (int slot = 0; slot < FollowSlots; ++slot)
+        {
+            if (b->followRows && slot == b->followSlot) continue;
+            if (trySlotIn(slot, false, true)) return;
+        }
+        // (no free place in the rows here: the line, as before)
+    }
     const bool keepNarrow = b->followNarrow &&
         (now - state.lastMovement > std::chrono::seconds(1) || now < b->followNarrowUntil);
     if (b->followSlot >= 0)
@@ -844,7 +1290,11 @@ void reserveFollowPosition(Bot* b, CCharEntity* character, CCharEntity* leader)
             return;
         }
     }
-    for (int slot = 0; slot < 12; ++slot)
+    // (alliances, 2026-12-13) a place behind the player for each of the 17 members of an alliance: with 12, five of them
+    // found no free place, stood still, and were only brought along by the catch-up rule. (2026-12-14) 12 with alliances
+    // switched off, as before them
+    const int lineSlots = botnav::FollowLineSlots(squad::alliance::SwitchedOn());
+    for (int slot = 0; slot < lineSlots; ++slot)
     {
         if (slot == b->followSlot) continue;
         if (trySlot(slot, false) || trySlot(slot, true)) return;
@@ -980,9 +1430,24 @@ void stepMovement(Bot* b, float dt)
         if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav](const position_t& from, const position_t& to, position_t& result)
             { return nav->moveAlongSurface(from, to, result); })))
         {
-            b->path.clear();
-            b->followRepath = timer::now() + std::chrono::milliseconds(1000);
-            break;
+            // (2026-12-19) off the walking map (planPath allowed the start, canStepOnto), it walks straight back onto
+            // the nearest ground first: the ground check slid every step to the map's edge and refused it, so a member
+            // by a wall never moved again. The path's own first point may lie further in (the corridor keeps clear of walls).
+            position_t ground{};
+            if (!nav || b->pathIdx != 0 || !offWalkingMap(nav, pos, ground) || !canStepOnto(PChar->loc.zone, pos, ground))
+            {
+                b->path.clear();
+                b->followRepath = timer::now() + std::chrono::milliseconds(1000);
+                break;
+            }
+
+            if (botnav::horizontalDistanceSquared(next, ground) > 0.15f * 0.15f || std::abs(next.y - ground.y) > 0.5f)
+            {
+                b->path.insert(b->path.begin(), ground); // (next is a reference into the path: the loop reads it again)
+                continue;
+            }
+
+            checked = wanted;
         }
         pos = checked;
         budget -= step;
@@ -1108,6 +1573,16 @@ auto zoneIn(Bot* b) -> bool
     b->lastStep = timer::now();
     b->path.clear();
     drainPackets(b);
+
+    // (2026-12-15, Discord jamiehavok and Jaymz: "my squadmates all have ?s by their name") a bot character is new, so it
+    // carried the New Adventurer "?" for its first hours of play time; bot players and squad mates' bodies never wear it
+    if (b->online && !PChar->playerConfig.NewAdventurerOffFlg)
+    {
+        PChar->playerConfig.NewAdventurerOffFlg = true;
+        PChar->updatemask |= UPDATE_HP;
+        charutils::SavePlayerSettings(PChar);
+    }
+
     return b->online;
 }
 
@@ -1935,6 +2410,7 @@ class BotsModule : public CPPModule
                                    return { 0, "name must be 3-15 letters, starting with a capital" };
                                }
 
+                               freeDeletedName(name);
                                auto taken = db::preparedStmt("SELECT charid, accid FROM chars WHERE charname = ? LIMIT 1", name);
                                if (taken && taken->rowsCount() > 0 && taken->next())
                                {
@@ -2044,6 +2520,71 @@ class BotsModule : public CPPModule
                                {
                                    logout(b);
                                }
+                           });
+
+        // (2026-12-15, Discord Munro; Hurami: a squad mate's rename goes through to its body) a bot's character takes a
+        // new name while it is logged out. The name must be free among all characters (a player's too).
+        // (2026-12-16) Friend list rows keep a copy of the name they show (accounts_friends.name, read by xi_profile when a
+        // client loads its list): every row of its account (a bot account has this one character) takes the new name in the
+        // same step, or none does.
+        ::lua.set_function("BotRename",
+                           [](uint32 charId, const std::string& name) -> std::tuple<bool, std::string>
+                           {
+                               Bot* b = botOf(charId);
+                               if (!b)
+                               {
+                                   return { false, "not a bot" };
+                               }
+
+                               if (b->online || b->zoning)
+                               {
+                                   return { false, "it is online" };
+                               }
+
+                               if (!validName(name))
+                               {
+                                   return { false, "name must be 3-15 letters, starting with a capital" };
+                               }
+
+                               freeDeletedName(name);
+                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND charid <> ? LIMIT 1", name, charId);
+                               if (taken && taken->rowsCount() > 0)
+                               {
+                                   return { false, "that name is taken" };
+                               }
+
+                               const std::string oldName = b->name;
+                               // clang-format off
+                               const auto renamed = db::transaction([&]()
+                               {
+                                   if (!db::preparedStmt("UPDATE chars SET charname = ? WHERE charid = ?", name, charId))
+                                   {
+                                       throw std::runtime_error(fmt::format("BotRename: could not rename {} to {}", oldName, name));
+                                   }
+
+                                   if (!db::preparedStmt("UPDATE accounts_friends SET name = ? WHERE friend_accid = ?", name, b->accId))
+                                   {
+                                       throw std::runtime_error(fmt::format("BotRename: could not rename {} on its friends' lists", oldName));
+                                   }
+                               });
+                               // clang-format on
+                               if (!renamed)
+                               {
+                                   return { false, "could not rename the character (see the map server log)" };
+                               }
+
+                               b->name = name;
+                               return { true, "renamed" };
+                           });
+
+        // (2026-12-16) is this name taken by any character (a player's too)? The same test as BotRename's, asked before a
+        // bot player is logged out to give its name away (squad_recruits.lua), so it is never logged out for nothing.
+        // (2026-12-19) a deleted character does not count: BotRename frees its name (freeDeletedName).
+        ::lua.set_function("BotNameTaken",
+                           [](const std::string& name) -> bool
+                           {
+                               auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND accid <> 0 LIMIT 1", name);
+                               return !taken || taken->rowsCount() > 0;
                            });
 
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool
@@ -2207,7 +2748,8 @@ class BotsModule : public CPPModule
                                return !b->path.empty(); // (false: no way there, or it already stands there)
                            });
 
-        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z) -> bool
+        // exactGap: this very point with this room to others, or false (reserveCombatDestination)
+        ::lua.set_function("BotCombatMoveTo", [](uint32 charId, float x, float y, float z, sol::optional<bool> besidePlayers, sol::optional<float> exactGap) -> bool
                            {
                                Bot* b = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -2216,7 +2758,8 @@ class BotsModule : public CPPModule
                                {
                                    return false;
                                }
-                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0));
+                               return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0), besidePlayers.value_or(false),
+                                                               exactGap ? std::optional<float>(*exactGap) : std::nullopt);
                            });
 
         ::lua.set_function("BotFollow", [](uint32 charId, const sol::object& target, sol::optional<float> dist) -> bool
@@ -2339,7 +2882,7 @@ class BotsModule : public CPPModule
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
                            {
-                               const CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId));
+                               const CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId));
                                if (PAbility == nullptr)
                                {
                                    return false;
@@ -2355,7 +2898,7 @@ class BotsModule : public CPPModule
                                // at its battle target by itself); a bot sent them at itself and the server refused, so WAR bots
                                // never provoked (2026-11-18). An enemy-only ability goes to the monster it is fighting.
                                CBaseEntity* PTarget = targetOf(target);
-                               if (CAbility* PAbility = ability::GetAbility(static_cast<uint16>(abilityId)))
+                               if (CAbility* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityId)))
                                {
                                    const uint16 valid = static_cast<uint16>(PAbility->getValidTarget());
                                    if ((valid & static_cast<uint16>(xi::TargetType::Enemy)) && !(valid & static_cast<uint16>(xi::TargetType::Self)) && (!PTarget || PTarget->objtype != TYPE_MOB))
@@ -3166,17 +3709,16 @@ class BotsModule : public CPPModule
         ::lua.set_function("BotMakeLinkshell", [](const std::string& name, uint16 color) -> uint32
                            { return linkshell::RegisterNewLinkshell(name, color); });
 
+        botinvite::resolve       = &resolveSearchInvite;
+        botpearl::handleResponse = &handlePearlResponse;
+        ::lua.set_function("BotTradePearl", &tradePearl);
+
         // its linkpearl of this linkshell, in its bag: the slot, or -1
         auto pearlSlot = [](CCharEntity* PChar, uint32 lsId) -> int
         {
-            CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
-            for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
+            if (auto* pearl = pearlFor(PChar, lsId))
             {
-                auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
-                if (PItem && PItem->GetLSID() == lsId && PItem->GetLSType() != LSTYPE_BROKEN)
-                {
-                    return slot;
-                }
+                return pearl->getSlotID();
             }
 
             return -1;
@@ -3191,7 +3733,9 @@ class BotsModule : public CPPModule
         // puts on its pearl of this linkshell (linkshell 2), the same packet the client sends from the Linkshell menu.
         // (addLinkpearl(name, true) is not used: it reloads the whole inventory, and what the bot wears then points at
         // freed items - saved as garbage, it crashed the next login.)
-        ::lua.set_function("BotEquipPearl", [pearlSlot](uint32 charId, uint32 lsId) -> bool
+        // (2026-12-19, given pearls) link = 1 puts it on as linkshell 1: a pearl a player gave the bot (bots_given_ls.lua) goes
+        // there, so the bot's own linkshell (always linkshell 2) never takes its place. Nothing or 2: linkshell 2, as before.
+        ::lua.set_function("BotEquipPearl", [pearlSlot](uint32 charId, uint32 lsId, sol::optional<uint8> link) -> bool
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -3200,8 +3744,15 @@ class BotsModule : public CPPModule
                                    return false;
                                }
 
+                               const bool first    = link && *link == 1;
+                               const auto wantSlot = first ? SLOT_LINK1 : SLOT_LINK2;
                                for (const auto slot : { SLOT_LINK1, SLOT_LINK2 })
                                {
+                                   if (first && slot != wantSlot)
+                                   {
+                                       continue; // (asked for linkshell 1: only that one counts as "already on")
+                                   }
+
                                    if (auto* worn = PChar->getLinkshell(slot); worn && worn->GetLSID() == lsId)
                                    {
                                        return true; // (already on)
@@ -3219,19 +3770,23 @@ class BotsModule : public CPPModule
                                pkt.ItemIndex   = static_cast<uint8_t>(slot);
                                pkt.Category    = static_cast<uint8_t>(xi::Container::Inventory);
                                pkt.ActiveFlg   = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_ACTIVEFLG::EquipOrCreate);
-                               pkt.LinkshellId = static_cast<uint8_t>(GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
+                               pkt.LinkshellId = static_cast<uint8_t>(first ? GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell1
+                                                                            : GP_CLI_COMMAND_GROUP_COMLINK_ACTIVE_LINKSHELLID::Linkshell2);
                                if (!inject(b, pkt))
                                {
                                    return false;
                                }
 
-                               auto* worn = PChar->getLinkshell(SLOT_LINK2);
+                               auto* worn = PChar->getLinkshell(wantSlot);
                                return worn && worn->GetLSID() == lsId;
                            });
 
         // it left its linkshell: pearls off (the client's unequip packet), then the linkpearls thrown away (a shell
         // item, 513, is kept)
-        ::lua.set_function("BotDropPearls", [](uint32 charId) -> uint32
+        // (2026-12-19, given pearls) keep = a linkshell whose pearl stays on and in the bag (the pearl a player gave it:
+        // leaving its own bot linkshell no longer throws that one away). only = that linkshell's pearls alone go
+        // (BotRemovePearl: it leaves a player's linkshell).
+        auto dropPearls = [](uint32 charId, uint32 keep, uint32 only) -> uint32
                            {
                                Bot*         b     = botOf(charId);
                                CCharEntity* PChar = charOf(b);
@@ -3240,10 +3795,16 @@ class BotsModule : public CPPModule
                                    return 0;
                                }
 
+                               auto spare = [keep, only](CItemLinkshell* PItem) -> bool
+                               {
+                                   const uint32 lsId = PItem->GetLSID();
+                                   return (keep != 0 && lsId == keep) || (only != 0 && lsId != only);
+                               };
+
                                for (const auto slot : { SLOT_LINK1, SLOT_LINK2 })
                                {
                                    auto* worn = PChar->getLinkshell(slot);
-                                   if (!worn || worn->getLocationID() != static_cast<uint8>(xi::Container::Inventory))
+                                   if (!worn || worn->getLocationID() != static_cast<uint8>(xi::Container::Inventory) || spare(worn))
                                    {
                                        continue;
                                    }
@@ -3263,7 +3824,7 @@ class BotsModule : public CPPModule
                                for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
                                {
                                    auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
-                                   if (!PItem || PItem->getID() == 513 || PItem->isBusy())
+                                   if (!PItem || PItem->getID() == 513 || PItem->isBusy() || spare(PItem))
                                    {
                                        continue;
                                    }
@@ -3276,6 +3837,77 @@ class BotsModule : public CPPModule
                                }
 
                                return dropped;
+                           };
+
+        ::lua.set_function("BotDropPearls", [dropPearls](uint32 charId, sol::optional<uint32> keep) -> uint32
+                           { return dropPearls(charId, keep.value_or(0), 0); });
+
+        // (2026-12-19, given pearls) it leaves this linkshell only: that pearl off and thrown away. -> how many went
+        ::lua.set_function("BotRemovePearl", [dropPearls](uint32 charId, uint32 lsId) -> uint32
+                           { return lsId == 0 ? 0 : dropPearls(charId, 0, lsId); });
+
+        // (2026-12-19, given pearls) the linkpearls in its bag (a Linkshell item, 513, and broken pearls left out):
+        // { { slot, ls = linkshell id, item = 514 or 515, name = the linkshell's name }, ... }
+        ::lua.set_function("BotPearls", [](uint32 charId) -> sol::table
+                           {
+                               auto         t     = ::lua.create_table();
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar)
+                               {
+                                   return t;
+                               }
+
+                               CItemContainer* inv = PChar->getStorage(xi::Container::Inventory);
+                               for (uint8 slot = 1; slot <= inv->GetSize(); ++slot)
+                               {
+                                   auto* PItem = dynamic_cast<CItemLinkshell*>(inv->GetItem(slot));
+                                   if (!PItem || PItem->getID() == 513 || PItem->GetLSType() == LSTYPE_BROKEN || PItem->GetLSID() == 0)
+                                   {
+                                       continue;
+                                   }
+
+                                   std::string name;
+                                   if (CLinkshell* PLinkshell = linkshell::GetLinkshell(PItem->GetLSID()))
+                                   {
+                                       name = PLinkshell->getName();
+                                   }
+                                   else
+                                   {
+                                       name = PItem->getSignature();
+                                   }
+
+                                   auto row    = ::lua.create_table();
+                                   row["slot"] = slot;
+                                   row["ls"]   = PItem->GetLSID();
+                                   row["item"] = PItem->getID();
+                                   row["name"] = name;
+                                   t.add(row);
+                               }
+
+                               return t;
+                           });
+
+        // (2026-12-19, given pearls) the linkshells a character wears now, a bot or a real player in this map server:
+        // { ls1 = id, ls2 = id, name1, name2 } (0 and "" for an empty slot), or nil when it is not here
+        ::lua.set_function("WornLinkshells", [](uint32 charId) -> sol::object
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar)
+                               {
+                                   PChar = zoneutils::GetChar(charId);
+                               }
+
+                               if (!PChar)
+                               {
+                                   return sol::lua_nil;
+                               }
+
+                               auto t     = ::lua.create_table();
+                               t["ls1"]   = PChar->PLinkshell1 ? PChar->PLinkshell1->getID() : 0u;
+                               t["ls2"]   = PChar->PLinkshell2 ? PChar->PLinkshell2->getID() : 0u;
+                               t["name1"] = PChar->PLinkshell1 ? std::string(PChar->PLinkshell1->getName()) : std::string();
+                               t["name2"] = PChar->PLinkshell2 ? std::string(PChar->PLinkshell2->getName()) : std::string();
+                               return t;
                            });
 
         // a /tell from the bot to someone (the same packet the client sends)
@@ -3333,6 +3965,29 @@ class BotsModule : public CPPModule
                                }
 
                                return out;
+                           });
+
+        // (2026-12-16, the Squads menu's Friends tab) how many friend requests bots sent a real player that wait for an
+        // answer in the game's Friend List: the bot lists the player, still pending, and the player has no entry for it yet.
+        // Read only.
+        ::lua.set_function("BotFriendRequestsWaiting", [](const std::string& playerName) -> uint32
+                           {
+                               const uint32 acc = playerAccount(playerName);
+                               if (acc == 0)
+                               {
+                                   return 0;
+                               }
+
+                               if (auto rset = db::preparedStmt("SELECT COUNT(*) AS n FROM accounts_friends b "
+                                                                "LEFT JOIN accounts_friends p ON p.accid = b.friend_accid AND p.friend_accid = b.accid "
+                                                                "WHERE b.accid >= ? AND b.friend_accid = ? AND b.blacklist = 0 AND b.pending = 1 AND p.accid IS NULL",
+                                                                BotAccBase, acc);
+                                   rset && rset->next())
+                               {
+                                   return rset->get<uint32>("n");
+                               }
+
+                               return 0;
                            });
 
         // a bot sends a real player a friend request (the game shows it like any other): ok, why
@@ -3470,8 +4125,9 @@ class BotsModule : public CPPModule
                                return inject(b, res);
                            });
 
-        // the bot invites a player (the player answers with /join, as with any invite)
-        ::lua.set_function("BotInvite", [](uint32 charId, const sol::object& who) -> bool
+        // the bot invites a player (the player answers with /join, as with any invite). kind: nothing or "party" for a party;
+        // "alliance" (alliances, 2026-12-13): the bot leads a party and invites the leader of another party into an alliance
+        ::lua.set_function("BotInvite", [](uint32 charId, const sol::object& who, const sol::optional<std::string>& kind) -> bool
                            {
                                Bot*         b       = botOf(charId);
                                CCharEntity* PChar   = charOf(b);
@@ -3485,14 +4141,198 @@ class BotsModule : public CPPModule
                                pkt.UniqueNo = PTarget->id;
                                pkt.ActIndex = PTarget->loc.zone == PChar->loc.zone ? PTarget->targid : 0;
                                pkt.Kind     = PartyKind::Party;
+                               if (kind && *kind == "alliance")
+                               {
+                                   pkt.Kind = PartyKind::Alliance;
+                                   ShowInfoFmt("[bots] {} invites {} to an alliance", PChar->getName(), PTarget->getName());
+                                   return inject(b, pkt);
+                               }
+
                                ShowInfoFmt("[bots] {} invites {} to a party", PChar->getName(), PTarget->getName());
                                return inject(b, pkt);
+                           });
+
+        // (alliances, 2026-12-13) The party a bot leads joins the alliance of a player, as if the player had sent it an alliance
+        // invitation (/acmd add) and the bot had accepted: the checks of both packets (0x06e_group_solicit_req.cpp,
+        // 0x074_group_solicit_res.cpp) and the same calls, without a client. -> ok, why not
+        // (round 7) leaderDown = true: the repair pass of a formed alliance takes back in a party whose leader lies dead and none
+        // of whose members stands (they fell outside the alliance, so its Raise rows could not reach them). A bot answers no
+        // invitation window, so nothing waits on it; any other call keeps the packet's check (a fallen leader cannot accept)
+        ::lua.set_function("BotAllianceJoin", [](uint32 charId, uint32 playerId, sol::optional<bool> leaderDown) -> std::tuple<bool, std::string>
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               CCharEntity* PHead = zoneutils::GetChar(playerId);
+                               if (!b || !b->online || !PChar || !PHead)
+                               {
+                                   return { false, "offline" };
+                               }
+
+                               // the one who invites: it leads a party, and the alliance when there is one, and that has room
+                               if (!PHead->PParty || PHead->PParty->GetLeader() != PHead)
+                               {
+                                   return { false, "no party" };
+                               }
+
+                               CAlliance* PAlliance = PHead->PParty->m_PAlliance;
+                               if (PAlliance && PAlliance->getMainParty() != PHead->PParty)
+                               {
+                                   return { false, "not alliance leader" };
+                               }
+
+                               // the one invited: alive, the leader of a party that is in no alliance, not Level Synced
+                               if (!PChar->PParty || PChar->PParty->GetLeader() != PChar)
+                               {
+                                   return { false, "not leader" };
+                               }
+
+                               if (PChar->PParty == PHead->PParty)
+                               {
+                                   return { false, "same party" };
+                               }
+
+                               if (PChar->PParty->m_PAlliance)
+                               {
+                                   return { PChar->PParty->m_PAlliance == PAlliance, "allied" };
+                               }
+
+                               if (PAlliance && PAlliance->isFull())
+                               {
+                                   return { false, "full" };
+                               }
+
+                               if (PChar->isDead() && !leaderDown.value_or(false))
+                               {
+                                   return { false, "dead" };
+                               }
+
+                               if (PChar->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::LevelSync))
+                               {
+                                   return { false, "synced" };
+                               }
+
+                               if (PChar->PParty->HasTrusts() || PHead->PParty->HasTrusts())
+                               {
+                                   return { false, "trusts" };
+                               }
+
+                               PChar->InvitePending.clean();
+                               if (!PAlliance)
+                               {
+                                   PAlliance                  = new CAlliance(PHead);
+                                   PHead->PParty->m_PAlliance = PAlliance;
+                               }
+
+                               PAlliance->addParty(PChar->PParty);
+                               if (PChar->PParty->m_PAlliance != PAlliance)
+                               {
+                                   return { false, "refused" };
+                               }
+
+                               ShowInfoFmt("[bots] {}'s party joins {}'s alliance", PChar->getName(), PHead->getName());
+                               return { true, "" };
+                           });
+
+        // (alliances) the party a bot leads leaves its alliance (/acmd leave: the same packet); the last party ends the alliance
+        ::lua.set_function("BotAllianceLeave", [](uint32 charId) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !PChar->PParty || !PChar->PParty->m_PAlliance || PChar->PParty->GetLeader() != PChar)
+                               {
+                                   return false;
+                               }
+
+                               GP_CLI_COMMAND_GROUP_LEAVE pkt{};
+                               pkt.Kind = PartyKind::Alliance;
+                               return inject(b, pkt);
+                           });
+
+        // (alliances) the alliance a player leads ends, as /acmd breakup ends it (0x070_group_breakup.cpp: the same call).
+        // The parties stay parties. For "!squad alliance breakup", which has no client packet behind it.
+        ::lua.set_function("BotAllianceBreakup", [](uint32 playerId) -> bool
+                           {
+                               CCharEntity* PHead = zoneutils::GetChar(playerId);
+                               if (!PHead || !PHead->PParty || PHead->PParty->GetLeader() != PHead)
+                               {
+                                   return false;
+                               }
+
+                               CAlliance* PAlliance = PHead->PParty->m_PAlliance;
+                               if (!PAlliance || PAlliance->getMainParty() != PHead->PParty)
+                               {
+                                   return false;
+                               }
+
+                               ShowInfoFmt("[bots] {}'s alliance is broken up", PHead->getName());
+                               PAlliance->dissolveAlliance();
+                               return true;
                            });
 
         // Join a player's party the way accepting an invite would, but without an invite packet: a normal
         // invite is refused for anyone already in a party, and the client cannot target someone in another
         // area at all. This is what a "want a party?" tell uses, so it works from anywhere and when the
         // player is already grouped. The bot then follows and zones over on its own.
+        // (2026-12-18, Discord Yumainai: "mates still don't join party on HC Silver"; the log only had "could not join
+        // the party of Yinsu after 12 tries (party size 1)") BotJoinParty says no without a reason, and nothing in three
+        // logs told which of its five ways out was taken. BotJoinPartyWhy(charId, playerId) reads the same things and
+        // names the one a join would stop at now ("" when nothing is in its way). It changes nothing.
+        ::lua.set_function("BotJoinPartyWhy", [](uint32 charId, uint32 playerId) -> std::string
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               CCharEntity* PHead = zoneutils::GetChar(playerId);
+                               if (!b || !PChar)
+                               {
+                                   return "the mate is not a bot player in the world";
+                               }
+
+                               if (!b->online)
+                               {
+                                   return "the mate is not online yet";
+                               }
+
+                               if (!PHead)
+                               {
+                                   return "the party's head is not in the world";
+                               }
+
+                               const auto partyLine = [](CParty* PParty) -> std::string
+                               {
+                                   CBattleEntity* PLeader = PParty->GetLeader();
+                                   return fmt::format("party {} led by {}, {} member(s) here, {} in the database", PParty->GetPartyID(),
+                                                      PLeader != nullptr ? PLeader->getName() : std::string("nobody"), PParty->members.size(),
+                                                      PParty->LoadPartySize());
+                               };
+
+                               if (PChar->PParty)
+                               {
+                                   if (PChar->PParty == PHead->PParty)
+                                   {
+                                       return "";
+                                   }
+
+                                   return fmt::format("the mate is in another party ({})", partyLine(PChar->PParty));
+                               }
+
+                               if (!PHead->PParty)
+                               {
+                                   return "";
+                               }
+
+                               if (PHead->PParty->GetLeader() != PHead)
+                               {
+                                   return fmt::format("{} does not lead the party it is in ({})", PHead->getName(), partyLine(PHead->PParty));
+                               }
+
+                               if (PHead->PParty->IsFull())
+                               {
+                                   return fmt::format("the party counts as full ({})", partyLine(PHead->PParty));
+                               }
+
+                               return "";
+                           });
+
         ::lua.set_function("BotJoinParty", [](uint32 charId, uint32 playerId) -> bool
                            {
                                Bot*         b     = botOf(charId);
@@ -3510,6 +4350,32 @@ class BotsModule : public CPPModule
 
                                if (!PHead->PParty)
                                {
+                                   // (alliances, 2026-12-14) a head that is in a party which is not loaded yet (it changed
+                                   // areas this moment, with all its members: the area put them out together, and
+                                   // charutils::LoadParty has not run for it) gets no new party here. The new one could
+                                   // not take the head in (its party counts six in the database), was left on it all the
+                                   // same, and its members then loaded into it: a party without its leader, lost to the
+                                   // alliance. The caller tries again when the head's party is back. (2026-12-14) Not asked
+                                   // with alliances switched off, as before them.
+                                   if (squad::alliance::SwitchedOn())
+                                   {
+                                       if (auto rset = db::preparedStmt("SELECT partyid FROM accounts_parties WHERE charid = ? LIMIT 1", PHead->id);
+                                           rset && rset->next())
+                                       {
+                                           // (review E7) a row whose party nobody loads (a row left over) refused here for
+                                           // ever: the head's party is loaded from it at the end of this tick, as after a
+                                           // change of area (charutils::ReloadParty: it joins that party in memory or makes
+                                           // it anew from the row), and the caller's next try finds it
+                                           if (!PHead->ReloadParty())
+                                           {
+                                               ShowInfoFmt("[bots] {} has a party in the database but none loaded: loading it before {} joins", PHead->getName(), PChar->getName());
+                                               PHead->ReloadPartyInc();
+                                           }
+
+                                           return false;
+                                       }
+                                   }
+
                                    PHead->PParty = new CParty(PHead);
                                }
 
@@ -3517,6 +4383,17 @@ class BotsModule : public CPPModule
                                if (PHead->PParty->GetLeader() != PHead || PHead->PParty->IsFull())
                                {
                                    return false;
+                               }
+
+                               // (alliances, soak Q2) a bot with no party in memory can still have a party row: it changed
+                               // areas with its party a moment ago and that party was not loaded for it again. AddMember's
+                               // INSERT then failed (one row per character), the old row kept it in its old party in the
+                               // database, and that party counted six in IsFull: nobody could join it any more (members
+                               // lined up for party 1 were sent home after "form" right after a change of area).
+                               // (2026-12-14) With alliances switched off nothing is deleted, as before them.
+                               if (squad::alliance::SwitchedOn())
+                               {
+                                   db::preparedStmt("DELETE FROM accounts_parties WHERE charid = ?", PChar->id);
                                }
 
                                PHead->PParty->AddMember(PChar);
@@ -3828,6 +4705,11 @@ class BotsModule : public CPPModule
             return false;
         }
 
+        if (handlePearlResponse(session, PChar, packet))
+        {
+            return true;
+        }
+
         // (2026-11-21) a real player offers a bot a trade: the stock handler sends the request as usual and the bot
         // "accepts" it shortly after (OnZoneTick); when the player presses OK, the bot presses OK too
         if (packet.getType() == 0x032)
@@ -3844,7 +4726,7 @@ class BotsModule : public CPPModule
             if (static_cast<GP_CLI_COMMAND_TRADE_RES_KIND>(res->Kind) == GP_CLI_COMMAND_TRADE_RES_KIND::Make)
             {
                 CCharEntity* PBot = PChar->tradePartner();
-                if (PBot != nullptr && botOf(PBot->id) != nullptr)
+                if (PBot != nullptr && !PBot->TradePending.initiator && botOf(PBot->id) != nullptr)
                 {
                     if (auto* transaction = PChar->activePlayerTradeTransaction())
                     {
@@ -3886,25 +4768,14 @@ class BotsModule : public CPPModule
 
         if (packet.getType() == 0x06E)
         {
-            const auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
-            ShowInfoFmt("[bots] player {} sent 0x06E for char {} (index {}, kind {})", PChar->getName(), inv->UniqueNo, inv->ActIndex, static_cast<int>(inv->Kind));
-            // The /sea list only carries the low 20 bits of a character id, and bot ids (16000000+) do not fit:
-            // an invite picked from the search list arrives with a cut-off id that names nobody, and was lost.
-            uint32 botId    = inv->UniqueNo;
-            bool   remapped = false;
-            if (!botOf(botId) && botId < 0x100000 && zoneutils::GetChar(botId) == nullptr)
+            auto* inv = packet.as<GP_CLI_COMMAND_GROUP_SOLICIT_REQ>();
+            if (!resolveSearchInvite(session, PChar, *inv))
             {
-                for (auto& [id, b] : g_bots)
-                {
-                    if ((id & 0xFFFFF) == botId && b->online)
-                    {
-                        botId    = id;
-                        remapped = true;
-                        break;
-                    }
-                }
+                return true;
             }
 
+            ShowInfoFmt("[bots] player {} sent 0x06E for char {} (index {}, kind {})", PChar->getName(), inv->UniqueNo, inv->ActIndex, static_cast<int>(inv->Kind));
+            const uint32 botId = inv->UniqueNo;
             if (Bot* target = botOf(botId))
             {
                 CCharEntity* PBot       = charOf(target);
@@ -3923,7 +4794,10 @@ class BotsModule : public CPPModule
 
                 // A bot in a bot-run party leaves it and takes the invite: the standard handler refuses
                 // anyone who is already grouped, which is why /pcmd invite did nothing for those bots.
-                if (botGrouped)
+                // (alliances, 2026-12-13) not for an alliance invitation: that one is meant for the leader of a party, and the
+                // standard handler delivers it (the bot answers in xi.bots.onInvite). (2026-12-15) With alliances switched off
+                // every invite, as before them
+                if (squad::alliance::BotLeavesForInvite(botGrouped, inv->Kind == PartyKind::Party, squad::alliance::SwitchedOn()))
                 {
                     const bool     leaderIsBot = botOf(PBot->PParty->GetPartyID()) != nullptr;
                     const bool     canInvite   = !PChar->PParty ||
@@ -3939,18 +4813,6 @@ class BotsModule : public CPPModule
                         ShowInfoFmt("[bots] {} leaves its bot party to take {}'s invite", PBot->getName(), PChar->getName());
                         return true; // consumed here: the standard handler would answer "cannot invite"
                     }
-                }
-
-                // an invite from the search list: handed to the standard handler with the bot's real id
-                if (remapped)
-                {
-                    GP_CLI_COMMAND_GROUP_SOLICIT_REQ req{};
-                    req.UniqueNo = botId;
-                    req.ActIndex = 0;
-                    req.Kind     = inv->Kind;
-                    req.process(session, PChar);
-                    ShowInfoFmt("[bots] {}'s invite from the search list goes to {}", PChar->getName(), target->name);
-                    return true;
                 }
             }
 
@@ -3976,6 +4838,19 @@ class BotsModule : public CPPModule
 
         const auto length = std::min<std::size_t>((chat->header.size * 4u) > 6u ? (chat->header.size * 4u) - 6u : 0u, sizeof(chat->Str));
         std::string text(reinterpret_cast<const char*>(chat->Str), strnlen(reinterpret_cast<const char*>(chat->Str), length));
+        if (ls)
+        {
+            // (2026-12-19, given pearls) which linkshell it was said on: xi.bots.lsChatOn(player, { text, ls = id, slot = 1 or 2 })
+            const bool  first     = chat->Kind == static_cast<uint8_t>(GP_CLI_COMMAND_CHAT_STD_KIND::Linkshell1);
+            CLinkshell* PLinkshell = first ? PChar->PLinkshell1 : PChar->PLinkshell2;
+            auto        info       = ::lua.create_table();
+            info["text"]           = polmail::plainChat(text);
+            info["ls"]             = PLinkshell ? PLinkshell->getID() : 0u;
+            info["slot"]           = first ? 1 : 2;
+            callLua("lsChatOn", PChar, sol::make_object(::lua, info));
+            return false; // the message still goes to linkshell chat as normal
+        }
+
         callLua(shout ? "playerShout" : (party ? "partyOrder" : "lsChat"), PChar, sol::make_object(::lua, polmail::plainChat(text)));
         return false; // the message still goes to party / linkshell chat as normal
     }

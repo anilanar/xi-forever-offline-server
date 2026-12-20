@@ -72,6 +72,7 @@ public:
     void DelStatusEffectsByFlag(xi::StatusEffectFlag flag, EffectNotice notice = EffectNotice::ShowMessage); // Remove all the status effects with the specified type
     void DelStatusEffectsByIcon(uint16 BuffNo);                                                              // Remove all effects with the specified icon
     void DelStatusEffectsByType(uint16 Type);
+    void DelStatusEffectsForLevelSync();
     auto DelStatusEffectByTier(xi::StatusEffect StatusID, uint16 power) -> bool;
     void KillAllStatusEffect();
     void HandleEffectGainSideEffects(CStatusEffect* StatusEffect);
@@ -79,6 +80,7 @@ public:
     auto HasStatusEffect(xi::StatusEffect StatusID) -> bool;               // We check the presence of the effect
     auto HasStatusEffect(xi::StatusEffect StatusID, uint16 SubID) -> bool; // Check the presence of an effect with a unique Subid
     auto HasStatusEffect(std::initializer_list<xi::StatusEffect>) -> bool;
+    auto HasLevelSyncRestriction() -> bool;
     auto HasStatusEffectByFlag(xi::StatusEffectFlag flag) -> bool;
     // XI: Forever Offline (F20, 2026-11-27): true when EraseStatusEffect would remove something (the same filter: the Erasable
     // flag, a duration, not already being removed), so an "erasable debuff" rule never fires on a permanent effect

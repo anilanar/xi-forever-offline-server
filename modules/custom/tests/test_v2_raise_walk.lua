@@ -13,6 +13,8 @@ xi = { bots = {}, animation = { HEALING = 33 } }
 assert(load(src:sub(from, to)))()
 
 local now, calls, moving, casting = 1000, {}, false, false
+local due
+xi.bots.raiseDue = function(fallen, seconds) due = fallen.name .. ' ' .. seconds end
 os.time = function() return now end
 BotIsMoving = function() return moving end
 BotStop = function() calls[#calls + 1] = 'stop'; moving = false end
@@ -48,6 +50,7 @@ end
 
 local walks, did = turn()
 check(walks and did == 'follow Owner 8', 'the owner lies 30 yalms away: it walks there - ' .. did)
+check(due == 'Owner 5', '(2026-12-19) and the fallen one is told that a Raise is on its way')
 walks, did = turn(function() healer.vars.GAMBIT_RAISE_AT = now - 4 end)
 check(walks and did ~= '', 'between two asks of the rule it goes on')
 walks, did = turn(function() healer.vars.GAMBIT_RAISE_AT = now - 6 end)
@@ -75,6 +78,6 @@ check(walks, 'a fallen Trust body: no menu to look for')
 walks, did = turn(function() st.mode = 'stay' end)
 check(not walks and did == '' and healer.vars.GAMBIT_RAISE_SKIP == 1 and healer.vars.GAMBIT_RAISE_SKIP_UNTIL == now + 30, 'told to stay: it stays, and the rule leaves that member alone')
 
-check(src:find('xi.bots.raiseWalk(bot, st) then\n        schedule(bot, token)\n        return', 1, true) ~= nil, 'the brain asks for it and ends the turn there')
+check(src:find('(xi.bots.raiseWalk(bot, st) or xi.bots.castWalk(bot, st, leader))\n    then\n        schedule(bot, token)\n        return', 1, true) ~= nil, 'the brain asks for it and ends the turn there')
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

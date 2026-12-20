@@ -40,6 +40,9 @@
 --   after "srcs" was answered; a server from before it answers err|badreq to "srcs" (and to a put with the word), so
 --   such an addon offers the inventory only.
 --   srcs                                srcs|<container>|<container>|...   the open bags a deposit may come from
+--   chan                                chan|1 or 0   (2026-12-16) 1: requests may come as the add-on channel packet (ops.chan)
+--   putm / takem / statm / voidm         (2026-12-16, 0.6.2) several stacks in one request: see "several stacks" below
+--   rec / have / synth                  (2026-12-19, 0.8.0) crafting out of storage: see xitrove_synth.lua
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -451,6 +454,22 @@ ops.srcs = function(player, w, answer)
     end
 end
 
+-- (2026-12-16, XITrove 0.5.9) chan: may the addon send its requests as the add-on channel packet (0x1F0,
+-- src/map/packets/c2s/0x1f0_addon_channel.h) instead of chat lines?   chan|<version>  (1 yes, 0 no)
+-- The engine runs a packet's text through the same command handler as a "!" chat line (same permission, same jail
+-- rule), so every request is decided here exactly as before; only the way the line arrives changes. A build without
+-- the packet has no xi.addonChannel and answers chan|0. Nothing is read or changed; any character may ask.
+-- An addon from before this never asks; an older server answers err|badreq, and the addon keeps typing.
+ops.chan = function(player, w, answer)
+    if #w ~= 3 then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local channel = type(xi) == 'table' and xi.addonChannel or nil -- (as squad.lua reads it)
+    local version = type(channel) == 'table' and tonumber(channel.version) or nil
+    answer.add('chan', version == 1 and 1 or 0)
+end
+
 local function transferred(answer, op, id, r)
     answer.add('ok', op, id, r.row or 0, r.slot or 0, r.qty or 0, r.left or 0, r.rev or 0, bit01(r.replay))
 end
@@ -481,14 +500,249 @@ ops.take = function(player, w, answer)
     end
 end
 
+-- ---------------------------------------------------------------------------------------------------------------
+-- (2026-12-16, owner: "maxa snabbheten", XITrove 0.6.2) several stacks in ONE request, for Store all / Store
+-- everything / Withdraw all. The add-on channel packet carries one request per 200 ms (rate_limiter.cpp), and every
+-- answer comes with the next server tick; one deposit per request made 72 stacks take 30 s.
+--   putm  <scope> <base> <src> <word> ...   word = <slot>x<itemId>x<qty>      (a deposit from that slot of bag <src>)
+--   takem <scope> <base> <itemId> <word> ...   word = <rowId>x<qty>           (a withdrawal of that trove row)
+-- 1 to MAX_MULTI words. Stack i is its own transfer, request id <base>-<i>, carried out by the very C++ function a
+-- single put / take calls (XiTrovePut / XiTroveTake: its own transaction, its own entry in the request log, the same
+-- checks) - in order, and the first refusal stops the rest:
+--   ok|put or take|<base>-<i>|row|slot|qty|left|rev|replay     for each stack carried out (or carried out before: replay)
+--   mstop|<i>|<code>|<detail or ->                             the stack that was refused (none when all went)
+--   mdone|<carried out>|<words>
+-- A deposit's fingerprint is made here for a plain stack (no signature, no data of its own: what the add-on sends this
+-- way); the C++ module compares it with the stack in the slot exactly as for a single put, so anything else is "stale".
+-- The same request sent again names the same ids: what was carried out is answered from the log, the rest is tried.
+--   statm <scope> <base> <n>   n "stat" lines, for <base>-1 .. <base>-n       (read only)
+--   voidm <scope> <base> <n>   n "void" lines (each id cancelled unless it was carried out, as "void")
+-- Only the trove: a squad bag keeps one stack per request. A server from before this answers err|badreq, and the
+-- add-on goes on one stack at a time.
+X.MAX_MULTI = 12
+
+local function baseId(word)
+    local id = reqid(word)
+    return (id ~= nil and #id <= 29) and id or nil -- (room for "-12": an id is at most 32 characters)
+end
+
+-- the fingerprint of a plain stack (xitrove.cpp fingerprint: 64-bit FNV-1a with the module's own starting value over
+-- the item id (2 bytes), the quantity (4 bytes), the signature (none), a zero byte and 24 zero bytes of item data),
+-- as 16 hex characters. Worked on four 16-bit parts with ordinary numbers, as the add-on does (protocol.lua).
+local function xor8(a, b)
+    local out, place = 0, 1
+    for _ = 1, 8 do
+        local x, y = a % 2, b % 2
+        if x ~= y then
+            out = out + place
+        end
+
+        a, b, place = (a - x) / 2, (b - y) / 2, place * 2
+    end
+
+    return out
+end
+
+local function plainFingerprint(itemId, qty)
+    local h = { 0x0383, 0x739D, 0x0FB0, 0x1465 }
+    local function mix(byte)
+        local low = h[1] % 256
+        h[1] = h[1] - low + xor8(low, byte)
+        local m3 = h[3] * 435 + (h[1] % 256) * 256
+        local m4 = h[4] * 435 + (h[1] - h[1] % 256) / 256 + (h[2] % 256) * 256
+        local v = h[1] * 435
+        h[1] = v % 65536
+        v = h[2] * 435 + (v - h[1]) / 65536
+        h[2] = v % 65536
+        v = m3 + (v - h[2]) / 65536
+        h[3] = v % 65536
+        v = m4 + (v - h[3]) / 65536
+        h[4] = v % 65536
+    end
+
+    mix(itemId % 256)
+    mix((itemId - itemId % 256) / 256)
+    local q = qty
+    for _ = 1, 4 do
+        mix(q % 256)
+        q = (q - q % 256) / 256
+    end
+
+    for _ = 1, 25 do
+        mix(0)
+    end
+
+    return string.format('%04x%04x%04x%04x', h[4], h[3], h[2], h[1])
+end
+X.plainFingerprint = plainFingerprint
+
+-- one stack of a multi request: the C++ function's answer, or the refusal (code, detail) without an err line
+local function callOne(name, ...)
+    local fn = backend(name)
+    if fn == nil then
+        return nil, 'disabled', '-'
+    end
+
+    local r = fn(...)
+    if type(r) ~= 'table' then
+        return nil, 'server', '-'
+    end
+
+    if r.ok ~= true then
+        local detail = type(r.detail) == 'string' and string.match(r.detail, '^[a-z]+$') and r.detail or '-'
+        return nil, type(r.code) == 'string' and r.code or 'server', detail
+    end
+
+    return r
+end
+
+-- runs the stacks in order: fn(i) -> the C++ answer or nil, code, detail
+local function runMulti(answer, op, base, count, fn)
+    local carried = 0
+    for i = 1, count do
+        local r, code, detail = fn(i)
+        if r == nil then
+            answer.add('mstop', i, code, detail)
+            break
+        end
+
+        transferred(answer, op, base .. '-' .. i, r)
+        carried = carried + 1
+    end
+
+    answer.add('mdone', carried, count)
+end
+
+-- (craft: cputm, the same into the craft storage)
+ops.putm = function(player, w, answer, craft)
+    local scope, base, source = scopeWord(w[4]), baseId(w[5]), sourceWord(w, 6)
+    local count = #w - 6
+    if #w < 7 or count > X.MAX_MULTI or scope == nil or base == nil or source == false or w[6] == nil
+        or (craft and backend('XiTroveCraft') == nil) then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local stacks = {}
+    for i = 1, count do
+        local s, item, q = string.match(w[6 + i], '^(%d+)x(%d+)x(%d+)$')
+        local slot, itemId, qty = number(s, 1, 80), number(item, 1, 65534), number(q, 1, 4294967295)
+        if slot == nil or itemId == nil or qty == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        stacks[i] = { slot = slot, itemId = itemId, qty = qty }
+    end
+
+    runMulti(answer, craft and 'bput' or 'put', base, count, function(i)
+        local s = stacks[i]
+        if craft then
+            return callOne('XiTroveBagPut', player, X.CRAFT_ID, scope, base .. '-' .. i, s.slot, s.itemId, s.qty,
+                plainFingerprint(s.itemId, s.qty), source)
+        end
+
+        return callOne('XiTrovePut', player, scope, base .. '-' .. i, s.slot, s.itemId, s.qty, plainFingerprint(s.itemId, s.qty), source)
+    end)
+end
+
+ops.takem = function(player, w, answer, craft)
+    local scope, base, itemId = scopeWord(w[4]), baseId(w[5]), number(w[6], 1, 65534)
+    local count = #w - 6
+    if #w < 7 or count > X.MAX_MULTI or scope == nil or base == nil or itemId == nil or (craft and backend('XiTroveCraft') == nil) then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local rows = {}
+    for i = 1, count do
+        local r, q = string.match(w[6 + i], '^(%d+)x(%d+)$')
+        local row, qty = number(r, 1, 4294967295), number(q, 1, 4294967295)
+        if row == nil or qty == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        rows[i] = { row = row, qty = qty }
+    end
+
+    runMulti(answer, craft and 'btake' or 'take', base, count, function(i)
+        if craft then
+            return callOne('XiTroveBagTake', player, X.CRAFT_ID, scope, base .. '-' .. i, rows[i].row, itemId, rows[i].qty)
+        end
+
+        return callOne('XiTroveTake', player, scope, base .. '-' .. i, rows[i].row, itemId, rows[i].qty)
+    end)
+end
+
+local function multiCount(w)
+    local scope, base, count = scopeWord(w[4]), baseId(w[5]), number(w[6], 1, X.MAX_MULTI)
+    if #w ~= 6 or scope == nil or base == nil or count == nil then
+        return nil
+    end
+
+    return scope, base, count
+end
+
+ops.statm = function(player, w, answer)
+    local scope, base, count = multiCount(w)
+    if scope == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local lines = {}
+    for i = 1, count do
+        local id = base .. '-' .. i
+        local r = call(answer, 'XiTroveStatus', player, scope, id)
+        if r == nil then
+            return -- (the err line call() added is the whole answer: the scope or the account was refused)
+        end
+
+        if r.found == true then
+            lines[i] = { 'stat', id, 1, orDash(r.op), r.row or 0, r.slot or 0, r.qty or 0, r.left or 0, r.rev or 0 }
+        else
+            lines[i] = { 'stat', id, 0, '-', 0, 0, 0, 0, 0 }
+        end
+    end
+
+    for _, l in ipairs(lines) do
+        answer.add((table.unpack or unpack)(l))
+    end
+end
+
+ops.voidm = function(player, w, answer)
+    local scope, base, count = multiCount(w)
+    if scope == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local lines = {}
+    for i = 1, count do
+        local id = base .. '-' .. i
+        local r = call(answer, 'XiTroveVoid', player, scope, id)
+        if r == nil then
+            if #lines == 0 then
+                return
+            end
+
+            -- (some were cancelled already: those are said, the rest is unknown - the add-on asks "statm")
+            answer.lines = {}
+            return answer.add('err', 'server', '-')
+        end
+
+        lines[i] = { 'void', id, bit01(r.voided) }
+    end
+
+    for _, l in ipairs(lines) do
+        answer.add((table.unpack or unpack)(l))
+    end
+end
+
 -- (2026-12-14, silenthill27 / Hurami) the auction house from the trove.
 --   aprice <itemId>                      aprice|itemId|single|stack|stack size|listable 0/1   (read only: suggested
 --                                        prices, the median of the last ten sales less a tenth; 0 = none known)
---   list <scope> <reqid> <row> <itemId> <qty> <price single> <price stack>
+--   list <scope> <reqid> <row> <itemId> <qty> <price single> <price stack> [200]
 --                                        ok|list|reqid|row|0|qty|0|rev|replay, then  listed|stacks|singles
 -- One WHOLE row of the account's own trove goes up as this character's listings: full stacks at the stack price, the
 -- rest one by one at the single price. Refusals besides those of a withdrawal: noauction (not an auction item, or it
 -- carries data of its own), price (no price for a part), toomany (more than 99 listings), qty (not the whole row).
+-- (2026-12-18) 200 as the last word: out of the craft storage (the row is the item id), any part of the total.
 ops.aprice = function(player, w, answer)
     local itemId = number(w[4], 1, 65534)
     if #w ~= 4 or itemId == nil then
@@ -505,11 +759,12 @@ ops.list = function(player, w, answer)
     local scope, id = scopeWord(w[4]), reqid(w[5])
     local row, itemId, qty = number(w[6], 1, 4294967295), number(w[7], 1, 65534), number(w[8], 1, 4294967295)
     local p1, ps = number(w[9], 0, 999999999), number(w[10], 0, 999999999)
-    if #w ~= 10 or scope == nil or id == nil or row == nil or itemId == nil or qty == nil or p1 == nil or ps == nil then
+    local craft = #w == 11 and w[11] == tostring(X.CRAFT) and backend('XiTroveCraft') ~= nil
+    if (#w ~= 10 and not craft) or scope == nil or id == nil or row == nil or itemId == nil or qty == nil or p1 == nil or ps == nil then
         return answer.add('err', 'badreq', '-')
     end
 
-    local r = call(answer, 'XiTroveList', player, scope, id, row, itemId, qty, p1, ps)
+    local r = call(answer, 'XiTroveList', player, scope, id, row, itemId, qty, p1, ps, craft and X.CRAFT_ID or nil)
     if r then
         transferred(answer, 'list', id, r)
         answer.add('listed', r.stacks or 0, r.singles or 0)
@@ -646,7 +901,19 @@ X.recruitOf = recruitOf
 -- the bag word of a request: 0 (the trove), or the id of the mate in that slot, nil = no such mate.
 --   -> mate id, nil, its name, the slot, the recruit character's id (nil: the mate's squad bag)
 -- 101-118 are the squad bag of the mate in slot 1-18 (its recruit's overflow); 19-100 are no bag.
+-- (2026-12-18) 200 is the account's craft storage (see "Craft storage" below), for brows, bitem, bput and btake.
+X.CRAFT    = 200
+X.CRAFT_ID = 4294967295 -- xitrove.cpp CraftMate
+
+local function craftWord(word)
+    return word == tostring(X.CRAFT) and backend('XiTroveCraft') ~= nil
+end
+
 local function bagOf(player, word, allowTrove)
+    if not allowTrove and craftWord(word) then
+        return X.CRAFT_ID, nil, 'Craft', X.CRAFT
+    end
+
     local top = maxSlot()
     local slot = number(word, allowTrove and 0 or 1, X.OVERFLOW + top)
     if slot == nil or (slot > top and slot <= X.OVERFLOW) then
@@ -666,7 +933,11 @@ local function bagOf(player, word, allowTrove)
     return id, nil, name, slot, (not overflow) and recruitOf(player, id) or nil
 end
 
-local function bagsKnown(answer)
+local function bagsKnown(answer, word)
+    if craftWord(word) then
+        return true -- (no squad bag: it is there at every level)
+    end
+
     if backend('XiTroveBagInfo') == nil then
         answer.add('err', backend('XiTroveInfo') ~= nil and 'badreq' or 'disabled', '-')
         return false
@@ -758,7 +1029,7 @@ ops.brows = function(player, w, answer)
         return answer.add('err', 'badreq', '-')
     end
 
-    if not bagsKnown(answer) or call(answer, 'XiTroveInfo', player) == nil then
+    if not bagsKnown(answer, w[5]) or call(answer, 'XiTroveInfo', player) == nil then
         return
     end
 
@@ -786,7 +1057,7 @@ ops.bitem = function(player, w, answer)
         return answer.add('err', 'badreq', '-')
     end
 
-    if not bagsKnown(answer) then
+    if not bagsKnown(answer, w[4]) then
         return
     end
 
@@ -817,7 +1088,7 @@ ops.bput = function(player, w, answer)
         return answer.add('err', 'badreq', '-')
     end
 
-    if not bagsKnown(answer) then
+    if not bagsKnown(answer, w[6]) then
         return
     end
 
@@ -881,7 +1152,7 @@ ops.btake = function(player, w, answer)
         return answer.add('err', 'badreq', '-')
     end
 
-    if not bagsKnown(answer) then
+    if not bagsKnown(answer, w[6]) then
         return
     end
 
@@ -892,7 +1163,7 @@ ops.btake = function(player, w, answer)
 
     -- (a recruit's own bags: it is offline, and a piece it wears comes off with the take; it is dressed again from what
     -- it has at its next log in)
-    if not bot and wornBlocks(player, mate, itemId, qty) then
+    if not bot and mate ~= X.CRAFT_ID and wornBlocks(player, mate, itemId, qty) then
         return answer.add('err', 'worn', '-')
     end
 
@@ -952,6 +1223,80 @@ ops.bmove = function(player, w, answer)
     local r = call(answer, 'XiTroveBagMove', player, scope, id, from, to, row, itemId, qty)
     if r then
         transferred(answer, 'bmove', id, r)
+    end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------
+-- Craft storage (2026-12-18): the account's crafting materials and crystals, one row per item with its total and no
+-- limit (xitrove.cpp, warehouse_craft). Read and moved with the bag requests, bag word 200; a row's id is its item id.
+--   craft                        craft|rows|drops       drops: which drops go there by themselves, a sum of 1 crystals,
+--                                                       2 crafting materials, 4 everything else (to the ordinary trove)
+--   drops <0-7>                  craft|rows|drops       the same answer, after this character's choice was changed
+--   cfill <scope> <reqid>        cfill|reqid|stacks moved|kinds|pieces|stacks left in the trove|rev|replay 0/1
+--                                every plain material in the trove, moved over in one go
+--   cputm / ctakem               as putm / takem, into and out of the craft storage (answers ok|bput and ok|btake)
+-- Refusals besides a deposit's: err|notcraft (no crafting material, or signed or with data of its own), err|nocraft
+-- (this world's database has no such table). A server from before it answers err|badreq, and the addon shows no Craft.
+-- ---------------------------------------------------------------------------------------------------------------
+local function craftAnswer(player, answer, mask)
+    if backend('XiTroveCraft') == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveCraft', player, mask)
+    if r then
+        answer.add('craft', r.rows or 0, r.drops or 0)
+    end
+end
+
+ops.craft = function(player, w, answer)
+    if #w ~= 3 then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    craftAnswer(player, answer, nil)
+end
+
+ops.drops = function(player, w, answer)
+    local mask = number(w[4], 0, 7)
+    if #w ~= 4 or mask == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    craftAnswer(player, answer, mask)
+end
+
+ops.cfill = function(player, w, answer)
+    local scope, id = scopeWord(w[4]), reqid(w[5])
+    if #w ~= 5 or scope == nil or id == nil or backend('XiTroveCraftFill') == nil then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveCraftFill', player, scope, id)
+    if r then
+        answer.add('cfill', id, r.freed or 0, r.items or 0, r.qty or 0, r.left or 0, r.rev or 0, bit01(r.replay))
+    end
+end
+
+ops.cputm = function(player, w, answer)
+    return ops.putm(player, w, answer, true)
+end
+
+ops.ctakem = function(player, w, answer)
+    return ops.takem(player, w, answer, true)
+end
+
+-- (2026-12-19) crafting straight out of storage: rec, have, synth (see modules/custom/lua/xitrove_synth.lua). Without that
+-- file, Craftzilla's rules or the C++ functions they answer err|badreq, and the addon shows no Recipes.
+for _, op in ipairs({ 'rec', 'have', 'synth' }) do
+    ops[op] = function(player, w, answer)
+        local ok, synth = pcall(require, 'modules/custom/lua/xitrove_synth')
+        if not ok or type(synth) ~= 'table' then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        return synth[op](player, w, answer, { call = call, number = number, reqid = reqid, scopeWord = scopeWord, scopeOf = scopeOf, b36 = b36,
+            REPLY_MAX = X.REPLY_MAX })
     end
 end
 

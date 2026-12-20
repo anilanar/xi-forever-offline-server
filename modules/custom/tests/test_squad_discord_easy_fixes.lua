@@ -536,7 +536,8 @@ do
     local b = sq:find("puller:setLocalVar('SQUAD_PULL_PHASE', 1)", 1, true)
     check(a ~= nil and b ~= nil and a < b and sq:find("puller:setLocalVar('SQUAD_PULL_SHOTS', 0)", 1, true) ~= nil,
         'a pull starts with its own three shots (the count is reset before the pull begins)')
-    check(sq:find('SquadPathLength, player, c.x, c.y, c.z, pos.x, pos.y, pos.z', 1, true) ~= nil, 'the pull pick asks for a walkable way to the monster')
+    check(sq:find('SquadPathLength, player, from.x, from.y, from.z, pos.x, pos.y, pos.z', 1, true) ~= nil and sq:find('SQUAD_CAMPX.noWalk(player, c, pos, d, zone)', 1, true) ~= nil,
+        'the pull pick asks for a walkable way to the monster')
     local tc = readAll(SERVER .. '/src/map/ai/controllers/trust_controller.cpp')
     check(tc:find('PathTo(camp, PATHFLAG_RUN)', 1, true) ~= nil and tc:find('PathAround(PMob->loc.p, 2.0f, PATHFLAG_RUN)', 1, true) ~= nil
         and tc:find('PATHFLAG_NONE', 1, true) == nil, 'the puller runs out and back (no walking path left)')

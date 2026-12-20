@@ -730,8 +730,15 @@ spawnSlime = function(zoneId, kind, at)
                     flee(mb, rec)
                 end
             end
-        elseif mb:getHPP() < 35 and math.random() < FLEE_LOW_HP_CHANCE then
-            flee(mb, rec)
+        elseif mb:getHPP() < 35 and not rec.lowHpRolled then
+            -- (2026-12-19, the user: "she slime kills arent counting") one escape attempt per slime, not one per
+            -- damaging hit: a She-Slime (+30% HP) stayed in the sub-35% band for two or three hits from a level 1
+            -- player and squad, compounding this chance into about a one-in-three escape. Metal Slimes keep their
+            -- own per-hit roll (METAL_FLEE_CHANCE), which their 4-hit catch counter already bounds.
+            rec.lowHpRolled = true
+            if math.random() < FLEE_LOW_HP_CHANCE then
+                flee(mb, rec)
+            end
         end
     end)
 

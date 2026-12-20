@@ -228,7 +228,7 @@ local function mateOnJob(player, job)
     return nil
 end
 
-local function withMateJob(original, job, label)
+local function withMateJob(original, job, label, guslamStart)
     return function(player, ...)
         local mate = mateOnJob(player, job)
         if mate == nil then
@@ -237,6 +237,11 @@ local function withMateJob(original, job, label)
 
         local results = { pcall(original, standIn(player, mate), ...) }
         if results[1] then
+            -- Give the player's own eligible hands quest first choice of Guslam's shared event.
+            if guslamStart and results[2] then
+                results[2]:setPriority(Action.Priority.Progress - 1)
+            end
+
             return (unpack or table.unpack)(results, 2)
         end
 
@@ -272,7 +277,8 @@ local function wrapTriggers(quest, job, label, events)
                     elseif type(npcName) == 'string' and type(entry) == 'table' then
                         for _, handler in ipairs({ 'onTrigger', 'onTrade' }) do
                             if type(rawget(entry, handler)) == 'function' and not WRAPPED[entry[handler]] then
-                                entry[handler] = withMateJob(entry[handler], job, label)
+                                local guslamStart = events and npcName == 'Guslam' and handler == 'onTrigger'
+                                entry[handler] = withMateJob(entry[handler], job, label, guslamStart)
                                 WRAPPED[entry[handler]] = true
                             end
                         end

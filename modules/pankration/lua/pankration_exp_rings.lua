@@ -39,7 +39,8 @@ end
 
 local function sendMenu(player, menu)
     player:timer(50, function(p)
-        p:customMenu(menu)
+        -- (2026-12-18) made to fit the one chat packet a menu travels in (pankration_shop.lua fitMenu)
+        p:customMenu(xi.pankration.fitMenu and xi.pankration.fitMenu(p, menu) or menu)
     end)
 end
 
@@ -207,7 +208,10 @@ xi.pankration.expRingsMenu = function(player)
         end
 
         table.insert(options, { label, function(p)
-            xi.pankration.confirmBuy(p, string.format('Buy the %s (%s) for %d jettons?', ring.name, xi.pankration.expRingText(ring), ring.price), function(buyer)
+            -- (2026-12-18, ticket kupo-105) what the ring does is said in the chat log; with it inside the question the
+            -- menu was over the 150 bytes it travels in and its answers were cut off
+            system(p, string.format('%s: %s.', ring.name, xi.pankration.expRingText(ring)))
+            xi.pankration.confirmBuy(p, string.format('Buy the %s for %d jettons?', ring.name, ring.price), function(buyer)
                 xi.pankration.buyExpRing(buyer, ring)
             end)
         end })

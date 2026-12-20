@@ -459,12 +459,12 @@ describe('Squad player mechanics', function()
             local player = spawnPlayer(cfg)
             local mate   = spawnMate(player, cfg)
 
-            mate:useJobAbility(xi.ja.FIGHTERS_ROLL, mate)
+            mate:useJobAbility(xi.jobAbility.FIGHTERS_ROLL, mate)
             xi.test.world:tickEntity(mate)
             xi.test.world:skipTime(3)
             local fighters = mate:hasStatusEffect(xi.effect.FIGHTERS_ROLL)
 
-            mate:useJobAbility(xi.ja.CHAOS_ROLL, mate)
+            mate:useJobAbility(xi.jobAbility.CHAOS_ROLL, mate)
             xi.test.world:tickEntity(mate)
             xi.test.world:skipTime(3)
             local chaos = mate:hasStatusEffect(xi.effect.CHAOS_ROLL)
@@ -493,10 +493,10 @@ describe('Squad player mechanics', function()
             assert(qultada, 'Qultada was not summoned')
             assert(not isSquadMate(qultada), 'an ordinary trust is reported as a squad mate')
 
-            qultada:useJobAbility(xi.ja.FIGHTERS_ROLL, qultada)
+            qultada:useJobAbility(xi.jobAbility.FIGHTERS_ROLL, qultada)
             xi.test.world:tickEntity(qultada)
             xi.test.world:skipTime(3)
-            qultada:useJobAbility(xi.ja.CHAOS_ROLL, qultada)
+            qultada:useJobAbility(xi.jobAbility.CHAOS_ROLL, qultada)
             xi.test.world:tickEntity(qultada)
             xi.test.world:skipTime(3)
 
@@ -777,7 +777,7 @@ describe('Squad player mechanics', function()
 
             -- one rule only: Berserk (WAR sub job) while Chaos Roll is "on cooldown"
             mate:removeAllGambits()
-            mate:addGambit(ai.t.SELF, { ai.c.JA_ON_COOLDOWN, xi.ja.CHAOS_ROLL }, { ai.r.JA, ai.s.SPECIFIC, xi.ja.BERSERK })
+            mate:addGambit(ai.t.SELF, { ai.c.JA_ON_COOLDOWN, xi.jobAbility.CHAOS_ROLL }, { ai.r.JA, ai.s.SPECIFIC, xi.jobAbility.BERSERK })
 
             player:setCharVar('TrustEngageType', 1)
             mob:updateEnmity(player)
@@ -790,7 +790,7 @@ describe('Squad player mechanics', function()
 
             local beforeRoll = mate:hasStatusEffect(xi.effect.BERSERK)
 
-            useAbility(mate, xi.ja.FIGHTERS_ROLL, mate)
+            useAbility(mate, xi.jobAbility.FIGHTERS_ROLL, mate)
             for _ = 1, 8 do
                 xi.test.world:skipTime(1)
                 xi.test.world:tick()

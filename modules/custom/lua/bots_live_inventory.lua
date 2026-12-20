@@ -48,6 +48,19 @@ L.inventoryInstalled = true
 local TOWN_GAP = 300
 local LOOT_GAP = 60
 
+-- (2026-12-15, the owner: mate inventory) asks the recruit kit (squad_recruit_kit.lua) about a squad mate's body: false
+-- without the kit (a free bot player, or a server without squad recruits)
+local function kitSays(bot, what)
+    local R = rawget(xi, 'recruits')
+    local K = type(R) == 'table' and rawget(R, 'kit') or nil
+    if type(K) ~= 'table' or type(K[what]) ~= 'function' then
+        return false
+    end
+
+    local ok, yes = pcall(K[what], bot)
+    return ok and yes == true
+end
+
 -- what its craft uses: bots_craft.lua's own rule (materials of recipes near its craft level, its wanted() :606),
 -- for a bots_craft.lua that doesn't export C.usesMaterial yet (HANDOFF L10 integration 2)
 local okC, CRAFT = pcall(require, 'modules/custom/lua/bots_craft')
@@ -286,7 +299,16 @@ local function fieldTick()
                     -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
                     -- (2026-12-03 review: watch must change nothing) the gear check with inventory on; with only the supplies
                     -- features on (ammo, ninjatools), the supplies restock alone
-                    if withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
+                    -- (2026-12-15, the owner: mate inventory) a squad mate's body at world levels 1 and 2 shops for nothing:
+                    -- its outfit, food, supplies and bag are the squad's (squad_recruit_kit.lua K.kitBag). With the "Supplies"
+                    -- perk off it still buys its ammunition and ninja tools (no ranged weapon, no scrolls)
+                    local mate = kitSays(bot, 'kitBag')
+                    if mate and kitSays(bot, 'buysSupplies') and (lastShop[id] or 0) + SHOP_GAP <= os.time() and
+                        type(L.restockSupplies) == 'function' and withPlayer(bot)
+                    then
+                        lastShop[id] = os.time()
+                        pcall(L.restockSupplies, bot, { noRanged = true })
+                    elseif not mate and withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
                         if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
                             lastShop[id] = os.time()
                             if type(L.buyEssentials) == 'function' then
@@ -386,8 +408,19 @@ if xi.bots then
                 text = string.format('heads up, I only have room for %d thing%s right now (gil takes a slot too)', free, free == 1 and '' or 's')
             end
 
+            -- (2026-12-18, Discord Tetsu "Squad Chat OFF Sends Tells After Trade") a squadmate's body sends no tell: its
+            -- squad answers a trade in party chat (v2/items.lua)
+            local v2 = rawget(xi, 'v2')
+            local member = type(v2) == 'table' and v2.member or nil
+            local okH, owner = false, nil
+            if type(member) == 'table' and type(member.heldBy) == 'function' then
+                okH, owner = pcall(member.heldBy, bot:getID())
+            end
+
+            local squadBody = okH and owner ~= nil
+
             -- (2026-12-04 review: watch changes nothing the player sees) the tell only when 'on'
-            if mode == 'on' then
+            if mode == 'on' and not squadBody then
                 BotTell(bot:getID(), from, text)
             end
 

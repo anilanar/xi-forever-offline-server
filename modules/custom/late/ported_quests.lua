@@ -30,4 +30,34 @@ m:addOverride('xi.server.onServerStart', function()
     end
 end)
 
+-- (2026-12-15, Kiltnodi again on v0.4.28: "nothing happened at either cutscene location") the change above was not
+-- enough for his character. Now the character itself is put right when it logs in: Transformations accepted, and no
+-- step of it (or a step this server doesn't have) counts as the Imperial Whitegate done (Prog 1), the step the first
+-- Alzadaal cutscene waits for. The quest's own handlers then go on as usual. What is found is written to the log.
+local function fixTransformations(player)
+    local log, id = xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.TRANSFORMATIONS
+    if player:getQuestStatus(log, id) ~= xi.questStatus.QUEST_ACCEPTED then
+        return
+    end
+
+    local prog = xi.quest.getVar(player, log, id, 'Prog')
+    if prog >= 1 and prog <= 4 then
+        return
+    end
+
+    xi.quest.setVar(player, log, id, 'Prog', 1)
+    print(string.format('[ported_quests] %s: Transformations step %d -> 1 (go to Alzadaal Undersea Ruins)', player:getName(), prog))
+end
+
+m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
+    super(player, firstLogin, zoning)
+
+    if not zoning then
+        local ok, err = pcall(fixTransformations, player)
+        if not ok then
+            print('[ported_quests] ' .. tostring(err))
+        end
+    end
+end)
+
 return m

@@ -187,6 +187,8 @@ local function say(player, mate, event, vars)
     -- the person is you, the verb follows, and a line that starts with it starts with a capital
     if vars ~= nil and (vars.who == 'you' or vars.who == 'You') then
         text = text:gsub('([Yy]ou) does ', '%1 do '):gsub('([Yy]ou) has ', '%1 have '):gsub('([Yy]ou) is ', '%1 are ')
+        -- (2026-12-18, Hasuko: "You already has Sneak") the same with "already" in between
+        text = text:gsub('([Yy]ou) already has ', '%1 already have ')
         text = text:gsub('^you', 'You')
     end
 
@@ -384,7 +386,8 @@ end
 -- with none, the first fallen squad mate (a mate takes a Raise since 2026-11-28: "raise Testpld" worked, "raise" did not)
 local function firstFallen(player)
     local ok, party = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil -- (alliances, 2026-12-13: as party(player) below)
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
     local mate = nil
@@ -733,8 +736,10 @@ local function nameTokens(entity)
 end
 
 local function party(player)
+    -- (alliances, 2026-12-13) with an alliance formed a request can name its members too: alliance_calls.lua says whom
     local ok, list = pcall(function()
-        return player:getPartyWithTrusts()
+        local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+        return calls ~= nil and calls.party(player, 'on') or player:getPartyWithTrusts()
     end)
 
     local out = {}
@@ -950,7 +955,9 @@ local function noNeed(d, fam, target)
 
         -- (B3a, 2026-11-25, "/p cure Momo" while Momo slept after the fight: "there is nothing to cure") a sleeping member is not
         -- turned down for having full HP: the Cure is what wakes them. Who gets an untargeted "cure" is unchanged (you).
-        if ok and hpp ~= nil and hpp >= d.NEED_HP and not asleep(target) then
+        -- (2026-12-16, Discord blitz) the camp's top-up for the bodies' healers (squad.lua SQUAD_CAMPX.topUp, R.campTopUp set only
+        -- around that one reading) cures up to the camp's Ready HP: one over 90 could never be reached by a cure
+        if ok and hpp ~= nil and hpp >= (R.campTopUp or d.NEED_HP) and not asleep(target) then
             return 'noneed'
         end
     elseif fam.need == 'status' then
@@ -1389,7 +1396,8 @@ function R.read(player, text, bots)
     end
 
     -- (answered: a Classic squad mate in the party has read the line too, and said why not)
-    local answered = false
+    -- (2026-12-16) the camp's top-up (R.campTopUp) is quiet too: a healer that takes it says so, nobody says why not
+    local answered = R.campTopUp ~= nil
     for _, member in ipairs(party(player)) do
         answered = answered or member:getObjType() == xi.objType.TRUST
     end

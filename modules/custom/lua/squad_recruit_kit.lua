@@ -56,7 +56,7 @@
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
-local m = Module:new('squad_recruit_kit')
+local m = {} -- (a plain table: this file overrides nothing, and a Module:new with no overrides logs "No overrides declared" as an error at every server start)
 
 xi = xi or {}
 xi.recruits = xi.recruits or {}
@@ -67,6 +67,8 @@ local K = R.kit
 K.GEAR_PREFIX = '[RG]'             -- bot var [RG]<item id> = 1 an issued piece, 2 issued ammunition (a stack),
                                    -- 3 (2026-12-11) a piece it had already: the outfit's while it serves, never deleted
 K.COUNT_PREFIX = '[RN]'            -- (2026-12-11) bot var [RN]<item id> = how many of a piece (kind 1) were issued
+K.OWN_PREFIX  = '[RO]'             -- (2026-12-15) bot var [RO]<item id> = 1 its own piece (once kind 3): never handed out
+K.needNow     = K.needNow or {}    -- (2026-12-15) [bot id] = { [item id] = copies } its outfit and gear sets need (K.outfit)
 K.ALLOWANCE_MAX = 30000            -- (2026-12-11) the most gil one hand-out for supplies takes from the owner
 K.SHORT_TELL_S  = 600              -- (2026-12-11) an owner who cannot pay is told at most this often per recruit
 K.AMMO_STACK  = 99
@@ -77,8 +79,18 @@ K.NOT_MATE    = { SQUAD_FOODU_ = true, SQUAD_FOODX_ = true, SQUAD_FOODD_ = true,
     -- the mate's merit record (squad_recruit_merits.lua M.carry): the mate's own, never copied to its character's id
     SQUAD_RM_ = true, SQUAD_RMS_ = true, SQUAD_RMP_ = true }
 K.RANGED, K.AMMO = 2, 3
+K.KIT_AMMO    = 'SQUAD_AMMO_KIT'   -- (2026-12-15, Discord Jaymz) local var: the ammunition its outfit names, which this kit
+                                   -- issues and puts on (0: none); bots_live_fixes.lua restocks no ammunition over it
 K.SLOTS       = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } -- main first: a two-handed weapon decides the sub slot
 K.AMMO_SKILLS = { [25] = true, [26] = true, [27] = true } -- archery, marksmanship, throwing: ammunition that is used up
+-- (2026-12-15, Discord Syfin / the owner: a mate's bag at world levels 1 and 2, K.bagKeep)
+K.RESERVE     = 5                  -- free inventory places a mate body keeps for loot and supplies
+K.HARD_MIN    = 2                  -- below this, cheap junk is thrown away (last resort)
+K.TRASH_MAX   = 200                -- the most gil a whole stack thrown away may be worth
+K.DEEP_S      = 60                 -- its wardrobes and Mog Case are looked through at most this often
+K.FULL_TELL_S = 600                -- "its bag is nearly full" at most this often per mate
+K.CASE_PREFIX = '[RC]'             -- bot var [RC]<item id> = how many it put in its Mog Case for its owner
+K.CLEAN_VAR   = '[Recruit]BagClean' -- bot var: 1 when a recruited bot player's old bag was cleaned out
 
 local function tell(player, text)
     if type(R.tell) == 'function' then
@@ -260,7 +272,10 @@ K.PICKED = '[Recruit]KitPicked' -- local var: the job and level Auto-equip last 
 K.SWAP_KEEP_S = 600             -- the swapped outfit is chosen again at most this often while nothing changed
 local swaps = {}                -- [bot id] = { key, outfit, at }
 
-K.wearing = function(bot, mate, owner)
+-- (2026-12-19, Discord Yurial: "does not carry magic slacks of a gear set" at a level up) choose: Auto-equip may pick now. Only
+-- K.dress says so, as it hands the pieces out right after; gear swaps (gearswap.lua S.apply) ask in a fight too and get the outfit
+-- as it is until then.
+K.wearing = function(bot, mate, owner, choose)
     local want = K.wanted(mate)
     local squad = rawget(xi, 'squad')
     if owner == nil or type(squad) ~= 'table' or type(squad.bodyGear) ~= 'function' then
@@ -278,6 +293,15 @@ K.wearing = function(bot, mate, owner)
     local mark = live.job * 1000 + live.own
     live.pick = bot:getLocalVar(K.PICKED) ~= mark
     live.synced = live.level < live.own
+    if live.pick and choose ~= true then
+        if not live.synced then
+            return want
+        end
+
+        live.pick = false
+    end
+
+    local picks = live.pick
     if not live.pick and not live.synced then
         swaps[bot:getID()] = nil
         return want
@@ -298,7 +322,10 @@ K.wearing = function(bot, mate, owner)
     end
 
     local okG, outfit = pcall(squad.bodyGear, owner, mate, live)
-    bot:setLocalVar(K.PICKED, mark)
+    if picks then
+        bot:setLocalVar(K.PICKED, mark)
+    end
+
     if not okG or type(outfit) ~= 'table' then
         print('[recruits] kit gear: ' .. tostring(outfit))
         return K.wanted(mate)
@@ -376,6 +403,13 @@ local function takeBack(bot, id)
     elseif kind == 3 then
         left = 0
     end
+    -- (2026-12-15, the owner: "no risk we duplicate gear now that mates give what they carry?") a piece it had already is
+    -- marked for good ([RO]): K.bagKeep never hands it to its owner, though it is no longer the outfit's
+    if kind == 3 then
+        bot:setCharVar(K.OWN_PREFIX .. id, 1)
+    end
+
+    local failed = false
     for _ = 1, 20 do -- (a piece may sit in more than one bag)
         local loc = whereIs(bot, id)
         local have = tonumber(bot:getItemCount(id)) or 0
@@ -391,6 +425,7 @@ local function takeBack(bot, id)
             -- (not that many in this one bag: one at a time)
             ok, done = pcall(bot.delItem, bot, id, 1, loc)
             if not ok or not done then
+                failed = true
                 break
             end
 
@@ -398,8 +433,106 @@ local function takeBack(bot, id)
         end
     end
 
+    -- (2026-12-15) a copy that could not be deleted keeps its mark (how many are left to take back): unmarked, K.bagKeep
+    -- would hand an issued piece to its owner, and the kit would issue another. Tried again at its next look
+    if failed and kind ~= 3 then
+        if left ~= math.huge then
+            bot:setCharVar(K.COUNT_PREFIX .. id, left)
+        end
+
+        return false
+    end
+
     bot:setCharVar(K.GEAR_PREFIX .. id, 0)
     bot:setCharVar(K.COUNT_PREFIX .. id, 0)
+    return true
+end
+
+-- (2026-12-15, Discord Syfin/Jaymz: "has no room for 9 pieces of its outfit (its bag is full)", and a player without squad
+-- bags cannot reach its bag to empty it) issued pieces live in its Mog Wardrobes 1-7 (80 places each on a mate's body), so
+-- its inventory stays free for loot and supplies. The game wears from them (whereIs finds a piece there). bots.cpp
+-- BotMoveItem moves a piece as a client drag does; without it, or when it fails, a piece stays in the inventory, as before.
+K.WARDROBES = { 'WARDROBE', 'WARDROBE_2', 'WARDROBE_3', 'WARDROBE_4', 'WARDROBE_5', 'WARDROBE_6', 'WARDROBE_7' }
+
+local function wardrobes()
+    local out = {}
+    for _, name in ipairs(K.WARDROBES) do
+        local c = xi.inv and xi.inv[name]
+        if c ~= nil then
+            out[#out + 1] = c
+        end
+    end
+
+    return out
+end
+
+local function freeIn(bot, container)
+    local ok, n = pcall(bot.getFreeSlotsCount, bot, container)
+    return ok and tonumber(n) or 0
+end
+
+-- free places in its wardrobes (0 without BotMoveItem: nothing goes there)
+K.wardrobeRoom = function(bot)
+    if type(BotMoveItem) ~= 'function' then
+        return 0
+    end
+
+    local n = 0
+    for _, c in ipairs(wardrobes()) do
+        n = n + freeIn(bot, c)
+    end
+
+    return n
+end
+
+-- one copy of the piece in its inventory, not worn, into the first wardrobe with room. -> true when it moved
+K.toWardrobe = function(bot, id)
+    if type(BotMoveItem) ~= 'function' then
+        return false
+    end
+
+    local inv = xi.inv and xi.inv.INVENTORY or 0
+    local ok, items = pcall(bot.findItems, bot, id)
+    for _, it in ipairs((ok and type(items) == 'table') and items or {}) do
+        local okL, loc, state, slot, qty = pcall(function()
+            return it:getLocationID(), it:state(), it:getSlotID(), it:getQuantity()
+        end)
+        if okL and loc == inv and state ~= (xi.itemState and xi.itemState.EQUIPPED) and slot ~= nil then
+            for _, c in ipairs(wardrobes()) do
+                if freeIn(bot, c) > 0 then
+                    local okM, moved = pcall(BotMoveItem, bot:getID(), inv, slot, c, math.max(1, tonumber(qty) or 1))
+                    return okM and moved == true
+                end
+            end
+
+            return false
+        end
+    end
+
+    return false
+end
+
+-- issued pieces (1) and its own pieces the outfit uses (3) that sit in its inventory, not worn, go to a wardrobe with room
+-- (ammunition, 2, stays: it stacks). Frees a bag that filled up before this. -> how many moved
+K.tidyIssued = function(bot, have)
+    if type(BotMoveItem) ~= 'function' then
+        return 0
+    end
+
+    local n = 0
+    for id, kind in pairs(have or K.issued(bot)) do
+        if kind == 1 or kind == 3 then
+            for _ = 1, 20 do -- (one copy a move)
+                if not K.toWardrobe(bot, id) then
+                    break
+                end
+
+                n = n + 1
+            end
+        end
+    end
+
+    return n
 end
 
 -- (Squadmates V2, 2026-12-11, Gambits on bot bodies B) the pieces of the mate's WS gear set for its main job that pass the
@@ -566,6 +699,10 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
+    -- (2026-12-15, the owner: no duplicated gear) what its outfit and sets need now, so K.bagKeep never hands such a piece
+    -- out even without its mark (else it would go to its owner and be issued again)
+    K.needNow[bot:getID()] = need
+
     local changed = false
     local have = K.issued(bot)
     for id in pairs(have) do
@@ -574,6 +711,9 @@ K.outfit = function(bot, mate, full, owner, outfit)
             changed = true
         end
     end
+
+    -- (2026-12-15, Discord Syfin) what was issued before into its inventory goes to its wardrobes (K.tidyIssued)
+    K.tidyIssued(bot, K.issued(bot))
 
     local missing = 0
     for id, n in pairs(need) do
@@ -595,7 +735,10 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 free, add = tonumber(bot:getFreeSlotsCount()) or 0, K.AMMO_STACK
             end
 
-            if free < (stack and 1 or add) then
+            -- (2026-12-15, Discord Syfin) a piece goes in through its inventory (one free place) and on into a wardrobe
+            -- (K.toWardrobe): room is a free place and wardrobe room for every copy. Else the inventory, as before
+            local staged = not stack and free >= 1 and K.wardrobeRoom(bot) >= add
+            if not staged and free < (stack and 1 or add) then
                 missing = missing + 1
             elseif stack then
                 if pcall(bot.addItem, bot, id, add) then
@@ -605,9 +748,17 @@ K.outfit = function(bot, mate, full, owner, outfit)
             else
                 local given = 0
                 for _ = 1, add do -- (a piece does not stack: one at a time)
-                    if pcall(bot.addItem, bot, id, 1) then
+                    local okA, done = pcall(bot.addItem, bot, id, 1)
+                    if okA and done ~= false then
                         given = given + 1
+                        if staged and not K.toWardrobe(bot, id) and (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+                            break -- (it stayed in the inventory, which is full now)
+                        end
                     end
+                end
+
+                if given < add then
+                    missing = missing + 1
                 end
 
                 -- (2026-12-11) how many were issued, on top of what it had (its own copies stay its own)
@@ -622,6 +773,9 @@ K.outfit = function(bot, mate, full, owner, outfit)
             -- (it had one already, its starting gear: the outfit's while it serves; 2026-12-11: marked 3, it is only
             -- taken off at release, never deleted)
             bot:setCharVar(K.GEAR_PREFIX .. id, stack and 2 or 3)
+            if not stack then
+                bot:setCharVar(K.OWN_PREFIX .. id, 1) -- (2026-12-15) its own for good: never handed out (K.bagKeep)
+            end
         end
     end
 
@@ -668,6 +822,24 @@ local function owned(bot)
 end
 K.owned = owned
 
+-- (2026-12-15, Discord Syfin / the owner: "mate inventory must be right") an enlisted or recruited squad mate's body (a
+-- character with a squad card and an owner)
+K.mateBody = function(bot)
+    local ok, id = pcall(bot.getID, bot)
+    return ok and type(R.mateOf) == 'function' and type(R.ownerOf) == 'function' and R.mateOf(id) ~= nil and R.ownerOf(id) ~= nil
+end
+
+-- (2026-12-15) levels 1 and 2: a mate body's bag is the squad's too (its player cannot reach it), so the kit keeps it
+-- (K.bagKeep) and its supplies; the bots' own tidying, selling, shopping and sell trips leave it alone
+K.kitBag = function(bot)
+    return K.mateBody(bot) and not K.levelThree()
+end
+
+-- whose rules its bag follows: its owner's (owned at level 3, a mate body at levels 1 and 2), or the bots' own
+K.squadBag = function(bot)
+    return owned(bot) or K.kitBag(bot)
+end
+
 -- (2026-12-11, recruits' bags) the outfit put on from what it carries; nothing issued. full: every slot (its log in, a
 -- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
 -- pieces of the outfit it does not carry
@@ -703,24 +875,36 @@ end
 -----------------------------------
 local fitted = {} -- [bot id] = what its automaton was last built from
 
-K.automaton = function(bot)
+-- the squad setup of the mate this character is: its owner and the record (squad_puppet.lua PU.record: frame, head, attach,
+-- maneuvers as elements 1-8); nil when it is no squad mate's character, or its owner is not here
+K.puppet = function(bot)
     local id = bot:getID()
     local mateId = type(R.mateOf) == 'function' and R.mateOf(id) or nil
     local ownerId = type(R.ownerOf) == 'function' and R.ownerOf(id) or nil
     if not mateId or not ownerId or type(SQUAD_PUPPET) ~= 'table' or type(SQUAD_PUPPET.record) ~= 'function' or
-        type(R.mateRow) ~= 'function' or type(BotSetAttachments) ~= 'function'
+        type(R.mateRow) ~= 'function'
     then
-        return false
+        return nil
     end
 
     local owner = GetPlayerByID(ownerId)
     local mate = owner and R.mateRow(ownerId, mateId, nil) or nil
     if not owner or not mate then
-        return false
+        return nil
     end
 
     local okR, rec = pcall(SQUAD_PUPPET.record, owner, mate)
-    if not okR or type(rec) ~= 'table' or type(rec.frame) ~= 'string' or type(rec.head) ~= 'string' then
+    if not okR or type(rec) ~= 'table' then
+        return nil
+    end
+
+    return owner, rec
+end
+
+K.automaton = function(bot)
+    local id = bot:getID()
+    local _, rec = K.puppet(bot)
+    if type(BotSetAttachments) ~= 'function' or rec == nil or type(rec.frame) ~= 'string' or type(rec.head) ~= 'string' then
         return false
     end
 
@@ -948,6 +1132,7 @@ K.dress = function(bot, owner, e, mate, why)
     -- (2026-12-11) level 3: no issued outfit; what was issued at a free level goes back (the header). (Squadmates V2
     -- step 5) the same with the "Gear" perk off, at any level.
     if K.levelThree() or not K.sharedGear(bot) then
+        bot:setLocalVar(K.KIT_AMMO, 0) -- (nothing issued: the bots' own ammunition restock as before)
         local okE, engaged = pcall(bot.isEngaged, bot)
         if not owned(bot) then
             dressed[id] = false
@@ -964,7 +1149,7 @@ K.dress = function(bot, owner, e, mate, why)
             return false
         end
 
-        local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
+        local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner, true)) -- (its mode's gear set over its outfit)
         dressed[id] = dressed[id] or next(want) ~= nil
         if K.fighting(bot, want) then
             return false
@@ -995,7 +1180,7 @@ K.dress = function(bot, owner, e, mate, why)
         return false
     end
 
-    local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner)) -- (its mode's gear set over its outfit)
+    local want = K.layered(bot, owner, mate, K.wearing(bot, mate, owner, true)) -- (its mode's gear set over its outfit)
     dressed[id] = dressed[id] or next(want) ~= nil
     if K.fighting(bot, want) then
         return false
@@ -1003,6 +1188,7 @@ K.dress = function(bot, owner, e, mate, why)
 
     worn[id] = K.list(want)
     ammoChosen(bot, want)
+    bot:setLocalVar(K.KIT_AMMO, want[K.AMMO] or 0)
     local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
     local changed, missing = K.outfit(bot, mate, full, owner, want)
     if full then
@@ -1011,7 +1197,11 @@ K.dress = function(bot, owner, e, mate, why)
 
     if (missing or 0) > 0 and not told[id] then
         told[id] = true
-        tell(owner, string.format('%s has no room for %d piece%s of its outfit (its bag is full).', e.name, missing, missing == 1 and '' or 's'))
+        -- (2026-12-15, the owner) said as what its owner can do: room in their bag lets it hand over what it holds for them
+        tell(owner, string.format('%s has no room for %d piece%s of its outfit: make room in your bag and it hands you what it carries for you.',
+            e.name, missing, missing == 1 and '' or 's'))
+    elseif missing == 0 then
+        told[id] = nil -- (2026-12-15) its outfit is whole again: a bag that fills up later is said again
     end
 
     return changed
@@ -1069,9 +1259,11 @@ K.leave = function(id, bot, owner, e)
 
     if bot then
         bot:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
+        bot:setLocalVar(K.KIT_AMMO, 0)
         K.strip(bot)
         pcall(K.foodBack, bot)
         pcall(K.suppliesBack, bot, owner, mateId) -- (2026-12-12) free items back, yours back to your count
+        pcall(K.bagOut, bot, owner) -- (2026-12-15) what it put in its Mog Case for you comes to you (K.bagKeep)
     end
 
     fitted[id], told[id], dressed[id], worn[id], swaps[id] = nil, nil, nil, nil, nil
@@ -1203,7 +1395,8 @@ K.food = function(bot, owner, mate)
 
     local have = tonumber(bot:getItemCount(id)) or 0
     local add = K.FOOD_KEEP - have
-    if add <= 0 or (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+    -- (2026-12-15) a new stack never takes the last K.SUPPLY_ROOM places (room for loot); one it has is filled up
+    if add <= 0 or (tonumber(bot:getFreeSlotsCount()) or 0) < (have > 0 and 1 or 1 + K.SUPPLY_ROOM) then
         return changed
     end
 
@@ -1243,7 +1436,8 @@ K.ISSUED_AT     = 'KIT_ISSUED_'  -- (2026-12-12) bot local var KIT_ISSUED_<item 
 K.SUPPLY_HOLD   = 30      -- seconds an issued free item stays for its use before it goes back
 K.SPENT_PREFIX  = '[RX]'  -- (2026-12-12) bot var [RX]<item id> = 1: its free Rare one is used; none until its next town
 K.SUPPLY_KEEP   = 2       -- free items are filled up again to this many
-K.SUPPLY_ROOM   = 2       -- a new kind is issued only with at least this many free slots (room for loot)
+K.SUPPLY_ROOM   = K.RESERVE -- (2026-12-15) your traded supplies and its food take a new place only while more than
+                            -- this many are free: they never take the last K.RESERVE places (room for loot)
 K.SUPPLY_STACK  = 12      -- items are added at most this many at a time
 K.MEDS_BASE     = { 4148, 4150, 4154 } -- Antidote, Eye Drops, Holy Water
 K.ECHO_DROPS    = 4151                 -- for a character with MP
@@ -1308,8 +1502,9 @@ local function remove(bot, id, n)
     return gone
 end
 
--- up to n copies into its bags: how many came in (what its bags really took)
-local function add(bot, id, n)
+-- up to n copies into its bags: how many came in (what its bags really took). room: free places a new stack must leave
+-- (2026-12-15: K.SUPPLY_ROOM for your traded supplies; none for an item a rule asks for, used at once)
+local function add(bot, id, n, room)
     local before = carried(bot, id)
     local left = n
     for _ = 1, 20 do
@@ -1319,7 +1514,7 @@ local function add(bot, id, n)
 
         local chunk = math.min(left, K.SUPPLY_STACK)
         local now = carried(bot, id)
-        if now == 0 and (tonumber(bot:getFreeSlotsCount()) or 0) < 1 then
+        if now == 0 and (tonumber(bot:getFreeSlotsCount()) or 0) < 1 + (room or 0) then
             break
         end
 
@@ -1478,7 +1673,7 @@ K.supplyMoveIn = function(bot, owner, mate)
             for id, n in pairs(lib.stock(owner, mate.id) or {}) do
                 local var = countVar(mate.id, id)
                 if var and n > 0 then
-                    local came = add(bot, id, n)
+                    local came = add(bot, id, n, K.SUPPLY_ROOM)
                     if came > 0 then
                         owner:setCharVar(var, math.max(0, owner:getCharVar(var) - came))
                         mark(bot, K.MOVED_PREFIX, id, bot:getCharVar(K.MOVED_PREFIX .. id) + came)
@@ -1611,6 +1806,533 @@ K.rareSpent = function(bot, id)
     return isRare(id) and bot:getCharVar(K.SPENT_PREFIX .. id) > 0
 end
 
+-- (2026-12-15, the owner: mate inventory) levels 1 and 2 with the "Supplies" perk off: nothing is free, so no field top-up
+-- (bots_live_fixes.lua L.fieldTopUp), and in a town it still buys its ammunition and ninja tools with its own gil
+-- (bots_live_inventory.lua; no ranged weapon, no gear, no scrolls)
+K.buysSupplies = function(bot)
+    return K.kitBag(bot) and not perkOn(bot, 'supplies')
+end
+
+-----------------------------------
+-- (2026-12-15, Discord Syfin: "No shop would take what I have, and my auction listings are full"; the owner: mate inventory
+-- must be right) At world levels 1 and 2 nobody can reach a mate body's bag, so it is kept here (K.bagKeep), at each pass
+-- while it is in its owner's party (squad_recruits.lua step). K.RESERVE places stay free for loot and supplies:
+--   a) its stacks merged (bots_stack.lua) and issued pieces into its wardrobes (K.tidyIssued);
+--   b) what carries no kit mark goes to its owner while the owner has a free place: from its inventory, its Mog Wardrobes
+--      1-7 and what it put in its Mog Case. Never a worn or busy item, an issued one ([RG]), its food ([RF]), its supplies
+--      ([RS] [RT] [RW]), its outfit's ammunition, INV.NEVER (linkshells, seals ...), a Rare one its owner holds. With the
+--      "Gear" perk off it wears what it carries, so its gear stays: only the rest goes.
+--   c) still K.RESERVE free or fewer (a new stack of food or supplies needs one more): what an NPC buys (not Rare, not Ex) is sold in place at the shop price, the gil to its
+--      owner; what no shop takes goes in its Mog Case (BotMoveItem; [RC] marks), back to its owner when there is room or
+--      at release (K.bagOut);
+--   d) still fewer than K.HARD_MIN free: cheap junk (K.TRASH_MAX gil the stack at most; never gear, Rare, Ex or NO_SALE) is
+--      thrown away.
+-- This replaces the bots' own keep rules and sell trips for a mate body, and the hand-back of pool wins (watchLoot / giveWon).
+-----------------------------------
+local deepAt, fullTold = {}, {} -- [bot id] = os.time() of its last look in its wardrobes / of "it has things for you"
+
+local function itemName(id)
+    local ok, name = pcall(function()
+        return GetReadOnlyItem(id):getName()
+    end)
+
+    return (ok and type(name) == 'string') and string.gsub(name, '_', ' ') or string.format('item %d', id)
+end
+
+-- what an item is: { rare, ex, nosale, linkshell, gear, usable, skill }
+local function itemInfo(id)
+    local info = { rare = false, ex = false, nosale = false, linkshell = false, gear = false, usable = false, skill = 0 }
+    pcall(function()
+        local item = GetReadOnlyItem(id)
+        local f = tonumber(item:getFlag()) or 0
+        local F = xi.itemFlag or {}
+        local function has(flag)
+            return flag ~= nil and bit.band(f, flag) ~= 0
+        end
+
+        info.rare, info.ex, info.nosale, info.linkshell = has(F.RARE), has(F.EXCLUSIVE), has(F.NO_SALE), has(F.LINKSHELL)
+        local T = xi.itemType or {}
+        info.gear = (T.ARMOR ~= nil and item:isType(T.ARMOR)) or (T.WEAPON ~= nil and item:isType(T.WEAPON)) or false
+        info.usable = (T.USABLE ~= nil and item:isType(T.USABLE)) or false
+        info.skill = tonumber(item:getSkillType()) or 0
+    end)
+
+    return info
+end
+
+-- (2026-12-16, the owner's test on DEV r176: Mira handed over her Shihei and ninja tools) what a job uses up, whatever job
+-- the mate has now: Shihei and every ninja tool (the tool of each ninjutsu, spells 318-354), the Corsair's cards, the
+-- medicines and juices the squad hands out, and arrows, bolts, bullets and anything thrown. Kept, never handed out.
+local AMMO_SKILLS = { [25] = true, [26] = true, [27] = true } -- archery, marksmanship, throwing
+local supplySet
+local function jobSupply(id, info)
+    if info and AMMO_SKILLS[info.skill or 0] then
+        return true
+    end
+
+    if supplySet == nil then
+        supplySet = {}
+        local I = xi.item or {}
+        if I.SHIHEI then
+            supplySet[I.SHIHEI] = true
+        end
+
+        for spell = 318, 354 do
+            pcall(function()
+                local tool = tonumber(GetSpell(spell):getMPCost()) or 0
+                if tool > 0 then
+                    supplySet[tool] = true
+                end
+            end)
+        end
+
+        for _, name in ipairs({ 'FIRE_CARD', 'ICE_CARD', 'WIND_CARD', 'EARTH_CARD', 'THUNDER_CARD', 'WATER_CARD', 'LIGHT_CARD', 'DARK_CARD' }) do
+            if I[name] then
+                supplySet[I[name]] = true
+            end
+        end
+
+        for _, lib in ipairs({ 'squad_meds', 'squad_juice' }) do
+            local ok, L = pcall(require, 'modules/custom/lua/' .. lib)
+            for itemId in pairs((ok and type(L) == 'table' and type(L.items) == 'table') and L.items or {}) do
+                supplySet[itemId] = true
+            end
+        end
+    end
+
+    return supplySet[id] == true
+end
+K.jobSupply = function(id)
+    return jobSupply(id, itemInfo(id))
+end
+
+-- one bag's items: { id, slot, qty, container, busy } (gil and worn or busy items are marked busy)
+local function bagRows(bot, container)
+    local out = {}
+    local inv = xi.inv and xi.inv.INVENTORY or 0
+    local free = xi.itemState and xi.itemState.FREE or 0
+    local ok, items = pcall(bot.getItems, bot, container)
+    for _, it in ipairs((ok and type(items) == 'table') and items or {}) do
+        local okR, r = pcall(function()
+            local id, slot = it:getID(), it:getSlotID()
+            if not id or id == 0 or id == 65535 or slot == nil or (container == inv and slot == 0) then
+                return nil
+            end
+
+            return { id = id, slot = slot, qty = math.max(1, tonumber(it:getQuantity()) or 1), container = container,
+                busy = (tonumber(it:state()) or 0) ~= free }
+        end)
+        if okR and r then
+            out[#out + 1] = r
+        end
+    end
+
+    return out
+end
+
+-- the items the kit keeps on it: { [item id] = true }
+local function kitItems(bot)
+    local keep = {}
+    for id in pairs(K.issued(bot)) do
+        keep[id] = true
+    end
+
+    for _, prefix in ipairs({ K.FOOD_PREFIX, K.SUPPLY_PREFIX, K.MOVED_PREFIX, K.WANT_PREFIX, K.OWN_PREFIX }) do
+        for id in pairs(marks(bot, prefix)) do
+            keep[id] = true
+        end
+    end
+
+    -- (2026-12-15, the owner: no duplicated gear) what its outfit and gear sets need now stays, mark or not
+    for id in pairs(K.needNow[bot:getID()] or {}) do
+        keep[id] = true
+    end
+
+    local ammo = tonumber(bot:getLocalVar(K.KIT_AMMO)) or 0
+    if ammo ~= 0 then
+        keep[ammo] = true
+    end
+
+    local okI, INV = pcall(require, 'modules/custom/lua/bots_inventory')
+    for id in pairs((okI and type(INV) == 'table' and type(INV.NEVER) == 'table') and INV.NEVER or {}) do
+        keep[id] = true
+    end
+
+    return keep
+end
+
+local function freeOf(who)
+    local ok, n = pcall(who.getFreeSlotsCount, who)
+    return ok and tonumber(n) or 0
+end
+
+local function caseOf()
+    return xi.inv and xi.inv.MOG_CASE or nil
+end
+
+-- one row to its owner: on the owner first, then off the body (a failed removal takes it back). -> true when it went
+local function handRow(bot, owner, r)
+    local okA, added = pcall(owner.addItem, owner, r.id, r.qty)
+    if not okA or added == false then
+        return false
+    end
+
+    local okD, done = pcall(bot.delItemAt, bot, r.id, r.qty, r.container, r.slot)
+    if okD and done then
+        return true
+    end
+
+    pcall(owner.delItem, owner, r.id, r.qty, xi.inv and xi.inv.INVENTORY or 0)
+    return false
+end
+
+-- what an NPC pays for one, or 0 (xi.shop, as bots_inventory.lua sellRow)
+local function npcPrice(bot, id)
+    local ok, price = pcall(function()
+        return xi.shop.onSellPriceCheck(bot, id, bot:getNation())
+    end)
+
+    return (ok and tonumber(price)) or 0
+end
+
+local function worthOf(id)
+    local ok, p = pcall(function()
+        return GetReadOnlyItem(id):getBasePrice()
+    end)
+
+    return (ok and tonumber(p)) or 0
+end
+
+local function label(r)
+    return r.qty > 1 and string.format('%s x%d', itemName(r.id), r.qty) or itemName(r.id)
+end
+
+local function listText(names)
+    if #names <= 4 then
+        if #names <= 1 then
+            return names[1] or ''
+        end
+
+        return table.concat(names, ', ', 1, #names - 1) .. ' and ' .. names[#names]
+    end
+
+    return string.format('%s and %d more', table.concat(names, ', ', 1, 3), #names - 3)
+end
+
+-- may this row leave it? (not the kit's, not worn or busy, not a linkshell)
+-- (2026-12-16, the owner's test on DEV r176: its starting gear, a Ninja's tools and an Ex item were handed over) only loot
+-- and gifts leave it: never gear (it goes to its wardrobes: gearToWardrobes), never an Ex item, never what a job uses up
+-- (jobSupply). Food, medicines and scrolls (usable items) are not handed to you either; forRoom: when its bag is short of
+-- room they may be sold or put away like loot.
+local function loose(r, keep, ownGear, forRoom)
+    -- Alliance entry issues a glass for this member. Never put it aside as loot to give the owner later.
+    if r.busy or keep[r.id] or r.id == xi.item.PERPETUAL_HOURGLASS then
+        return false
+    end
+
+    local info = itemInfo(r.id)
+    r.info = info
+    if info.linkshell or info.gear or info.ex or jobSupply(r.id, info) then
+        return false
+    end
+
+    return forRoom == true or not info.usable
+end
+
+-- (2026-12-16) gear it carries that the kit did not issue (its starting gear, what it bought or won) goes from its inventory
+-- to its Mog Wardrobes, as issued pieces do; not arrows, bolts, bullets or anything thrown (they stack and are its job's).
+-- -> how many moved
+local function gearToWardrobes(bot, rows)
+    if type(BotMoveItem) ~= 'function' then
+        return 0
+    end
+
+    local n = 0
+    for _, r in ipairs(rows) do
+        if not r.busy then
+            local info = itemInfo(r.id)
+            if info.gear and not jobSupply(r.id, info) and K.toWardrobe(bot, r.id) then
+                n = n + 1
+            end
+        end
+    end
+
+    return n
+end
+
+-- b) what carries no kit mark to its owner. rows: { row, ... } -> names handed
+local function handOut(bot, owner, rows, keep, ownGear, done)
+    for _, r in ipairs(rows) do
+        if freeOf(owner) < 1 then
+            return
+        end
+
+        if loose(r, keep, ownGear) and not (r.info.rare and owner:hasItem(r.id)) and handRow(bot, owner, r) then
+            done.handed[#done.handed + 1] = label(r)
+        end
+    end
+end
+
+-- the Mog Case rows it put there for its owner ([RC] marks)
+local function caseRows(bot)
+    local case = caseOf()
+    if case == nil then
+        return {}
+    end
+
+    local left, out = marks(bot, K.CASE_PREFIX), {}
+    for _, r in ipairs(bagRows(bot, case)) do
+        -- An older kit may have marked a run glass. Handing it back by ID would lose the run's data.
+        if (left[r.id] or 0) >= r.qty and not r.busy and r.id ~= xi.item.PERPETUAL_HOURGLASS then
+            left[r.id] = left[r.id] - r.qty
+            out[#out + 1] = r
+        end
+    end
+
+    return out
+end
+
+-- Mog Case items back to its owner while the owner has room. -> names handed
+K.caseBack = function(bot, owner, done)
+    done = done or { handed = {} }
+    for _, r in ipairs(caseRows(bot)) do
+        if freeOf(owner) < 1 then
+            break
+        end
+
+        -- (2026-12-16) never gear, an Ex item or a job's supplies (one put there by r175, before the narrower rule)
+        local info = itemInfo(r.id)
+        local mayGo = not info.gear and not info.ex and not jobSupply(r.id, info)
+        if mayGo and not (info.rare and owner:hasItem(r.id)) and handRow(bot, owner, r) then
+            mark(bot, K.CASE_PREFIX, r.id, bot:getCharVar(K.CASE_PREFIX .. r.id) - r.qty)
+            done.handed[#done.handed + 1] = label(r)
+        end
+    end
+
+    return done.handed
+end
+
+-- c) and d): room in its inventory when its owner could not take everything. all: the whole inventory (a clean-out)
+local function makeRoom(bot, owner, keep, ownGear, all, done)
+    local inv = xi.inv and xi.inv.INVENTORY or 0
+    local target = K.RESERVE + 1 -- (and one place for its food and your supplies: K.SUPPLY_ROOM)
+    local list = {}
+    for _, r in ipairs(bagRows(bot, inv)) do
+        if loose(r, keep, ownGear, true) then
+            r.price = (r.info.rare or r.info.ex or r.info.nosale) and 0 or npcPrice(bot, r.id)
+            r.value = (r.price > 0 and r.price or worthOf(r.id)) * r.qty
+            list[#list + 1] = r
+        end
+    end
+
+    table.sort(list, function(a, b)
+        return a.value < b.value
+    end)
+
+    local purse = tonumber(R.GIL_MAX) or 999999999
+    local case = caseOf()
+    for _, r in ipairs(list) do
+        if not all and freeOf(bot) >= target then
+            break
+        end
+
+        if r.price > 0 then
+            local gil = r.price * r.qty
+            if (tonumber(owner:getGil()) or 0) + gil <= purse then
+                local okD, gone = pcall(bot.delItemAt, bot, r.id, r.qty, r.container, r.slot)
+                if okD and gone then
+                    owner:addGil(gil)
+                    r.done = true
+                    done.gil = done.gil + gil
+                    done.sold[#done.sold + 1] = label(r)
+                end
+            end
+        elseif case ~= nil and type(BotMoveItem) == 'function' then
+            local okF, room = pcall(bot.getFreeSlotsCount, bot, case)
+            if okF and (tonumber(room) or 0) > 0 then
+                local okM, moved = pcall(BotMoveItem, bot:getID(), inv, r.slot, case, r.qty)
+                if okM and moved == true then
+                    mark(bot, K.CASE_PREFIX, r.id, bot:getCharVar(K.CASE_PREFIX .. r.id) + r.qty)
+                    r.done = true
+                    done.cased[#done.cased + 1] = label(r)
+                end
+            end
+        end
+    end
+
+    -- d) the last resort: cheap junk, never gear, Rare or Ex
+    for _, r in ipairs(list) do
+        if freeOf(bot) >= K.HARD_MIN then
+            break
+        end
+
+        -- (2026-12-15, code review of r175) never a NO_SALE item either: its base price of 0 is no sign it is junk
+        if not r.done and not r.info.gear and not r.info.rare and not r.info.ex and not r.info.nosale and
+            worthOf(r.id) * r.qty <= K.TRASH_MAX then
+            local okD, gone = pcall(bot.delItemAt, bot, r.id, r.qty, r.container, r.slot)
+            if okD and gone then
+                done.trashed[#done.trashed + 1] = label(r)
+            end
+        end
+    end
+end
+
+local function says(done)
+    local parts = {}
+    if #done.handed > 0 then
+        parts[#parts + 1] = 'hands you the ' .. listText(done.handed)
+    end
+
+    if #done.sold > 0 then
+        parts[#parts + 1] = string.format('sells the %s for %d gil (yours: your bag is full)', listText(done.sold), done.gil)
+    end
+
+    if #done.cased > 0 then
+        parts[#parts + 1] = string.format('puts the %s in its Mog Case (yours when you have room)', listText(done.cased))
+    end
+
+    if #done.trashed > 0 then
+        parts[#parts + 1] = 'throws away the ' .. listText(done.trashed)
+    end
+
+    return parts
+end
+
+-- (2026-12-15, the owner: what does it cost?) [bot id] = { sig, at }: its inventory and its owner's room at its last whole
+-- look. A pass that finds both unchanged does nothing (no char var reads, which go to the database) until K.DEEP_S passed
+local lastLook = {}
+
+-- its inventory as one string (item ids and counts) and whether its owner has room: what decides whether a look is needed
+local function bagSig(bot, owner, rows)
+    local parts = {}
+    for _, r in ipairs(rows) do
+        parts[#parts + 1] = r.id .. ':' .. r.qty .. (r.busy and 'b' or '')
+    end
+
+    table.sort(parts)
+    return table.concat(parts, ',') .. '|' .. (freeOf(owner) > 0 and 1 or 0)
+end
+
+-- its bag kept, at each pass (squad_recruits.lua step; levels 1 and 2). opts.all: a clean-out of its whole inventory (a
+-- recruited bot player's first pass as a mate). -> what was done: { handed, sold, gil, cased, trashed, free }
+K.bagKeep = function(bot, owner, opts)
+    opts = opts or {}
+    local done = { handed = {}, sold = {}, gil = 0, cased = {}, trashed = {}, free = 0 }
+    if bot == nil or owner == nil or not K.kitBag(bot) or owned(bot) then
+        return done
+    end
+
+    local id = bot:getID()
+    local inv = xi.inv and xi.inv.INVENTORY or 0
+    local now = os.time()
+    -- (2026-12-15) nothing changed since its last whole look (its inventory, its owner's room): nothing to do this pass
+    local last = lastLook[id]
+    if not opts.all and last and now - last.at < K.DEEP_S and last.sig == bagSig(bot, owner, bagRows(bot, inv)) then
+        done.free = freeOf(bot)
+        done.skipped = true
+        return done
+    end
+
+    -- a) merged and tidied
+    if freeOf(bot) < K.RESERVE then
+        local okS, S = pcall(require, 'modules/custom/lua/bots_stack')
+        if okS and type(S) == 'table' and type(S.stack) == 'function' then
+            pcall(S.stack, bot)
+        end
+    end
+
+    pcall(K.tidyIssued, bot)
+    pcall(gearToWardrobes, bot, bagRows(bot, inv))
+
+    -- b) to its owner: its inventory at each pass, its wardrobes and Mog Case now and then
+    local keep = kitItems(bot)
+    local ownGear = not K.sharedGear(bot)
+    handOut(bot, owner, bagRows(bot, inv), keep, ownGear, done)
+    if (opts.all or now - (deepAt[id] or 0) >= K.DEEP_S) and freeOf(owner) > 0 then
+        deepAt[id] = now
+        for _, c in ipairs(wardrobes()) do
+            handOut(bot, owner, bagRows(bot, c), keep, ownGear, done)
+        end
+
+        K.caseBack(bot, owner, done)
+    end
+
+    -- c) d) its owner could not take it all and its bag is short of room (a clean-out: all that is left)
+    -- (2026-12-15, code review of r175) the same mark as a new stack of food or supplies needs (1 + K.SUPPLY_ROOM free): at
+    -- exactly K.RESERVE free nothing could come in, and nothing made room
+    if opts.all or freeOf(bot) < K.RESERVE + 1 then
+        makeRoom(bot, owner, keep, ownGear, opts.all, done)
+    end
+
+    done.free = freeOf(bot)
+    -- (2026-12-15, the owner: "how does it help the player if they can't reach the bags anyway?") its owner hears only
+    -- what they can use: what they were handed, and, while their bag is full, that it holds things for them and that
+    -- room in their bag brings them. What it sold, cased or threw away it sorts out itself: printed for the log only.
+    if #done.handed > 0 then
+        tell(owner, string.format('%s hands you the %s.', bot:getName(), listText(done.handed)))
+    end
+
+    local quiet = { handed = {}, sold = done.sold, gil = done.gil, cased = done.cased, trashed = done.trashed }
+    local parts = says(quiet)
+    if #parts > 0 then
+        print(string.format('[recruits] %s %s', bot:getName(), table.concat(parts, ', ')))
+    end
+
+    if freeOf(owner) < 1 and now - (fullTold[id] or 0) >= K.FULL_TELL_S then
+        local waiting = 0
+        for _, r in ipairs(bagRows(bot, inv)) do
+            if loose(r, keep, ownGear) then
+                waiting = waiting + 1
+            end
+        end
+
+        waiting = waiting + #caseRows(bot)
+        if waiting > 0 then
+            fullTold[id] = now
+            tell(owner, string.format('%s has %d thing%s for you: make room in your bag and it hands %s over.', bot:getName(),
+                waiting, waiting == 1 and '' or 's', waiting == 1 and 'it' or 'them'))
+        end
+    end
+
+    lastLook[id] = { sig = bagSig(bot, owner, bagRows(bot, inv)), at = now }
+    return done
+end
+
+-- (2026-12-15) a recruited bot player's first pass as a mate: its old life (materials, auction stock, gear) goes as above,
+-- its whole inventory at once. Its auction listings are left as they are. -> true when it ran
+K.cleanOut = function(bot, owner)
+    if bot:getCharVar(K.CLEAN_VAR) ~= 0 or not K.kitBag(bot) or owned(bot) then
+        return false
+    end
+
+    K.bagKeep(bot, owner, { all = true })
+    bot:setCharVar(K.CLEAN_VAR, 1)
+    return true
+end
+
+K.forgetBag = function(id)
+    deepAt[id], fullTold[id], lastLook[id], K.needNow[id] = nil, nil, nil, nil
+end
+
+-- its log out, a dismiss or a release: what it put in its Mog Case for you comes to you (what does not fit stays marked for
+-- the next time). released (squad_recruits.lua freeBot only): its next enlistment as a recruited bot player cleans out
+-- again. (2026-12-15, code review of r175: cleared at every log out and dismiss, the clean-out ran again each time and sold
+-- or cased what was waiting for its owner)
+K.bagOut = function(bot, owner, released)
+    if owner ~= nil then
+        local handed = K.caseBack(bot, owner)
+        if #handed > 0 then
+            tell(owner, string.format('%s hands you the %s from its Mog Case.', bot:getName(), listText(handed)))
+        end
+    end
+
+    if released then
+        bot:setCharVar(K.CLEAN_VAR, 0)
+    end
+
+    K.forgetBag(bot:getID())
+end
+
 K.wrap = function()
     -- bots_gear.lua: no shopping, no dressing from its own lists
     local okG, GR = pcall(require, 'modules/custom/lua/bots_gear')
@@ -1642,6 +2364,40 @@ K.wrap = function()
         end
     end
 
+    -- (2026-12-15, the owner: mate inventory) a mate body at levels 1 and 2 with no outfit for its job is still dressed from
+    -- what it carries, but buys nothing: its gil is its owner's and its bag the squad's (K.kitBag)
+    if okG and type(GR) == 'table' and not GR._mateBag then
+        GR._mateBag = true
+        local function hasWeapon(bot)
+            return type(GR.hasWeapon) ~= 'function' or GR.hasWeapon(bot)
+        end
+
+        local noBuy = {
+            check = function() return false end,
+            catchUp = function() return 0 end,
+            weaponFirst = function(bot)
+                if not hasWeapon(bot) and type(GR.fillEmpty) == 'function' then
+                    GR.fillEmpty(bot) -- (one it carries)
+                end
+
+                return hasWeapon(bot)
+            end,
+            forRole = function(bot) return hasWeapon(bot) end,
+        }
+        for name, answer in pairs(noBuy) do
+            local base = GR[name]
+            if type(base) == 'function' then
+                GR[name] = function(bot, ...)
+                    if K.kitBag(bot) then
+                        return answer(bot, ...)
+                    end
+
+                    return base(bot, ...)
+                end
+            end
+        end
+    end
+
     -- bots_inventory.lua: an issued piece is kept, never sold or given
     local okI, INV = pcall(require, 'modules/custom/lua/bots_inventory')
     if okI and type(INV) == 'table' and type(INV.addNeeds) == 'function' then
@@ -1659,12 +2415,14 @@ K.wrap = function()
 
     -- (2026-12-11, recruits' bags) what an owned recruit carries is its owner's: no tidying (selling, trashing, storing
     -- in the Mog Safe or Case, where the Bag window does not reach), no giving up for room, no market sales
+    -- (2026-12-15, Discord Syfin) and a mate body at levels 1 and 2 (K.squadBag): its bag is kept by K.bagKeep, so no bag-full
+    -- question, no sell trip, no auction listings of its own
     if okI and type(INV) == 'table' and not INV._recruitBags then
         INV._recruitBags = true
         local tidy, room, giveable = INV.tidy, INV.makeRoomFor, INV.giveable
         if type(tidy) == 'function' then
             INV.tidy = function(bot, ...)
-                if owned(bot) then
+                if K.squadBag(bot) then
                     return tonumber(bot:getFreeSlotsCount()) or 0
                 end
 
@@ -1674,7 +2432,7 @@ K.wrap = function()
 
         if type(room) == 'function' then
             INV.makeRoomFor = function(bot, need, ...)
-                if owned(bot) then
+                if K.squadBag(bot) then
                     return (tonumber(bot:getFreeSlotsCount()) or 0) >= (tonumber(need) or 1)
                 end
 
@@ -1684,7 +2442,7 @@ K.wrap = function()
 
         if type(giveable) == 'function' then
             INV.giveable = function(bot, ...)
-                if owned(bot) then
+                if K.squadBag(bot) then
                     return {}
                 end
 
@@ -1706,7 +2464,7 @@ K.wrap = function()
             local base = C[name]
             if type(base) == 'function' then
                 C[name] = function(bot, ...)
-                    if owned(bot) then
+                    if K.squadBag(bot) then
                         return answer(bot, ...)
                     end
 

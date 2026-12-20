@@ -336,18 +336,12 @@ CCharStatusPacket::CCharStatusPacket(CCharEntity* PChar)
     flags4.GeoIndiFlag    = 0;
     flags4.JobMasterFlag  = PChar->getMod(xi::Mod::SUPERIOR_LEVEL) == 5 && PChar->m_jobMasterDisplay;
 
-    // (XI: Forever Offline, 2026-11-23) the game-mode marks, the same as char_update.cpp, so you see your own
+    // (XI: Forever Offline) a character with a game mode shows no new-player mark, the same as char_update.cpp.
+    // (2026-12-18) The shields are letters of their own now, so the game's own marks set above are no longer lent to
+    // the modes (hardcoreutils::modeMarks).
+    if (hardcoreutils::modeMarks(PChar).mode != 0)
     {
-        const auto marks       = hardcoreutils::modeMarks(PChar);
-        flags0.PlayOnelineFlag = marks.pol;
-        flags3.TrialFlag       = marks.trial;
-        flags3.MentorFlag      = marks.mentor;
-        flags3.LfgMasterFlag   = marks.recruit;
-        flags0.AwayFlag = marks.away; // (2026-12-01) Randomized with permadeath: its own shield
-        if (marks.mode != 0)
-        {
-            flags3.NewCharacterFlag = false;
-        }
+        flags3.NewCharacterFlag = false;
     }
 
     // GEO bubble effects, changes bubble effect depending on what effect is activated.

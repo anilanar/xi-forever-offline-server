@@ -279,9 +279,12 @@ function C.badFight(members, foes, held, target, size)
         return members[1] ~= nil and members[1]:getHPP() < 25 and target ~= nil and target:getHPP() > 50
     end
 
+    -- (2026-12-11, the 15:22 session: 208 2-hours in 54 minutes, every member at once each time; one party burned
+    -- Mighty Strikes and Manafont on two goblins nobody could even reach) a member down or two monsters awake on the
+    -- party is a bad fight only once it hurts: someone under 35%. Players saved their 2-hours for that.
     local awake = #foes - (held or 0)
-    return down > 0 or low >= 2 or (healMP ~= nil and healMP < 15 and low >= 1) or
-        (awake >= 2 and target ~= nil and target:getHPP() > 50)
+    return low >= 2 or (low >= 1 and (down > 0 or (healMP ~= nil and healMP < 15) or
+        (awake >= 2 and target ~= nil and target:getHPP() > 50)))
 end
 
 -----------------------------------

@@ -91,14 +91,23 @@ local function botEntity(id)
 end
 
 -- free for a teleport errand: online, alive, not fighting, no party, not out hunting / crafting / questing
+function T.busy(id)
+    return offers[id] ~= nil or deals[id] ~= nil or botJobs[id] ~= nil
+end
+
 local function idle(bot)
     if not bot or bot:isDead() or bot:isEngaged() or bot:getPartySize() > 1 then
         return false
     end
 
-    local st = state[bot:getID()]
     local id = bot:getID()
-    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not offers[id] and not deals[id] and not botJobs[id]
+    local delivering = xi and xi.bots and rawget(xi.bots, 'deliveringPearl')
+    if delivering and delivering(id) then
+        return false
+    end
+
+    local st = state[id]
+    return not (st and (st.hunt or st.task or st.quest or st.bf)) and not T.busy(id)
 end
 
 -- the destination named in a line of chat ("tele holla", "teleport-mea", "LF tele dem"...)
@@ -270,13 +279,19 @@ local function customerArrived(bot, offer)
         return
     end
 
-    if bot:getGil() >= offer.price then
-        bot:delGil(offer.price)
+    -- (2026-12-14, Era mode step P1) bot players pay an Era character nothing (late/hardcore.lua). Not tested in the game.
+    if xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA then
+        sys(player, string.format('%s keeps the fare: bot players pay an Era character nothing.', bot:getName()))
+    else
+        if bot:getGil() >= offer.price then
+            bot:delGil(offer.price)
+        end
+
+        player:addGil(offer.price)
+        sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
+        print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     end
 
-    player:addGil(offer.price)
-    sys(player, string.format('%s pays you %d gil for the teleport.', bot:getName(), offer.price))
-    print(string.format('[bots] tele: %s paid %s %d gil (Teleport-%s)', bot:getName(), player:getName(), offer.price, DEST[offer.key].name))
     BotTell(id, player:getName(), ({ 'thanks a lot! here you go', 'ty!! sent the gil', 'perfect, thank you o/', 'ty for the tele!' })[math.random(1, 4)])
     bot:timer(5000, function(b)
         BotLeaveParty(id)

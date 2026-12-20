@@ -42,6 +42,7 @@ M.KEEP_DONE   = 40    -- results kept in the sheet
 M.STEP_EVERY  = 3     -- seconds between two refreshes (one character or one mate at a time)
 M.WRITE_EVERY = 5     -- seconds at least between two writes of the sheet
 M.WISH_EVERY  = 2     -- seconds between two looks at the wishes file
+M.OPTS_KEEP   = 90    -- seconds a mate's pick lists are kept (see optsCache)
 M.CARRIED     = { 0, 8, 10, 11, 12, 13, 14, 15, 16 } -- inventory and the eight wardrobes: what you can equip from
 
 local SLOT_WORDS = { [0] = 'main', 'sub', 'range', 'ammo', 'head', 'body', 'hands', 'legs', 'feet', 'neck', 'waist',
@@ -56,6 +57,10 @@ local chars, items, done, loaded = {}, {}, {}, false
 local online = {}                   -- [charId] = true: real players seen in the game (bots never)
 local cursor = {}                   -- [charId] = the who refreshed last
 local infoCache = {}                -- [itemId] = GetSquadItemInfo(itemId) (two database queries each: asked once)
+-- (2026-12-15, R0 freeze check: Pochy's log had !squad gearlist about 224 times a minute) a mate's pick lists cost 16
+-- gearlist runs on the main thread; they are kept for OPTS_KEEP seconds while the mate's job and level stay the same,
+-- and asked again at once after a change from the app.
+local optsCache = {}                -- ['charId:who'] = { job, level, at, opts }
 local wishSize, wishes = -1, {}
 local dirty, lastWrite, lastStep, lastWish = false, 0, 0, 0
 
@@ -424,7 +429,7 @@ local function store(c, who, entry)
 end
 
 -- One step: the character (who 0) or one of its mates
-M.refresh = function(player, who)
+M.refresh = function(player, who, fresh)
     load()
     local c = charOf(player:getID(), player:getName())
     if who == 0 then
@@ -456,8 +461,25 @@ M.refresh = function(player, who)
         return
     end
 
-    local worn, opts = M.mateGear(player, mate)
-    store(c, who, { name = tostring(mate.name or ''), job = tonumber(mate.mjob) or 0, level = mateLevel(mate, player), worn = worn, opts = opts })
+    local key = tostring(player:getID()) .. ':' .. tostring(who)
+    local job, level = tonumber(mate.mjob) or 0, mateLevel(mate, player)
+    local kept = optsCache[key]
+    local worn, opts
+    if not fresh and kept and kept.job == job and kept.level == level and now() - kept.at < M.OPTS_KEEP then
+        worn, opts = {}, kept.opts
+        local nowEq = (mate.equip and mate.equip[mate.mjob]) or {}
+        for s = 0, 15 do
+            worn[s] = tonumber(nowEq[s]) or 0
+            if worn[s] ~= 0 then
+                named(worn[s])
+            end
+        end
+    else
+        worn, opts = M.mateGear(player, mate)
+        optsCache[key] = { job = job, level = level, at = now(), opts = opts }
+    end
+
+    store(c, who, { name = tostring(mate.name or ''), job = job, level = level, worn = worn, opts = opts })
 end
 
 -----------------------------------
@@ -616,7 +638,7 @@ M.carryWishes = function(player)
             pcall(function()
                 player:printToPlayer('(XIFO app) ' .. tostring(text or ''))
             end)
-            pcall(M.refresh, player, w.who)
+            pcall(M.refresh, player, w.who, true)
             dirty, any = true, true
         end
     end
@@ -684,7 +706,7 @@ M.online = online
 M.chars = function() return chars end
 M.results = function() return done end
 M.reset = function()  -- (tests)
-    chars, items, done, loaded, cursor, infoCache = {}, {}, {}, false, {}, {}
+    chars, items, done, loaded, cursor, infoCache, optsCache = {}, {}, {}, false, {}, {}, {}
     wishSize, wishes, dirty, lastWrite, lastStep, lastWish = -1, {}, false, 0, 0, 0
     for k in pairs(online) do
         online[k] = nil

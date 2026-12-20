@@ -9,7 +9,8 @@ local function readAll(p) local f = assert(io.open(p, 'rb')); local s = f:read('
 local src = readAll(ROOT .. '/modules/custom/lua/bots.lua')
 local a = assert(src:find('xi%.bots%.CASTER = {'))
 local b = assert(src:find('\n%-%- %(bots%.cpp registers BotList', a))
-xi = { bots = {} }
+xi = { bots = { planned = function() return false end } } -- (plans: test_bots_plain_places.lua)
+assert(loadfile(ROOT .. '/modules/custom/lua/call_timer.lua'))() -- (2026-12-19) xi.callTimer: the call/death timer
 local clock = 1000
 os.time = function() return clock end
 local foes, moving, casting = 0, false, false
@@ -81,24 +82,110 @@ local rdm = entity(3, 2, 0, 5)
 xi.bots.casterTurn(rdm, {}, mob, nil)
 check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 9) < 0.01, 'RDM: 9 yalms, the squad range')
 
--- 7. cramped: walking in and getting nowhere steps the range down 3, to the job's lowest
+-- 7. (2026-12-18, Discord Tetsu) the free spot nearest to its distance. GetFurthestValidPosition stands in for the navmesh:
+-- from the monster outwards (theta as nearPosition turns it, facing 0) until the ground ends (`free`)
+local queries = 0
+local function ground(free)
+    GetFurthestValidPosition = function(from, distance, theta)
+        queries = queries + 1
+        local p = from:getPos()
+        local angle = 2 * math.pi - theta
+        local last = { x = p.x, y = 0, z = p.z }
+        for i = 1, math.floor(distance * 10) do
+            local x, z = p.x + math.cos(angle) * i / 10, p.z + math.sin(angle) * i / 10
+            if not free(x, z) then
+                break
+            end
+
+            last = { x = x, y = 0, z = z }
+        end
+
+        return last
+    end
+end
+
+local nearer = 0
+local goNearerBefore = xi.bots.goNearer
+xi.bots.goNearer = function(_, _, _, _, refused)
+    nearer = nearer + (refused and 1 or 0)
+    return false
+end
+
+-- 7a. a wall on its own line (nothing beyond x = 1): another direction, still at 15, and the one nearest its own line
 reset()
+ground(function(x) return x <= 1 end)
+blm.p = { x = 0.5, y = 0, z = 0.5 }
 local st4 = {}
-blm.p = { x = 3, y = 0, z = 0 }
-for _ = 1, 5 do
-    xi.bots.casterTurn(blm, st4, mob, nil)
-    clock = clock + 3
-end
-check(st4.space.want == 12, 'cramped (no progress 4 times): range down to 12 (was ' .. tostring(st4.space.want) .. ')')
-for _ = 1, 30 do
-    xi.bots.casterTurn(blm, st4, mob, nil)
-    clock = clock + 3
-end
-check(st4.space.want == 8, 'stuck for long: never below the job floor 8 (' .. tostring(st4.space.want) .. ')')
-blm.p = { x = 8, y = 0, z = 0 }
-clock = clock + 41
 xi.bots.casterTurn(blm, st4, mob, nil)
-check(st4.space.want == 11, 'after 40 s it tries 3 yalms more again (' .. tostring(st4.space.want) .. ')')
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 15) < 0.2 and moves[1].x <= 1,
+    'a wall on its own line: another direction, at the full 15 yalms (' .. (moves[1] and string.format('%.1f, %.1f', moves[1].x, moves[1].z) or 'no move') .. ')')
+check(queries == 12, '12 surface queries, no path searched but the one it walks (' .. queries .. ')')
+
+-- 7b. a corridor along x (walls beyond 2 yalms each side): down the corridor at 15, not in melee
+reset()
+ground(function(_, z) return math.abs(z) <= 2 end)
+blm.p = { x = 0, y = 0, z = 1.5 }
+local st6 = {}
+xi.bots.casterTurn(blm, st6, mob, nil)
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 15) < 0.2 and math.abs(moves[1].z) <= 2,
+    'a corridor: it goes 15 yalms down the corridor (' .. (moves[1] and string.format('%.1f, %.1f', moves[1].x, moves[1].z) or 'no move') .. ')')
+
+-- 7c. a small room (nothing beyond 7 yalms of the monster): the farthest it can get, below its job's 8
+reset()
+ground(function(x, z) return math.sqrt(x * x + z * z) <= 7 end)
+blm.p = { x = 2, y = 0, z = 0 }
+local st7 = {}
+xi.bots.casterTurn(blm, st7, mob, nil)
+check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 7) < 0.2 and moves[1].x > 6.5, 'a small room: 7 yalms, on its own side')
+blm.p = { x = moves[1].x, y = 0, z = moves[1].z }
+clock = clock + 3
+xi.bots.casterTurn(blm, st7, mob, nil)
+check(#moves == 1, '... and stays there: no new walk every 3 s')
+
+-- 7d. the server refuses the best spots (members on them): the next ones, at most 3 paths asked
+reset()
+ground(function() return true end)
+local asked = 0
+BotCombatMoveTo = function(id, x, y, z)
+    asked = asked + 1
+    if asked <= 2 then
+        return false
+    end
+
+    moves[#moves + 1] = { x = x, z = z }
+    return true
+end
+blm.p = { x = 3, y = 0, z = 0 }
+xi.bots.casterTurn(blm, {}, mob, nil)
+check(#moves == 1 and asked == 3 and math.abs(dist(moves[1], mob.p) - 15) < 0.2, 'two spots taken: the third, 3 paths asked')
+asked, nearer = -10, 0
+xi.bots.casterTurn(blm, {}, mob, nil)
+check(nearer == 1, 'three refused: it goes nearer (xi.bots.goNearer), no more paths asked')
+
+-- 7e. a spot it got nowhere at (a door, a ledge): left out next time
+reset()
+ground(function() return true end)
+BotCombatMoveTo = function(id, x, y, z) moves[#moves + 1] = { x = x, z = z }; return true end -- (taken, it never moves)
+blm.p = { x = 3, y = 0, z = 0 }
+local st8 = {}
+xi.bots.casterTurn(blm, st8, mob, nil)
+clock = clock + 3
+xi.bots.casterTurn(blm, st8, mob, nil)
+check(#moves == 2 and dist(moves[1], moves[2]) > 1 and math.abs(dist(moves[2], mob.p) - 15) < 0.2,
+    'got nowhere: the next walk goes to another spot at 15')
+clock = clock + 41
+xi.bots.casterTurn(blm, st8, mob, nil)
+check(dist(moves[#moves], moves[1]) < 0.2, 'after 40 s every spot is tried again: the first one')
+
+-- 7f. no navmesh answer (an area without one): its own line, as before
+reset()
+GetFurthestValidPosition = function() return nil end
+BotCombatMoveTo = function(id, x, y, z) moves[#moves + 1] = { x = x, z = z }; moving = true end
+blm.p = { x = 3, y = 0, z = 0 }
+xi.bots.casterTurn(blm, {}, mob, nil)
+check(#moves == 1 and math.abs(moves[1].x - 15) < 0.01 and math.abs(moves[1].z) < 0.01, 'no navmesh: its own line at 15')
+GetFurthestValidPosition = nil
+xi.bots.goNearer = goNearerBefore
 
 -- 8. a White Mage in cure reach (17) of the one the monster is on
 reset()
@@ -129,7 +216,8 @@ do
     local camp = { x = 0, y = 0, z = 0, zone = 1 }
     xi.bots.steppingIn = function() return vars.STEP == 1 end
     xi.bots.stepIn = function() steps = steps + 1 end
-    xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK == 1 end
+    xi.bots.behindTurn = function() return false end -- (test_bots_behind_arc.lua)
+xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK == 1 end
     BotFollow = function() follows = follows + 1 end
     xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
     check(#moves == 1 and math.abs(dist(moves[1], mob.p) - 20) < 0.01, 'camp, Range far: 20 yalms from the monster')
@@ -171,6 +259,15 @@ clock = clock + 1
 check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, '... follows at 300 s and clears the mark')
 vars['[Bot]BackAt'] = clock + 5000
 check(xi.bots.backReady(dead), 'a mark too far ahead (clock went back): never stuck')
+-- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen one never comes while its player, party or alliance fight
+local fighting = true
+local player = { getID = function() return 21 end, getZoneID = function() return 100 end, isEngaged = function() return fighting end,
+    getCharVar = function() return 0 end, hasEnmity = function() return false end }
+xi.callTimer.playerOf = function() return player end
+vars['[Bot]BackAt'], vars['[Bot]FellAt'] = 0, clock - 1000
+check(not xi.bots.backReady(dead), 'fell, its wait over, but its player fights: it does not come')
+fighting = false
+check(xi.bots.backReady(dead) and vars['[Bot]FellAt'] == 0, 'the fight is over: it comes, and its fall is forgotten')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

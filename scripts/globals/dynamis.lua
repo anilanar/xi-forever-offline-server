@@ -469,28 +469,6 @@ xi.dynamis.zoneOnZoneIn = function(player, prevZone)
         player:setCharVar('Dynamis_subjob', 0)
     end
 
-    -- XI: Forever Offline (2026-12-15, Discord Syfin: in Dynamis - Bastok every New squad mate left mid-fight for Bastok Mines)
-    -- a squad mate's character follows its player in without an hourglass of its own: it gets its player's time (and support
-    -- job rule), as a party member who entered with the player, instead of the eject.
-    if not player:hasStatusEffect(xi.effect.DYNAMIS) then
-        pcall(function()
-            local member = xi.v2 and xi.v2.member
-            local ownerId = member and type(member.heldBy) == 'function' and tonumber(member.heldBy(player)) or 0
-            local owner = ownerId > 0 and GetPlayerByID(ownerId) or nil
-            local effect = owner and owner:getZoneID() == zoneId and owner:getStatusEffect(xi.effect.DYNAMIS) or nil
-            if effect then
-                local left = math.floor((tonumber(effect:getTimeRemaining()) or 0) / 1000)
-                if left > 0 then
-                    if owner:hasStatusEffect(xi.effect.SJ_RESTRICTION) then
-                        player:addStatusEffect(xi.effect.SJ_RESTRICTION, { origin = player })
-                    end
-
-                    player:addStatusEffect(xi.effect.DYNAMIS, { duration = left, origin = player, tick = 3, icon = 0 })
-                end
-            end
-        end)
-    end
-
     if not player:hasStatusEffect(xi.effect.DYNAMIS) then
         cs = 100 -- eject event (same event in all dynamis zones)
     elseif

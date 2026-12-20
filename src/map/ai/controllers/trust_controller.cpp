@@ -26,6 +26,7 @@
 #include "ai/helpers/gambits_stepin.h"
 #include "ai/helpers/gambits_container.h"
 #include "ai/helpers/gambits_reach.h" // (2026-12-05) the squad's spell range and area radius
+#include "ai/helpers/squad_alliance_on.h"
 #include "ai/helpers/squad_cast_approach.h"
 #include "ai/helpers/squad_follow.h"
 #include "ai/helpers/squad_gear_rules.h" // (2026-12-02) a bow or gun needs ammo
@@ -38,6 +39,7 @@
 #include "ai/states/ability_state.h" // (2026-12-06) the checked recast on the state's own copy
 #include "ai/states/magic_state.h"
 #include "ai/states/range_state.h"
+#include "alliance.h"
 #include "common/earth_time.h"
 #include "data/enums/mob_mod.h"
 #include "enmity_container.h"
@@ -47,6 +49,8 @@
 #include "items/item_weapon.h"
 #include "lua/luautils.h"
 #include "mob_spell_container.h"
+#include "notoriety_container.h"
+#include "party.h"
 #include "player_controller.h"
 #include "recast_container.h"
 #include "utils/battleutils.h" // (squad bags level 3: ninja tools from the bag)
@@ -150,6 +154,43 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
         }
     }
 
+    // XI: Forever Offline (alliances, 2026-12-14, soak S) in a game alliance the party is the whole alliance: a monster on a
+    // member of pt2 or pt3 is the party's fight too (before, nobody reacted to it, not even its victim). The other parties'
+    // members, with their pets, count as members; the monsters looked at are also those with enmity on any of them (each
+    // member's notoriety list), so a member's monster counts without anyone's spawn list (a bot's are empty). The cost per
+    // call: one walk over at most 18 members and their notoriety lists (the monsters on them, a few each). Outside an
+    // alliance nothing of this runs: the answer is the one before.
+    // (2026-12-14) with alliances switched off the party alone, in a game alliance of two players too
+    const auto* PAlliance = [&]() -> const CAlliance*
+    {
+        if (PMaster->PParty == nullptr || !squad::alliance::SwitchedOn())
+        {
+            return nullptr;
+        }
+
+        return PMaster->PParty->m_PAlliance;
+    }();
+    std::vector<CBattleEntity*> allianceMembers;
+    if (PAlliance != nullptr)
+    {
+        for (const auto* PParty : PAlliance->partyList)
+        {
+            if (PParty == nullptr)
+            {
+                continue;
+            }
+
+            for (auto* PMember : PParty->members)
+            {
+                if (PMember != nullptr && PMember->loc.zone == PMaster->loc.zone)
+                {
+                    addWithPet(PMember);
+                    allianceMembers.push_back(PMember);
+                }
+            }
+        }
+    }
+
     const auto isMember = [&](const uint32 id)
     {
         return std::find(members.begin(), members.end(), id) != members.end();
@@ -200,6 +241,30 @@ auto CTrustController::PartyFoes(CCharEntity* PMaster, const position_t& anchor,
     for (const auto& [id, PEntity] : PMaster->SpawnPETList) // (a monster's pet: allegiance Mob; the players' pets are not)
     {
         consider(PEntity);
+    }
+
+    // (alliances) the monsters with enmity on a member of the alliance, each once, when the player's spawn lists did not have it
+    std::vector<CBattleEntity*> seen;
+    for (auto* PMember : allianceMembers)
+    {
+        if (PMember->PNotorietyContainer == nullptr)
+        {
+            continue;
+        }
+
+        for (auto* PFoe : *PMember->PNotorietyContainer)
+        {
+            if (PFoe == nullptr || PFoe->loc.zone != PMaster->loc.zone || std::ranges::find(seen, PFoe) != seen.end())
+            {
+                continue;
+            }
+
+            seen.push_back(PFoe);
+            if (!PMaster->SpawnMOBList.contains(PFoe->id) && !PMaster->SpawnPETList.contains(PFoe->id))
+            {
+                consider(PFoe);
+            }
+        }
     }
 
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b)
@@ -1457,7 +1522,7 @@ constexpr uint16 AbilityProvoke = 35;
 
 auto knowsProvoke(const CTrustEntity* PTrust) -> bool
 {
-    auto* PAbility = ability::GetAbility(AbilityProvoke);
+    auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(AbilityProvoke));
     if (PAbility == nullptr)
     {
         return false;
@@ -1520,7 +1585,7 @@ auto CTrustController::DoCampPullTick(timer::time_point tick, const position_t& 
         {
             if (useProvoke)
             {
-                auto* PProvoke = ability::GetAbility(AbilityProvoke);
+                auto* PProvoke = ability::GetAbility(static_cast<xi::JobAbility>(AbilityProvoke));
                 if (PProvoke != nullptr && away <= PProvoke->getRange() - 1.0f && Ability(EntityId(PMob), AbilityProvoke))
                 {
                     PTrust->PAI->PathFind->Clear();
@@ -2014,7 +2079,7 @@ auto CTrustController::Ability(const EntityId target, uint16 abilityid) -> bool
     TracyZoneScoped;
 
     // (XI: Forever Offline, squad audit N5) the ability-id recast, and for a squad mate a player's shared recast and charges
-    auto* PAbility = ability::GetAbility(abilityid);
+    auto* PAbility = ability::GetAbility(static_cast<xi::JobAbility>(abilityid));
     if (PAbility != nullptr ? POwner->IsAbilityOnRecast(PAbility) : POwner->PRecastContainer->HasRecast(xi::RecastType::Ability, static_cast<xi::Recast>(abilityid), 0s))
     {
         return false;

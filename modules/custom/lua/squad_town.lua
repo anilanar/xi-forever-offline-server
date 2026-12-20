@@ -61,7 +61,7 @@ xi.squad.townWait = function(player, member)
     end
 
     for _, mate in ipairs(GetSquad(ownerId) or {}) do
-        if mate.id == mateId and recruits.dismissMate(player, mate) then
+        if mate.id == mateId and recruits.dismissMate(player, mate, 'town') then
             if next(waiting[ownerId] or {}) == nil then
                 xi.squad.say(player, 'Your squad waits outside town and comes back when you leave (!squad town off: they come in with you).')
             end

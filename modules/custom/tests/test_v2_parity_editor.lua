@@ -164,7 +164,7 @@ check(#SWAPS == 0, 'P6: Keep: nothing is called')
 local M = { }
 do
     -- gambits_member.lua's reapply part, run on its own (the rest of the file needs the squad)
-    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100 }
+    xi.squad = { MEMBER_SLOT_ME = 99, MEMBER_SLOT_BOTS = 100, alliancesOn = function() return true end } -- (alliances switched on)
     local okM, mod = pcall(dofile, SERVER .. '/modules/custom/lua/gambits_member.lua')
     M = okM and type(mod) == 'table' and mod or {}
     xi.v2.member.cardOf, xi.v2.member.settingsId = CARD_OF, SETTINGS_ID -- (the real v2/member.lua came in with it)
@@ -185,6 +185,27 @@ if type(M.reapplyBodies) == 'function' then
     check(M.reapplyBodies(player, '99') == false and M.reapplyBodies(player, '9') == false, 'P2: "me" and an empty slot: not handled')
     check(xi.squad.botAway(player, '1', 'reapply') == true and body.vars.GAMBIT_REBUILD == 3, 'P2: squad.lua\'s hook takes the mate-body slot')
     check(xi.squad.botAway(player, '1') == false, 'P2: the hook without the reapply action changes nothing (other commands)')
+end
+
+-- A card ID can match a real party member's character ID. Only the player's own card is a match.
+do
+    local visitor = entity(CARD_SMN, xi.objType.PC, xi.job.WAR)
+    table.insert(party, 1, visitor)
+    Pw.applied = {}
+    ask('wps 12 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'active Gambits on a second player do not intercept a card setting')
+    function visitor:getGambitsEnabled()
+        return false
+    end
+
+    Pw.applied = {}
+    ask('wps 13 1 21')
+    check(Pw.applied[#Pw.applied] == body, 'a second player with Gambits off is not a mate either')
+    body.zone = 200
+    ask('wpg 14 1')
+    check(first('wp') and first('wp')[6] == 0, 'a different player does not make an absent mate look present')
+    body.zone = player.zone
+    table.remove(party, 1)
 end
 
 -- ---------------------------------------------------------------- botsec1: an invited bot has the same sections

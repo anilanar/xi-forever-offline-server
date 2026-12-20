@@ -168,6 +168,27 @@ function Pets.buyAttachments(bot)
     return bought
 end
 
+-- the owner and the puppet setup of the squad mate this character is (squad_recruit_kit.lua K.puppet), or nil
+local function squadPuppet(bot)
+    local kit = xi.recruits and xi.recruits.kit or nil
+    if kit == nil or kit.puppet == nil then
+        return nil
+    end
+
+    return kit.puppet(bot)
+end
+
+-- true for a squad mate's Puppetmaster whose owner has the automatons switched off (!squad puppet off): none is called, and
+-- one that is out goes away (bots_party.lua P.upkeep)
+function Pets.automatonOff(bot)
+    if bot:getMainJob() ~= xi.job.PUP then
+        return false
+    end
+
+    local owner = squadPuppet(bot)
+    return owner ~= nil and not SQUAD_PUPPET.rules(owner).on
+end
+
 local function automatonReady(bot)
     return pcall(function()
         if bot:getAutomatonName() == '' then
@@ -248,6 +269,19 @@ local function avatarHas(bot)
 end
 Pets.avatarHas = avatarHas -- (gambits_member.lua: the avatars a Blood Pact rule may take)
 
+local function avatarOrder(bot, S)
+    local index = bot:getLocalVar('SMN_ORDER')
+    if
+        S.AVATARS[index] and
+        now() < bot:getLocalVar('SMN_MANUAL_UNTIL') and
+        bot:getLocalVar('SMN_ORDER_LEADER') == bot:getLocalVar('GAMBIT_LEADER')
+    then
+        return index
+    end
+
+    return nil
+end
+
 -- (Squadmates V2, 2026-12-11, "Gambits on bot bodies" A) the Summoner section of Gambits for a Summoner bot: what its player
 -- chose for it in that section (squad_summoner.lua, char vars on the player under the bot's settings id, which is the card's
 -- id for a squad mate's body: SQUAD_AVATAR_<id>, SQUAD_SMN_<id>). Read here, so a body plays its card's Summoner section:
@@ -283,7 +317,8 @@ function Pets.smnPrefs(bot)
         id = v2.member.settingsId(bot, leader)
     end
 
-    return { S = S, choice = tonumber(leader:getCharVar(S.choiceVar(id))) or 0, settings = S.getSettings(leader, id) }
+    local choice = avatarOrder(bot, S) or tonumber(leader:getCharVar(S.choiceVar(id))) or 0
+    return { S = S, choice = choice, settings = S.getSettings(leader, id) }
 end
 
 -- the avatar out now (its name: 'GARUDA'), or nil
@@ -302,8 +337,8 @@ end
 
 -- (A, D) a Summoner bot sends its avatar away and calls name instead (or calls it when none is out): only an avatar its
 -- level allows (with "Spells from scrolls" on, one it has the pact of), paying the summon's MP, and at most one switch per
--- squad_summoner.lua S.SWAP_SECONDS (two pact rules for two avatars must not swap back and forth). force: not held by the
--- switch time (the first call of a fight). Returns true when name is out now.
+-- squad_summoner.lua S.SWAP_SECONDS. force: not held by the switch time (a Rule Set's pact, whose timer decides: Pets.usePact;
+-- back to the chosen avatar after one). Returns true when name is out now.
 function Pets.swapTo(bot, name, force)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if not okS or type(S) ~= 'table' or name == nil then
@@ -339,6 +374,104 @@ function Pets.swapTo(bot, name, force)
     end
 
     return false
+end
+
+-- Use the same temporary party order as a Classic mate. Leave the saved card intact.
+function Pets.orderAvatar(bot, index)
+    local prefs = Pets.smnPrefs(bot)
+    if
+        not prefs or
+        bot:getAnimation() == xi.animation.HEALING or
+        not bot:canUseMisc(xi.zoneMisc.PET) or
+        Pets.pactWaiting(bot, prefs.S) or
+        now() < bot:getLocalVar('BOT_PACT_SENT_AT') + prefs.S.PENDING_SECONDS
+    then
+        return false
+    end
+
+    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true) then
+        return false
+    end
+
+    bot:setLocalVar('SMN_ORDER', index)
+    bot:setLocalVar('SMN_ORDER_LEADER', bot:getLocalVar('GAMBIT_LEADER'))
+    bot:setLocalVar('SMN_MANUAL_UNTIL', now() + prefs.S.MANUAL_SECONDS)
+    return true
+end
+
+-- a pact is on its way: its avatar was called and the rule still asks for it (Pets.usePact). Nothing else switches then.
+function Pets.pactWaiting(bot, S)
+    local t = now()
+    return
+        bot:getLocalVar('BOT_PACT_WAIT') ~= 0 and
+        t < bot:getLocalVar('BOT_PACT_WAIT_AT') + S.PENDING_SECONDS and
+        t < bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS
+end
+
+-- a Summoner bot uses the Blood Pact `name` on aim: at once when its avatar is out, else it calls that avatar and the pact goes
+-- on a later pass. The game's own Blood Pact timer says how often (no switch hold), so two pacts with two avatars must not swap
+-- back and forth: the avatar called for one pact stays until that pact has gone (ruleIndex: an earlier rule may take over), and
+-- a pact that cannot go in S.INTENT_SECONDS is left alone as long again. Returns true when the pact was used.
+function Pets.usePact(bot, aim, name, ruleIndex)
+    local S = require('modules/custom/lua/squad_summoner')
+    local id, avatar, t = xi.jobAbility[name], S.PACTS[name][1], now()
+    local order = S.AVATARS[avatarOrder(bot, S)]
+    if order and order ~= avatar then
+        return false
+    end
+
+    -- (2026-12-13) not ready yet: no avatar is called for it either (two rules for two avatars sent them back and forth)
+    if
+        bot:hasRecast(xi.recast.ABILITY, GetAbility(id):getRecastID()) or
+        (bot:getLocalVar('BOT_PACT_GAVEUP') == id and t < bot:getLocalVar('BOT_PACT_GAVEUP_UNTIL'))
+    then
+        return false
+    end
+
+    local waitsFor = bot:getLocalVar('BOT_PACT_WAIT')
+    if waitsFor == id then
+        bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+        if t >= bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS then
+            bot:setLocalVar('BOT_PACT_WAIT', 0)
+            bot:setLocalVar('BOT_PACT_GAVEUP', id)
+            bot:setLocalVar('BOT_PACT_GAVEUP_UNTIL', t + S.INTENT_SECONDS)
+            return false
+        end
+    elseif Pets.pactWaiting(bot, S) and ruleIndex >= bot:getLocalVar('BOT_PACT_WAIT_RULE') then
+        return false
+    end
+
+    local cost = S.pactCost(bot, name)
+    if avatarOut(bot) ~= avatar then
+        -- (the avatar that is out may still be on its way to use the last pact)
+        if
+            t >= bot:getLocalVar('BOT_PACT_SENT_AT') + S.PENDING_SECONDS and
+            bot:getMP() >= S.summonCost(avatar) + cost and
+            Pets.swapTo(bot, avatar, true)
+        then
+            bot:setLocalVar('BOT_PACT_WAIT', id)
+            bot:setLocalVar('BOT_PACT_WAIT_RULE', ruleIndex)
+            bot:setLocalVar('BOT_PACT_WAIT_FROM', t)
+            bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+        end
+
+        return false
+    end
+
+    if bot:getMP() < cost or not BotAbility(bot:getID(), id, aim) then
+        return false
+    end
+
+    -- (asked again and again because the game refuses it, out of reach for example: only the first time counts as sent, so it
+    -- does not keep the other pacts waiting)
+    if bot:getLocalVar('BOT_PACT_SENT') ~= id or t >= bot:getLocalVar('BOT_PACT_AT') + S.PENDING_SECONDS then
+        bot:setLocalVar('BOT_PACT_SENT', id)
+        bot:setLocalVar('BOT_PACT_SENT_AT', t)
+    end
+
+    bot:setLocalVar('BOT_PACT_AT', t)
+    bot:setLocalVar('BOT_PACT_WAIT', 0)
+    return true
 end
 
 local function avatarFor(bot, which, target)
@@ -402,7 +535,9 @@ local function callPet(bot, which, target, byRule)
             return false
         end
     elseif job == PUP then
-        if not automatonReady(bot) then
+        if Pets.automatonOff(bot) then
+            return false
+        elseif not automatonReady(bot) then
             return false, 3600
         end
 
@@ -469,35 +604,65 @@ function Pets.ensure(bot, st, target)
     end
 end
 
--- the next maneuver a Puppetmaster bot wants: the one a rule names (1-8, squad_puppet.lua PU.ELEMENTS), else the next one
--- missing from the squad preset of its frame (PU.PRESETS: a Valoredge bot keeps Fire, Thunder, Wind up as a melee mate does)
+-- the maneuvers a squad mate's character keeps up: those of its puppet setup (elements 1-8; {} = switched off there). nil: no
+-- squad mate
+function Pets.setupManeuvers(bot)
+    local _, setup = squadPuppet(bot)
+    return setup and setup.maneuvers
+end
+
+-- the squad preset for the automaton of a bot (its build) or of your own character (the frame and head it has on; with that
+-- frame and another head, the frame's first preset)
+local function presetOf(bot, puppet)
+    local frame, head = string.lower(frameOf(bot)), nil
+    if bot:getCharVar('[Bot]Puppet') == 0 then
+        for name, part in pairs(puppet.FRAMES) do
+            frame = part.id == bot:getAutomatonFrame() and name or frame
+        end
+
+        for name, part in pairs(puppet.HEADS) do
+            head = part.id == bot:getAutomatonHead() and name or head
+        end
+    end
+
+    local first = nil
+    for _, key in ipairs(puppet.PRESET_ORDER) do
+        local preset = puppet.PRESETS[key]
+        if preset.frame == frame then
+            if preset.head == head then
+                return key
+            end
+
+            first = first or key
+        end
+    end
+
+    return first
+end
+
+-- the next maneuver a Puppetmaster wants: the one a rule names (1-8, squad_puppet.lua PU.ELEMENTS), else the next one missing
+-- from its squad setup, else from the squad preset of its automaton (PU.PRESETS: a Valoredge bot keeps Fire, Thunder, Wind up
+-- as a melee mate does)
 local function nextManeuver(bot, puppet, element)
     if element ~= nil then
         return element
     end
 
-    local frame = string.lower(frameOf(bot))
-    for _, key in ipairs(puppet.PRESET_ORDER) do
-        local preset = puppet.PRESETS[key]
-        if preset.frame == frame then
-            local wanted, have = {}, {}
-            for i, name in ipairs(preset.maneuvers) do
-                for e, element2 in ipairs(puppet.ELEMENTS) do
-                    if element2 == name then
-                        wanted[i] = e
-                    end
-                end
-            end
-
-            for e, name in ipairs(puppet.ELEMENTS) do
-                have[e] = bot:countEffect(xi.effect[string.format('%s_MANEUVER', string.upper(name))])
-            end
-
-            return puppet.nextManeuver(wanted, have)
+    local wanted, have = Pets.setupManeuvers(bot), {}
+    if wanted == nil then
+        local preset = presetOf(bot, puppet)
+        if preset == nil then
+            return nil
         end
+
+        wanted = puppet.presetWanted(preset).maneuvers
     end
 
-    return nil
+    for e, name in ipairs(puppet.ELEMENTS) do
+        have[e] = bot:countEffect(xi.effect[string.format('%s_MANEUVER', string.upper(name))])
+    end
+
+    return puppet.nextManeuver(wanted, have)
 end
 Pets.nextManeuver = nextManeuver -- (player_pets.lua: your own character's Maneuver rules)
 
@@ -702,14 +867,42 @@ function Pets.command(bot, command)
     return false
 end
 
+-- Astral Flow is on and the avatar's Astral Flow pact can still be paid (it takes all MP, so it goes once): then it comes
+-- before every other pact on the enemy, as for a Classic Summoner (squad_summoner.lua plan). Returns the pact's name, or nil.
+function Pets.astralPact(bot, target)
+    if bot:getMainJob() ~= SMN or not bot:hasStatusEffect(xi.effect.ASTRAL_FLOW) then
+        return nil
+    end
+
+    local S = require('modules/custom/lua/squad_summoner')
+    local name = avatarOut(bot)
+    if S.ASTRAL[name or ''] == nil then
+        local _, wanted = avatarFor(bot, nil, target)
+        name = wanted
+    end
+
+    local pact = S.ASTRAL[name or '']
+    if pact == nil or bot:getMP() < S.pactCost(bot, pact) then
+        return nil
+    end
+
+    return pact
+end
+
 -- one fighting turn: the pet is out, it goes for the target, and the job's own pet actions
 function Pets.fight(bot, st, target)
     if not data or not Pets.hasPetJob(bot) or not target then
         return
     end
 
+    st.petFightAt = now()
     -- (Gambits-only plan) its Rule Set decides the pet (Pets.byRules): nothing of its own here. With a set the built-in Rage
     -- choice is gone too, as for a mate (squad.lua SQUAD_HAS_SET): the set's Blood Pact rules decide the pacts.
+    -- Only the pact of an Astral Flow that is on goes in any case.
+    local astral = Pets.astralPact(bot, target)
+    if astral ~= nil and now() >= bot:getLocalVar('BOT_PACT_AT') + require('modules/custom/lua/squad_summoner').PENDING_SECONDS then
+        Pets.usePact(bot, target, astral, 0)
+    end
     if Pets.byRules(bot) then
         return
     end
@@ -783,8 +976,8 @@ Pets.PACT_GRACE = 8
 
 function Pets.smnSettle(bot, st, prefs, target)
     local S, current = prefs.S, avatarOut(bot)
-    if current == nil or now() - bot:getLocalVar('BOT_PACT_AT') < Pets.PACT_GRACE then
-        return false
+    if current == nil or now() - bot:getLocalVar('BOT_PACT_AT') < Pets.PACT_GRACE or Pets.pactWaiting(bot, S) then
+        return false -- (its last pact may still be going off, or the avatar was called for one that has not gone yet)
     end
 
     if prefs.choice == S.NONE then
@@ -794,7 +987,7 @@ function Pets.smnSettle(bot, st, prefs, target)
 
     local fixed = S.AVATARS[prefs.choice]
     if fixed ~= nil then
-        return fixed ~= current and Pets.swapTo(bot, fixed)
+        return fixed ~= current and Pets.swapTo(bot, fixed, true)
     end
 
     -- (2026-12-13, as squad_summoner.lua's plan) Auto looks at the enemy again after a rule borrowed another avatar, and not
@@ -818,6 +1011,10 @@ end
 -- (A) every think out of a fight while it plays with its player (bots.lua): the Summoner section's "between pulls" (release, or
 -- release when its MP is under half, a few seconds after the fight) and its avatar choice (smnSettle)
 function Pets.idle(bot, st)
+    if bot:getMainJob() == SMN and petOf(bot) == nil then
+        st.petNoneAt = now() -- (out of a fight with no avatar: one that is out later was called out of a fight, Pets.rest)
+    end
+
     if bot:getMainJob() ~= SMN or petOf(bot) == nil or Pets.byRules(bot) then
         return
     end
@@ -829,7 +1026,8 @@ function Pets.idle(bot, st)
 
     local between = prefs.settings.between
     local low = bot:getMaxMP() > 0 and bot:getMP() * 2 < bot:getMaxMP()
-    if (between == 1 or (between == 2 and low)) and now() - bot:getLocalVar('BOT_PACT_AT') >= Pets.PACT_GRACE then
+    local pactDone = now() - bot:getLocalVar('BOT_PACT_AT') >= Pets.PACT_GRACE and not Pets.pactWaiting(bot, prefs.S)
+    if (between == 1 or (between == 2 and low)) and pactDone then
         bot:despawnPet()
         st.petNext, st.petTarget = 0, nil
         return
@@ -866,8 +1064,18 @@ function Pets.keepsAvatarUp(bot)
     return bot:getMP() * 100 >= maxMp * line
 end
 
-function Pets.rest(bot, st)
+-- (2026-12-17, review) rulesFirst: its rules run while it sits (bots.lua xi.bots.restRules). With a rule that calls an avatar
+-- between fights it let the avatar go, sat, stood up to call it, sat again ...: an avatar its rules called since the last fight is
+-- kept, it sits with it (st.petKept)
+function Pets.rest(bot, st, rulesFirst)
+    st.petKept = nil
     if bot:getMainJob() == SMN and petOf(bot) then
+        local calledBetween = st.petNoneAt ~= nil and (st.petFightAt or 0) < st.petNoneAt
+        if rulesFirst and calledBetween and Pets.byRules(bot) then
+            st.petKept = true
+            return
+        end
+
         pcall(function()
             bot:despawnPet()
         end)

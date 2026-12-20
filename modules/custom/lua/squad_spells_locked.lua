@@ -115,28 +115,105 @@ local function wrap(head, names)
     return lines
 end
 
+-- (2026-12-18, Discord Kupo Nut: spells "missing" that a New mate knows) a mate out as a New body (a character in your
+-- party or alliance, its card's id = mate.id), or nil: a Classic mate, or not out
+local function bodyOf(player, mateId)
+    local v2 = type(xi) == 'table' and rawget(xi, 'v2') or nil
+    local member = type(v2) == 'table' and v2.member or nil
+    if mateId == nil or type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
+        return nil
+    end
+
+    local walk = type(xi.squad) == 'table' and rawget(xi.squad, 'partyWalk') or nil
+    local okP, party = pcall(function()
+        if type(walk) == 'function' then
+            return walk(player)
+        end
+
+        return player:getParty()
+    end)
+    for _, one in pairs(okP and type(party) == 'table' and party or {}) do
+        local okC, id, owner = pcall(function()
+            if one:getID() == player:getID() or one:getObjType() == xi.objType.TRUST then
+                return nil
+            end
+
+            return member.cardOf(one)
+        end)
+        if okC and id == mateId and owner == player:getID() then
+            return one
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-18) a body knows its spells itself (body:hasSpell, as the profile's "learned"): such a spell is not locked
+local function bodyKnows(body, spellId)
+    if body == nil then
+        return false
+    end
+
+    local ok, has = pcall(function() return body:hasSpell(spellId) end)
+    return ok and has == true
+end
+
 -- [job id] = the highest level a mate has it at right now (main or support job)
+-- (2026-12-18) and holders[job] = { { level, body or false } }: each mate on that job (for bodies that know a spell)
 local function jobsInSquad(player, squad, levelsFor)
-    local jobs = {}
+    local jobs, holders = {}, {}
     for _, mate in ipairs(squad or {}) do
         local ok, main, sub, subLevel = pcall(levelsFor, mate, nil, player)
         if ok then
-            if mate.mjob and mate.mjob > 0 and (jobs[mate.mjob] or 0) < main then
-                jobs[mate.mjob] = main
+            local body = bodyOf(player, mate.id) or false
+            if mate.mjob and mate.mjob > 0 then
+                if (jobs[mate.mjob] or 0) < main then
+                    jobs[mate.mjob] = main
+                end
+
+                holders[mate.mjob] = holders[mate.mjob] or {}
+                table.insert(holders[mate.mjob], { main or 0, body })
             end
 
-            if sub and sub > 0 and (jobs[sub] or 0) < subLevel then
-                jobs[sub] = subLevel
+            if sub and sub > 0 then
+                if (jobs[sub] or 0) < subLevel then
+                    jobs[sub] = subLevel
+                end
+
+                holders[sub] = holders[sub] or {}
+                table.insert(holders[sub], { subLevel or 0, body })
             end
         end
     end
 
-    return jobs
+    return jobs, holders
+end
+
+-- (2026-12-18) true when every mate on `job` high enough for the spell (level >= at) is a body that knows it
+local function knownByAll(holders, job, at, spellId)
+    local list = holders and holders[job]
+    if list == nil then
+        return false
+    end
+
+    local any = false
+    for _, h in ipairs(list) do
+        if h[1] >= at then
+            if not bodyKnows(h[2] or nil, spellId) then
+                return false
+            end
+
+            any = true
+        end
+    end
+
+    return any
 end
 
 -- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
 -- and how many more of those jobs' spells come at higher levels (up to the cap)
-local function scan(D, jobs, unlocks, spellKey, pretty)
+-- (2026-12-18) holders (jobsInSquad): a spell every mate on the job already knows as a body is left out
+local function scan(D, jobs, unlocks, spellKey, pretty, holders)
     local now, later = {}, 0
     for name, s in pairs(D.SPELL) do
         local id = s.id
@@ -145,7 +222,9 @@ local function scan(D, jobs, unlocks, spellKey, pretty)
             for job, level in pairs(jobs) do
                 local at = s.lv[job]
                 if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
-                    if at <= level then
+                    if at <= level and holders ~= nil and knownByAll(holders, job, at, id) then
+                        anyNow = true -- (known already: neither locked now nor counted for later)
+                    elseif at <= level then
                         now[job] = now[job] or {}
                         table.insert(now[job], { at = at, name = pretty(string.lower(name)), key = string.lower(name) })
                         anyNow = true
@@ -176,13 +255,13 @@ local function locked(player, squad, unlocks, ctx)
         return
     end
 
-    local jobs = jobsInSquad(player, squad, ctx.levelsFor)
+    local jobs, holders = jobsInSquad(player, squad, ctx.levelsFor)
     if next(jobs) == nil then
         ctx.say(player, 'You have no squad mates yet.')
         return
     end
 
-    local now, later = scan(D, jobs, unlocks, ctx.spellKey, ctx.pretty)
+    local now, later = scan(D, jobs, unlocks, ctx.spellKey, ctx.pretty, holders)
 
     local order = {}
     for job in pairs(now) do
@@ -265,7 +344,17 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         jobs[sub] = subLevel
     end
 
-    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end)
+    -- (2026-12-18, Discord Kupo Nut) out as a New body: what the character knows is learned, not locked
+    local holders = nil
+    local body = bodyOf(player, mate.id)
+    if body ~= nil then
+        holders = {}
+        for job, level in pairs(jobs) do
+            holders[job] = { { level, body } }
+        end
+    end
+
+    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end, holders)
     local rows = {}
     for job, list in pairs(now) do
         for _, entry in ipairs(list) do

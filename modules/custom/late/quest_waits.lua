@@ -16,6 +16,10 @@
 --   * Sin Hunting (RNG AF1, 2026-12-12, Minx): era = the ??? in Jugner Forest only answers on a full moon; short = a
 --     Vana'diel hour after Alexius sends you there (a full moon still works at once).
 --   * Enveloped in Darkness (RDM AF2, 2026-12-06, Josh): era = the buried boots wait for Japanese midnight; short = 30 s.
+--   * Missionary Man and The Missing Piece (2026-12-17, mark devlin): era = Mulaujeant's statue and Charlaimagnat's
+--     study of the tablet wait for Japanese midnight; short = 1 minute.
+--   * 18 more quests that wait for Japanese midnight (2026-12-17, Meli's list; Hurami: "make them all an hour"):
+--     short = an hour. The list and how it is done are at HOUR_WAIT_FILES below.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
@@ -38,6 +42,64 @@ end
 local function toNextVanaDay()
     return math.max(60, math.floor((24 - VanadielHour()) * 144 - VanadielMinute() * 2.4))
 end
+
+-- [jst-short begin]
+-- (2026-12-17, mark devlin, Meli; Hurami: "add them to the short quest waits, make them all an hour") The era modules
+-- of these 18 quests make an NPC wait for the next Japanese midnight (up to a day; retail made most of them a minute in
+-- 2014-2016). Each one asks JstMidnight() for the time at the moment its wait starts, so with short waits those files
+-- get "an hour from now" (never later than the real midnight). Every other caller gets the real time, and with short
+-- waits off nothing changes. A wait that was already running keeps the time it was given (the next midnight at most).
+local HOUR_WAIT_FILES =
+{
+    'ahturhgan/delivering_the_goods',
+    'ahturhgan/got_it_all',
+    'ahturhgan/vanishing_act',
+    'hiddenquests/crafted_corsair_artifact',
+    'hiddenquests/crafted_magus_artifact',
+    'hiddenquests/crafted_puppetry_artifact',
+    'jeuno/apocalypse_nigh',
+    'jeuno/shadows_of_the_departed',
+    'jeuno/storms_of_fate',
+    'jeuno/the_circle_of_time',
+    'jeuno/your_crystal_ball',
+    'otherareas/better_the_demon_you_know',
+    'otherareas/give_a_moogle_a_break',
+    'otherareas/its_raining_mannequins',
+    'otherareas/moogles_in_the_wild',
+    'otherareas/the_moogles_picnic',
+    'windurst/a_greeting_cardian',
+    'windurst/blue_ribbon_blues',
+}
+local SHORT_JST_WAIT = 3600
+
+-- is the function `level` steps up the call stack in one of those files?
+local function jstCallerIsHourWait(level)
+    local info   = debug and debug.getinfo and debug.getinfo(level, 'S')
+    local source = info and type(info.source) == 'string' and info.source:gsub('\\', '/'):lower() or ''
+    for _, name in ipairs(HOUR_WAIT_FILES) do
+        if source:find('modules/era/lua/quests/' .. name .. '.lua', 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the game's own JstMidnight, kept once (so loading this file again never wraps our own wrapper)
+QW_REAL_JST_MIDNIGHT = QW_REAL_JST_MIDNIGHT or JstMidnight
+if type(QW_REAL_JST_MIDNIGHT) == 'function' then
+    JstMidnight = function(...)
+        local midnight = QW_REAL_JST_MIDNIGHT(...)
+        local okShort, short = pcall(shortWaits)
+        -- 3 = whoever called JstMidnight (1 is jstCallerIsHourWait, 2 is this function)
+        if okShort and short and type(midnight) == 'number' and jstCallerIsHourWait(3) then
+            return math.min(midnight, GetSystemTime() + SHORT_JST_WAIT)
+        end
+
+        return midnight
+    end
+end
+-- [jst-short end]
 
 -- every handler of another copy of the same quest (same id), so only `keep` answers; returns how many were taken out
 local function dropOtherCopies(keep)
@@ -315,6 +377,31 @@ m:addOverride('xi.server.onServerStart', function()
         end
     end
 
+    -- (2026-12-17, mark devlin) The Missing Piece: the era module makes Charlaimagnat study the tablet until the next
+    -- Japanese midnight (retail has waited a minute since July 2014). With short waits it is the minute again, and a
+    -- wait already running on the era clock is over the next time he is spoken to. Only touched with short waits:
+    -- loading the quest again here replaces the era copy.
+    if short then
+        local ourPiece = nil
+        local okP, errP = pcall(xi.module.modifyInteractionEntry, 'scripts/quests/outlands/The_Missing_Piece', function(quest)
+            ourPiece = quest
+            local sandoria = quest.sections[2][xi.zone.NORTHERN_SAN_DORIA]
+            local base = sandoria['Charlaimagnat'].onTrigger
+            sandoria['Charlaimagnat'].onTrigger = function(player, npc)
+                if quest:getVar(player, 'Prog') == 3 and quest:getVar(player, 'Wait') > GetSystemTime() + 60 then
+                    quest:setVar(player, 'Wait', GetSystemTime())
+                end
+
+                return base(player, npc)
+            end
+        end)
+        if not okP then
+            print('[quest_waits] The Missing Piece not changed: ' .. tostring(errP))
+        elseif ourPiece then
+            dropOtherCopies(ourPiece)
+        end
+    end
+
     print(string.format('[quest_waits] %s waits (Chocobo\'s Wounds, Forge Your Destiny, The Road to Aht Urhgan, Navigating the Unfriendly Seas)', short and 'short' or 'era'))
 end)
 
@@ -386,6 +473,26 @@ end)
 m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, npc)
     if shortWaits() and player:getCharVar(CAMPFIRE) > GetSystemTime() + 60 then
         player:setCharVar(CAMPFIRE, GetSystemTime())
+    end
+
+    return super(player, npc)
+end)
+
+-- (2026-12-17, mark devlin) Missionary Man: the era module (modules/era/lua/zones/northern_san_doria/npcs/
+-- mulaujeant.lua) makes Mulaujeant carve the statue until the next Japanese midnight (retail has waited a minute since
+-- September 2014). With short waits it is the minute again, and a statue already waiting on the era clock is done the
+-- next time he is spoken to. custom/late loads after era/lua, so super() is the era copy.
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onEventFinish', function(player, csid, option, npc)
+    super(player, csid, option, npc)
+    if csid == 698 and shortWaits() then
+        player:setCharVar('MissionaryMan_date', GetSystemTime() + 60)
+    end
+end)
+
+m:addOverride('xi.zones.Northern_San_dOria.npcs.Mulaujeant.onTrigger', function(player, npc)
+    if shortWaits() and player:getCharVar('MissionaryManVar') == 3 and
+        player:getCharVar('MissionaryMan_date') > GetSystemTime() + 60 then
+        player:setCharVar('MissionaryMan_date', GetSystemTime())
     end
 
     return super(player, npc)

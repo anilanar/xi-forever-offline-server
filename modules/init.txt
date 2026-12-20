@@ -46,6 +46,9 @@ phoenix/data
 era/data/wotg
 era/data/rov
 era/data/soa
+era/data/abyssea
+# Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
+era/data/abyssea/pieujes_decision
 
 # Sql
 phoenix/sql
@@ -169,6 +172,8 @@ custom/lua/gambit_status.lua
 
 # Era experience tables
 custom/lua/era_exp.lua
+# Era Aquaveil (2026-12-18): a flat 25% cut in spell interruption for the whole duration, not one blocked interruption (needs the rebuilt map server)
+custom/lua/era_aquaveil.lua
 
 # Harvest Festival: re-apply costumes and announce the event
 custom/lua/halloween_festival.lua
@@ -184,6 +189,21 @@ custom/lua/starlight_smilebringers.lua
 
 # Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
+
+# New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
+custom/lua/new_year.lua
+# New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
+custom/lua/new_year_creatures.lua
+# New Year phase 2: a New Year's Gift to Jeanparmand, Bunta or Pyru-Copyru for a Battledore; Dilauriome's Hoary Spire
+custom/lua/new_year_gifts.lua
+# New Year phase 3: the Tenshodo card hunt (Overturned Soil, Goblin Riders, card moogles in the three nations; !newyear soil)
+custom/lua/new_year_cards.lua
+# New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
+custom/lua/new_year_towns.lua
+# New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
+custom/lua/new_year_world.lua
+# New Year phase 6: the Snake's tokens and the town decorations (!newyear peek)
+custom/lua/new_year_extras.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
@@ -253,6 +273,8 @@ custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
+# Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)
+custom/sql/cosmetic_item_stats.sql
 # 44 weapons below level 75 whose added effect did nothing (2026-12-12): the SQL marks them, the Lua has the effects
 custom/sql/weapon_added_effects.sql
 custom/lua/weapon_added_effects.lua
@@ -298,8 +320,13 @@ custom/cpp/squad_body.cpp
 custom/sql/squad_body.sql
 custom/lua/squad_recruits.lua
 custom/lua/squad_recruit_merits.lua
+# (2026-12-19) your invited bot players stay in your party over a log out or a restart (char vars [Keep]Bot1-5); needs custom/lua/bots.lua above
+custom/lua/bots_party_keep.lua
 # (2026-12-15) XIFO app: change your gear and your squad mates' gear from the Me tab; the game carries it out (needs custom/lua/squad.lua above)
 custom/lua/app_gear.lua
+# Gambits in the XIFO app (2026-12-18): the lines of the app's Gambits page reach gambits_squad.lua and squad.lua through this
+# (the same code a typed line reaches); needs custom/lua/gambits_squad.lua and custom/lua/squad.lua above
+custom/lua/app_gambits.lua
 custom/lua/squad_recruit_kit.lua
 # Squadmates V2 step 3 (2026-12-11): the body. Its exp is paid into its squad row by the squad's rules (custom/v2/body.lua,
 # after custom/lua/squad.lua above); what a perk gives is laid over in memory, never written (v2_body.cpp: a rebuilt map
@@ -310,9 +337,24 @@ custom/v2/body.lua
 custom/v2/rest.lua
 # Squadmates V2 (2026-12-11, Gambits on bot bodies B): a squad mate's WS gear set worn by its body (the gambit engine calls it)
 custom/v2/wsset.lua
+# Squadmates V2 (2026-12-16, Discord Yurial): "Best" weapon skill by estimated damage; the gambit engine asks it when a bot's
+# weapon skill list is built (custom/lua/squad_ws_data.lua is read with require, not listed)
+custom/v2/wsrank.lua
 # Squadmates V2 (2026-12-12): every usable item can be unlocked for the squad by trading one (custom/v2/items.lua; after the
 # bot files above: it wraps xi.bots.onGift for a squad mate's body, and the Ex trade needs the rebuilt map server)
 custom/v2/items.lua
+# Alliances (2026-12-13): up to three parties of squadmates and bots under one player. alliance.lua holds the shared state
+# (xi.alliance) and loads first; the others use it. After the bot and recruit files above; all Lua, no rebuild for these lines
+custom/lua/alliance.lua
+custom/lua/alliance_form.lua
+custom/lua/alliance_marks.lua
+custom/lua/alliance_calls.lua
+custom/lua/alliance_stand.lua
+custom/lua/alliance_plans.lua
+custom/lua/alliance_members.lua
+# the session record (!squad record on): one file per session in server/log/alliance-record (alliance_record.lua)
+custom/lua/alliance_record.lua
+custom/lua/alliance_entry.lua
 # An add-on that runs squad mates (guards v1): its file loads after squad_bard_walk (it reads the Squads state those files set up)
 custom/lua/addon_owner.lua
 # Dev only: edit a Squads Lua file while the server runs and !squad reload (GM) / the file watcher reloads it in order. Does nothing unless a Squads file is saved or the command is used. Keep this line last.

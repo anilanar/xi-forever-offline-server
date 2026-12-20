@@ -76,7 +76,8 @@ end
 
 local function sendMenu(player, menu)
     player:timer(50, function(p)
-        p:customMenu(menu)
+        -- (2026-12-18) made to fit the one chat packet a menu travels in (pankration_shop.lua fitMenu)
+        p:customMenu(xi.pankration.fitMenu and xi.pankration.fitMenu(p, menu) or menu)
     end)
 end
 

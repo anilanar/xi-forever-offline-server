@@ -21,9 +21,9 @@ local tradeOk, trade = pcall(require, 'modules/custom/lua/bots_trade')
 if not tradeOk or type(trade) ~= 'table' then
     trade = nil
 end
--- (2026-12-13) the exp camps of this world (bots_camps.lua): {camp} names a real camp for the speaker's level, and a
+-- (2026-12-13) the exp camps of this world (bots_camp_list.lua): {camp} names a real camp for the speaker's level, and a
 -- bot's party shouts follow what it really does (xi.bots.partyWish: only a bot that looks for a party shouts lfp/lfm)
-local campsOk, camps = pcall(require, 'modules/custom/lua/bots_camps')
+local campsOk, camps = pcall(require, 'modules/custom/lua/bots_camp_list')
 if not campsOk or type(camps) ~= 'table' then
     camps = nil
 end
@@ -470,12 +470,25 @@ local function realPlayers(zone)
     return zone:getPlayers()
 end
 
+-- (2026-12-19) the seasonal events whose town talk mixes in: the Doll Festival and the New Year (new_year_world.lua)
+local function festivals()
+    local list = {}
+    for _, name in ipairs({ 'dollFestival', 'newYear' }) do
+        if xi and xi[name] then
+            table.insert(list, xi[name])
+        end
+    end
+
+    return list
+end
+
 local function festivalLine(zoneId)
-    local f = xi and xi.dollFestival
-    if f and type(f.chatLine) == 'function' then
-        local ok, line = pcall(f.chatLine, zoneId)
-        if ok and type(line) == 'string' then
-            return line
+    for _, f in ipairs(festivals()) do
+        if f and type(f.chatLine) == 'function' then
+            local ok, line = pcall(f.chatLine, zoneId)
+            if ok and type(line) == 'string' then
+                return line
+            end
         end
     end
 
@@ -483,11 +496,12 @@ local function festivalLine(zoneId)
 end
 
 local function festivalPair(zoneId)
-    local f = xi and xi.dollFestival
-    if f and type(f.chatPair) == 'function' then
-        local ok, a, b = pcall(f.chatPair, zoneId)
-        if ok and type(a) == 'string' and type(b) == 'string' then
-            return a, b
+    for _, f in ipairs(festivals()) do
+        if f and type(f.chatPair) == 'function' then
+            local ok, a, b = pcall(f.chatPair, zoneId)
+            if ok and type(a) == 'string' and type(b) == 'string' then
+                return a, b
+            end
         end
     end
 

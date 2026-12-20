@@ -18,6 +18,10 @@
 --                                 as a mate's own setting and gives it the mate's new number when a character moves worlds
 --   SQUAD_PRE_<mate id>_<n>       this mate in preset n: place * 10000 + main job * 100 + support job
 --   SQUAD_PREFOOD_<mate id>_<n>   its food: item id * 4 + mode (squad_meals.lua); 0 = its own pick
+--   SQUAD_PRERS_<mate id>_<n>     (2026-12-16, Discord blitz) its Rule Set for the preset's main job: the set's number, -1 =
+--                                 its job rules (no set), 0 = not kept (a preset saved before this: the choice is left alone)
+--   SQUAD_PRERSH_<mate id>_<n>    that set's id check number (squad_rulesets.lua R.idHash; 0 = none), as SQUAD_RSH_
+--   (These two have the mate id first, like SQUAD_PRE_: the launcher gives them the mate's new number like the others.)
 -----------------------------------
 local P = {}
 
@@ -41,6 +45,19 @@ end
 
 P.nameVar = function(n, part)
     return string.format('SQUAD_PRENAME%d_%d', n, part)
+end
+
+P.rsVar = function(mateId, n)
+    return string.format('SQUAD_PRERS_%d_%d', mateId, n)
+end
+
+P.rsHashVar = function(mateId, n)
+    return string.format('SQUAD_PRERSH_%d_%d', mateId, n)
+end
+
+local function rulesets()
+    local ok, R = pcall(require, 'modules/custom/lua/squad_rulesets')
+    return ok and type(R) == 'table' and type(R.select) == 'function' and R or nil
 end
 
 local function put(player, var, value)
@@ -125,6 +142,7 @@ P.members = function(player, squad, n)
             {
                 mate = mate, place = math.floor(code / 10000), mjob = math.floor(code / 100) % 100, sjob = code % 100,
                 food = math.floor(food / 4), mode = food % 4,
+                rs = player:getCharVar(P.rsVar(mate.id, n)), rsh = player:getCharVar(P.rsHashVar(mate.id, n)),
             }
         end
     end
@@ -206,7 +224,71 @@ P.clear = function(player, squad, n)
     for _, mate in ipairs(squad) do
         put(player, P.mateVar(mate.id, n), 0)
         put(player, P.foodVar(mate.id, n), 0)
+        put(player, P.rsVar(mate.id, n), 0)
+        put(player, P.rsHashVar(mate.id, n), 0)
     end
+end
+
+-- (2026-12-16, Discord blitz) the set that preset member m wants (its kept number and id check, as R.resolve finds a chosen
+-- set: the number, or the id when the set only got a new number) -> set, or nil when it is gone
+local function presetSet(R, store, m)
+    local set = store.byNum[m.rs]
+    if set ~= nil and R.JOB_IDS[set.job] == m.mjob and (m.rsh == 0 or R.idHash(set.id) == m.rsh) then
+        return set
+    end
+
+    if m.rsh ~= 0 then
+        local found = {}
+        for _, other in ipairs(store.list) do
+            if R.JOB_IDS[other.job] == m.mjob and R.idHash(other.id) == m.rsh then
+                found[#found + 1] = other
+            end
+        end
+
+        if #found == 1 then
+            return found[1]
+        end
+    end
+
+    return nil
+end
+
+-- Makes the preset's Rule Set this mate's choice for the preset's main job, as choosing it in Gambits does. -> true when the
+-- choice changed. Nothing kept (an older preset), or the same choice already: nothing. A deleted set: the choice stays, said.
+P.restoreSet = function(player, mate, m, ctx)
+    local R = m.rs ~= 0 and rulesets() or nil
+    if R == nil then
+        return false
+    end
+
+    local num = R.selectedNum(player, mate.id, m.mjob)
+    local hash = tonumber(player:getCharVar(R.hashVarName(mate.id, m.mjob))) or 0
+    if m.rs < 0 then
+        if num <= 0 then
+            return false
+        end
+
+        R.select(player, mate.id, m.mjob, nil)
+        return true
+    end
+
+    if num == m.rs and hash == m.rsh then
+        return false
+    end
+
+    ctx.store = ctx.store or R.load()
+    local set = presetSet(R, ctx.store, m)
+    if set == nil then
+        say(player, string.format('%s keeps its Rule Set: set %d of this preset is gone.', mate.name, m.rs))
+        return false
+    end
+
+    if num == set.num and (hash == 0 or hash == R.idHash(set.id)) then
+        return false
+    end
+
+    R.select(player, mate.id, m.mjob, set)
+    return true
 end
 
 P.save = function(player, squad, n, name, deps)
@@ -230,6 +312,21 @@ P.save = function(player, squad, n, name, deps)
         if meals then
             local pick, mode = player:getCharVar(meals.pickVar(mate.id)), player:getCharVar(meals.modeVar(mate.id))
             put(player, P.foodVar(mate.id, n), pick * 4 + mode % 4)
+        end
+
+        -- (2026-12-16, Discord blitz) its Rule Set choice for this job, as it is stored (-1: its job rules)
+        local R = rulesets()
+        if R then
+            local num = R.selectedNum(player, mate.id, mate.mjob)
+            local kept = num > 0 and num or -1
+            -- (alliances) the Stock Alliance set is the choice -1 (R.ALLIANCE_NUM), which a preset reads as "its job rules":
+            -- such a choice is not kept (0), so calling the preset leaves it alone
+            if num == R.ALLIANCE_NUM then
+                kept = 0
+            end
+
+            put(player, P.rsVar(mate.id, n), kept)
+            put(player, P.rsHashVar(mate.id, n), num > 0 and (tonumber(player:getCharVar(R.hashVarName(mate.id, mate.mjob))) or 0) or 0)
         end
     end
 
@@ -299,7 +396,12 @@ P.call = function(player, squad, n, deps)
         end
     end
 
+    -- (alliances, 2026-12-13) while an alliance is formed: its room, not the party's (squad.lua xi.squad.callRoom)
     local room, home = (xi.squad.MAX_ACTIVE or 5) + 1 - taken, {}
+    if type(xi.squad.callRoom) == 'function' then
+        room = xi.squad.callRoom(player, taken)
+    end
+
     for i, m in ipairs(members) do
         if i <= room then
             wanted[m.mate.id] = m
@@ -321,7 +423,7 @@ P.call = function(player, squad, n, deps)
         end
     end
 
-    local count, calls = 0, left and P.AWAY_MS or 0
+    local count, calls, ctx = 0, left and P.AWAY_MS or 0, {}
     for _, m in ipairs(members) do
         local mate, slot = m.mate, tostring(m.mate.slot)
         local out = wanted[mate.id] ~= nil and outAs(player, mate) or nil
@@ -332,6 +434,7 @@ P.call = function(player, squad, n, deps)
             say(player, away)
         else
             local changed = mate.mjob ~= m.mjob or (mate.sjob or 0) ~= m.sjob
+            local newMain = mate.mjob ~= m.mjob -- (before the job command, which may change this table in place)
             local now = mate
             if changed then
                 -- the squad's own commands: their checks, and the settings kept per job come with the job. (Quiet: they end
@@ -364,15 +467,32 @@ P.call = function(player, squad, n, deps)
                 end
             end
 
+            -- (2026-12-16, Discord blitz) its Rule Set for this job becomes the preset's (only when it got the job)
+            local setChanged = false
+            if now.mjob == m.mjob then
+                local okSet, result = pcall(P.restoreSet, player, mate, m, ctx)
+                if okSet then
+                    setChanged = result == true
+                else
+                    print('[squad] preset, Rule Set: ' .. tostring(result))
+                end
+            end
+
             if now.mjob ~= m.mjob then
                 say(player, string.format('%s %s: it cannot be %s now.', mate.name, out and 'keeps its job' or 'stays home',
                     deps.jobNames[m.mjob] or 'that job'))
-            elseif out == 'trust' and changed then
+            elseif out == 'trust' and (changed or setChanged) then
                 xi.squad.command(player, 'reapply', slot)
-            elseif out == 'body' and changed then
+            elseif out == 'body' and (changed or setChanged) then
                 -- a character takes its card's jobs by itself (squad_recruits.lua: in a town only, when the world says so)
-                if xi.recruits.lookNow then
+                if changed and xi.recruits.lookNow then
                     xi.recruits.lookNow(player, mate)
+                end
+
+                -- the same main job, another set: it builds its rules again where it stands (gambits_member.lua M.reapplyBodies).
+                -- A new main job brings that job's set with it (its rule build reads the choice for the job it has).
+                if setChanged and not newMain then
+                    xi.squad.command(player, 'reapply', slot)
                 end
             elseif out == nil then
                 player:timer(calls, function(entity)
@@ -397,10 +517,14 @@ P.forget = function(player, mateId)
     for n = 1, P.MAX do
         put(player, P.mateVar(mateId, n), 0)
         put(player, P.foodVar(mateId, n), 0)
+        put(player, P.rsVar(mateId, n), 0)
+        put(player, P.rsHashVar(mateId, n), 0)
     end
 end
 
--- the Squads menu's lines (servermenu 1.75, cap3 presets1): squadpanel:preset|<n>|<name>|<slot>:<JOB/SUB>,...
+-- the Squads menu's lines (servermenu 1.75, cap3 presets1): squadpanel:preset|<n>|<name>|<slot>:<JOB/SUB>[#<set>],...
+-- (2026-12-16) #<set>: its Rule Set number, #0 its job rules, nothing when the preset keeps none. servermenu 1.75 reads
+-- <slot>:<JOB/SUB> with gmatch and skips the rest.
 P.panel = function(player, squad, deps)
     if player:getCharVar(P.MASK) == 0 then
         return
@@ -410,7 +534,8 @@ P.panel = function(player, squad, deps)
         if P.exists(player, n) then
             local who = {}
             for _, m in ipairs(P.members(player, squad, n)) do
-                who[#who + 1] = string.format('%d:%s', m.mate.slot, jobsText(deps, m.mjob, m.sjob))
+                who[#who + 1] = string.format('%d:%s%s', m.mate.slot, jobsText(deps, m.mjob, m.sjob),
+                    m.rs ~= 0 and ('#' .. math.max(m.rs, 0)) or '')
             end
 
             say(player, string.format('squadpanel:preset|%d|%s|%s', n, P.name(player, n), #who > 0 and table.concat(who, ',') or '-'))

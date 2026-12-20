@@ -56,6 +56,9 @@ struct Facts
     bool  raiseComing   = false; // someone else is casting one on it, or was asked to in party chat
     bool  otherWalks    = false; // another caster is on its way to it
     bool  leftAlone     = false; // this caster gave up walking there a moment ago
+    // (2026-12-15) it took its Raise and is getting up (HP back, still dead until that has played): only with alliances
+    // switched on, set by the container; off, as in the release
+    bool  gettingUp     = false;
     float distance      = 0.0f;
     float castReach     = 0.0f;
     float walkReach     = 0.0f; // 0 = this caster does not walk
@@ -63,7 +66,7 @@ struct Facts
 
 constexpr auto Judge(const Facts& f) -> Pick
 {
-    if (!f.dead || !f.sameZone || !f.raisable || f.raiseWaiting || f.raiseComing)
+    if (!f.dead || !f.sameZone || !f.raisable || f.raiseWaiting || f.raiseComing || f.gettingUp)
     {
         return Pick::No;
     }

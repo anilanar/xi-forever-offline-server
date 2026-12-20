@@ -204,6 +204,73 @@ p.vars['SQUAD_LS_7_4'] = 12440
 said = run(p, 'lockstyle', '1', 'off', 'head')
 check(p.vars['SQUAD_LS_7_4'] == 0, 'lockstyle 1 off head (unchanged): ' .. said)
 
+section('artifact gear from the Gear window')
+do
+    local scripts = string.format('%s/../../../scripts/', LUA)
+    dofile(string.format('%senum/item.lua', scripts))
+    dofile(string.format('%senum/slot.lua', scripts))
+    dofile(string.format('%senum/job.codegen.lua', scripts))
+    local slips = dofile(string.format('%sglobals/porter_slip_items.lua', scripts))
+    package.loaded['scripts/globals/porter_slip_items'] = slips
+    package.loaded['modules/custom/lua/squad_copy_items'] = dofile(string.format('%s/squad_copy_items.lua', LUA))
+    squadCopyItems = nil
+    local oldBags, oldGear, oldKeep = xi.squad.bags, xi.squad.bagGear, squadKeepGear
+    local bags, keep = false, true
+    xi.squad.bags = { worldOn = function() return bags end }
+    xi.squad.bagGear = { on = function() return bags end }
+    squadKeepGear = function() return keep end
+    local boots = xi.item.HEALERS_DUCKBILLS
+    local function whm()
+        W.squad[1].mjob = xi.job.WHM
+        W.squad[1].jobs = { [xi.job.WHM] = { level = 75, exp = 0 } }
+    end
+
+    p = reset({ boots, xi.item.HEALERS_CAP, xi.item.FIGHTERS_CALLIGAE, xi.item.HEALERS_DUCKBILLS_P1 })
+    whm()
+    said = run(p, 'giveaf', '1', '8')
+    check(has(said, 'squadpanel:af|1|8|14091|') and has(said, 'squadpanel:afend|1|8|0'), string.format('offers Duckbills: %s', said))
+    check(not has(said, tostring(xi.item.HEALERS_CAP)) and not has(said, tostring(xi.item.FIGHTERS_CALLIGAE))
+        and not has(said, tostring(xi.item.HEALERS_DUCKBILLS_P1)), 'correct slot, job and base AF only')
+    check(#W.unlockCalls == 0 and #p.deleted == 0, 'reading a list grants and consumes nothing')
+    run(p, 'giveaf', '1', '4', '14091')
+    run(p, 'giveaf', '1', '8', tostring(xi.item.FIGHTERS_CALLIGAE))
+    run(p, 'giveaf', '1', '8', tostring(xi.item.HEALERS_DUCKBILLS_P1))
+    run(p, 'giveaf', '2', '8', '14091')
+    run(p, 'giveaf', '1', '8', 'unknown')
+    check(#W.unlockCalls == 0 and #p.deleted == 0, 'wrong slot, job, tier, card or id rejected')
+    p.bag[boots] = 0
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'afend|1|8|-1') and #W.unlockCalls == 0, 'no longer owned')
+    p.bag[boots] = 1
+    bags = true
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'Bag window') and #W.unlockCalls == 0 and #p.deleted == 0, 'individual bags still control level three')
+    bags = false
+    said = run(p, 'giveaf', '1', '8', '14091')
+    check(has(said, 'afend|1|8|14091') and W.unlocks[boots] and p.bag[boots] == 1 and #p.deleted == 0, 'confirmed only, no loss')
+    said = run(p, 'giveaf', '1', '8')
+    check(not has(said, 'squadpanel:af|'), 'already unlocked not offered')
+    run(p, 'giveaf', '1', '8', '14091')
+    check(#W.unlockCalls == 1 and p.bag[boots] == 1 and #W.equip == 0, 'idempotent, no auto-equip')
+    keep = false
+    p = reset({ boots })
+    said = run(p, 'give', "Healer's", 'Duckbills')
+    check(W.unlocks[boots] and #p.deleted == 0, string.format('typed name with apostrophe: %s', said))
+    local total = 0
+    for _, id in ipairs(slips[xi.item.MOOGLE_STORAGE_SLIP_04]) do
+        local info = GetSquadItemInfo(id)
+        if info.valid and info.jobs > 0 and info.jobs < 2 ^ xi.job.PUP then
+            total = total + 1
+            p = reset({ id })
+            said = run(p, 'give', tostring(id))
+            check(W.unlocks[id] and #p.deleted == 0 and p.bag[id] == 1, string.format('keep original with switch off: %s', tostring(id)))
+        end
+    end
+
+    check(total == 109, string.format('90 armor and 19 AF1 items through ToAU: %s', tostring(total)))
+    xi.squad.bags, xi.squad.bagGear, squadKeepGear = oldBags, oldGear, oldKeep
+end
+
 -- ================================================================= other commands are unaffected
 section('other commands')
 p = reset({}, {})

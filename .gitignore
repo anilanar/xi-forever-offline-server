@@ -277,3 +277,6 @@ clang_tidy_summary.md
 /data/schemas/*.schema.json
 !/data/schemas/_*.schema.json
 xi_data_schema
+
+# XI Forever Offline: the player's saved plans (written by the map server, and by a test that runs it)
+/modules/custom/lua/alliance_plans_data.lua*

@@ -107,8 +107,16 @@ function N.entry(e)
     local fields = { number(e.row), number(e.state) }
     if e.used ~= nil then
         fields[3], fields[4] = number(e.arg), number(e.used)
-        fields[5] = (string.gsub(string.gsub(tostring(e.target or ''), '_', ' '), '[^%w %-\']', ''))
-        fields[5] = string.sub(fields[5], 1, 24)
+        -- (2026-12-14, alliances: "Fafnir (kill order)", "Mira (support pt2)": the engine names what moved the target)
+        -- (2026-12-15) the wider field (36, with the brackets of "(kill order)") only with alliances switched on: off, the
+        -- release's 24
+        if xi.squad.alliancesOn() then
+            fields[5] = (string.gsub(string.gsub(tostring(e.target or ''), '_', ' '), '[^%w %-\'%(%)]', ''))
+            fields[5] = string.sub(fields[5], 1, 36)
+        else
+            fields[5] = (string.gsub(string.gsub(tostring(e.target or ''), '_', ' '), '[^%w %-\']', ''))
+            fields[5] = string.sub(fields[5], 1, 24)
+        end
     elseif e.arg ~= 0 then
         fields[3] = number(e.arg)
     end

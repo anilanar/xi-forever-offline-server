@@ -394,19 +394,31 @@ C.refreshStory = function(player)
     return fresh
 end
 
+-- Match the !squad cipher command. New squadmates are player characters,
+-- so the client may grey out their trade slots and they cannot wear a Cipher look.
+local function usesNewBodies(player)
+    local recruits = xi.recruits
+    if recruits and type(recruits.newBodies) == 'function' then
+        return recruits.newBodies(player)
+    end
+
+    return recruits and type(recruits.convertedOn) == 'function' and recruits.convertedOn()
+end
+
 -- refreshStory, and the news in chat
 C.sync = function(player)
     local fresh = C.refreshStory(player)
-    if #fresh == 1 then
+    if #fresh == 1 and not usesNewBodies(player) then
         note(player, string.format('New squad look: %s (%s). See !squad cipher.', fresh[1].name, fresh[1].how))
-    elseif #fresh > 1 then
+    elseif #fresh > 0 then
         local names = {}
         for _, look in ipairs(fresh) do
             names[#names + 1] = look.name
         end
 
         note(player, string.format('New squad looks (%d): %s.', #fresh, table.concat(names, ', ')))
-        note(player, 'Any squad mate can wear them. See !squad cipher.')
+        note(player, usesNewBodies(player) and 'Saved for Classic squadmates only. New squadmates cannot wear Cipher looks.' or
+            'Any squad mate can wear them. See !squad cipher.')
     end
 
     return fresh
@@ -447,8 +459,13 @@ C.award = function(player, look, why, tell, unlocks)
                 local ID = zones[player:getZoneID()]
                 player:messageSpecial(ID.text.ITEM_OBTAINED, look.item)
             end)
-            tell(player, string.format('%s!%s Trade it to any squad mate: your mates can then look like %s.',
-                itemName(look), reason, look.name))
+            if usesNewBodies(player) then
+                tell(player, string.format('%s!%s New squadmates cannot wear it. !squad give %d uses it to save the look for Classic squadmates.',
+                    itemName(look), reason, look.item))
+            else
+                tell(player, string.format('%s!%s Trade it to a Classic squadmate or use !squad give %d to unlock the look.',
+                    itemName(look), reason, look.item))
+            end
             return 'item'
         end
     end
@@ -459,8 +476,8 @@ C.award = function(player, look, why, tell, unlocks)
     end
 
     unlock(player:getID(), look.item)
-    tell(player, string.format('%s!%s Your bags are full, so it went straight to your squad: your mates can look like %s now (!squad cipher).',
-        itemName(look), reason, look.name))
+    tell(player, string.format('%s!%s Your bags are full, so it went straight to your squad. Only Classic squadmates can wear this look.',
+        itemName(look), reason))
     return 'squad'
 end
 
@@ -478,7 +495,8 @@ C.checkMilestones = function(player)
         -- Cipher is handed over once. One that was thrown away stays away; trading it to a mate is still how the look is
         -- unlocked, and the NM, battlefield and venture Ciphers can still be found again.
         if look.item > 0 and cond ~= nil and not unlocks[look.item] and player:getCharVar(C.VAR_GIVEN .. look.key) == 0 and C.done(player, cond) then
-            if C.award(player, look, (look.how:gsub('^finish ', 'for ')), nil, unlocks) == 'item' or holds(player, look.item) then
+            local reason = look.how:gsub('; Randomized characters:.*$', ''):gsub('^finish ', 'for ')
+            if C.award(player, look, reason, nil, unlocks) == 'item' or holds(player, look.item) then
                 player:setCharVar(C.VAR_GIVEN .. look.key, 1)
             end
         end
@@ -692,7 +710,11 @@ C.give = function(player, itemId)
         say(player, string.format('Your squad already has %s\'s look.', look.name))
     elseif result == 'given' then
         say(player, string.format('You give the %s to your squad.', itemName(look)))
-        say(player, unlockedLine(look))
+        if usesNewBodies(player) then
+            say(player, string.format('The %s look is saved for Classic squadmates. New squadmates cannot wear Cipher looks.', look.name))
+        else
+            say(player, unlockedLine(look))
+        end
     else
         say(player, string.format('You do not have the %s with you.', look and itemName(look) or 'Cipher'))
     end
@@ -760,6 +782,10 @@ end
 C.sheet = function(player, mate, send)
     send = send or say
     C.sync(player)
+    if usesNewBodies(player) then
+        return
+    end
+
     local race    = C.mateRace(player, mate)
     local have    = C.unlocked(player)
     local current = C.current(player, mate, race, have)
@@ -878,7 +904,7 @@ local function overview(player, all)
         say(player, '!squad cipher <mate> shows what fits a mate and how to find the rest; !squad cipher all lists everything.')
     end
 
-    say(player, 'A Cipher is unlocked by trading it to any squad mate.')
+    say(player, 'Trade a Cipher to a Classic squadmate or use !squad give <item id> to unlock its look.')
     if not C.engineReady() then
         say(player, '(This world\'s map server is from before Cipher looks: a chosen look shows once the server is rebuilt.)')
     end

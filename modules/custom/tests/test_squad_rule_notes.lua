@@ -25,7 +25,7 @@ setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index
 dofile(SERVER .. '/scripts/enum/effect.codegen.lua')
 dofile(SERVER .. '/scripts/enum/mob_mod.codegen.lua')
 dofile(SERVER .. '/scripts/enum/magic.lua')
-dofile(SERVER .. '/scripts/enum/job_ability.lua')
+dofile(SERVER .. '/scripts/enum/job_ability.codegen.lua')
 -- (2026-12-11) the Phoenix update moved enums into generated files (xi.magic.spellFamily, xi.magic.spell ...): every
 -- scripts/enum/*.codegen.lua is loaded, so the rule build finds them (before, squadSpawn stopped at squad.lua's spellFamily)
 do
@@ -177,7 +177,7 @@ do
     local t = install(201, SET, { job = xi.job.THF })
     local first = t.gambits[1]
     check(#t.gambits == 5, 'Flee, the three of Sneak + Trick Attack, Steal - ' .. #t.gambits)
-    check(first and first.action[3] == xi.ja.FLEE, 'the first one put in is row 2')
+    check(first and first.action[3] == xi.jobAbility.FLEE, 'the first one put in is row 2')
     reports(t, { [1] = { reason = 7, group = 1 },
                  [2] = { reason = 1, used = 40, target = 'Crab' }, [3] = { reason = 10, detail = 2, used = 12, target = 'Crab' }, [4] = { reason = 9, detail = 3 },
                  [5] = { reason = 11, detail = 2 } })

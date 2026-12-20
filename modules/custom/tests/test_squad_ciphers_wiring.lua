@@ -31,6 +31,7 @@ xi = { module = { registerCommand = function() end }, objType = { PC = 1, TRUST 
        animation = { NONE = 0, ATTACK = 1, HEALING = 33 }, settings = { map = { EXP_RATE = 1, SUBJOB_RATIO = 1 }, main = {} } }
 setmetatable(xi, { __index = function(t, k) local v = setmetatable({}, { __index = function() return 0 end }) rawset(t, k, v) return v end })
 xi.mobMod = { TRUST_DISTANCE = 77 }
+xi.recruits = {} -- an unloaded optional component must not return a numeric sentinel for its nested tables
 xi.trust = { movementType = { NO_MOVE = -1, NON_COMBAT = -2, MELEE = 0, MID_RANGE = 6, LONG_RANGE = 12 } }
 xi.magic = { spellFamily = registry(1), spell = registry(1) }
 rawset(xi, 'jobAbility', nil)
@@ -120,7 +121,7 @@ check(has(said, 'Gregor (Galka): its own look.') and has(said, 'Can wear: Zeid.'
 said = run(p, 'cipher', 'Gregor', 'zeid')
 check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'Gregor now looks like Zeid. Dismiss and call them again to apply.'), '!squad cipher Gregor zeid: ' .. said)
 said = run(p, 'CIPHERS', '1', 'lion')
-check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'that look is for Hume F mates, and Gregor is a Galka'), 'a look of another race is refused: ' .. said)
+check(p.vars.SQUAD_CIPHER_7 == 3010 and has(said, 'Gregor cannot look like Lion: not unlocked yet'), 'a locked look is refused: ' .. said)
 
 -- ================================================================= the menu's lines
 section('the Squads menu: the sheet\'s Cipher lines and the cap word')
@@ -215,7 +216,7 @@ function mate:getMaster() return p end
 ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10114, slot = 3, quantity = 1 } })
 said = table.concat(p.printed, '\n')
 check(ok and W.unlockCalls[1] == 10114 and p.deleted[1] == 10114, 'Cipher: Tenzen traded to a mate: used up, and the squad has the look: ' .. tostring(err))
-check(has(said, 'Hume M mates of the squad can look like Tenzen now'), 'and you are told who can wear it: ' .. said)
+check(has(said, 'Your squad mates can look like Tenzen now'), 'a Classic look is available to any race: ' .. said)
 p = reset({ 10159 })
 ok, err = pcall(xi.squad.onTrade, p, mate, { { itemId = 10159, slot = 3, quantity = 1 } })
 check(ok and #W.unlockCalls == 0 and p.bag[10159] == 1 and has(table.concat(p.printed, '\n'), 'from after this world\'s era'), 'a later Cipher (Lion II) is refused and kept: ' .. tostring(err))

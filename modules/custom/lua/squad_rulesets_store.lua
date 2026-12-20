@@ -596,6 +596,10 @@ function St.applyEdit(raw, edit, charId, R, now)
 
     set.name, set.job, set.rules = edit.name, edit.job, edit.rules
     set.attack = nil -- (r79 kept "normal attacks" on the set; it is the mate's own setting now, so a saved one is dropped)
+    -- (2026-12-16, review R1) version 2 while a row needs alliances, so the release refuses that set alone; 1 again without
+    if R and type(R.setVersion) == 'function' then
+        set.version = R.setVersion(set)
+    end
 
     local problems = {}
     if R and R.setProblems then
@@ -695,6 +699,11 @@ function St.renameGearSet(job, old, new, path, fs)
             for _, rule in ipairs(type(set.rules) == 'table' and set.rules or {}) do
                 if type(rule) == 'table' and type(rule.gs) == 'string' and string.lower(rule.gs) == want then
                     rule.gs = new
+                    changed = changed + 1
+                end
+
+                if type(rule) == 'table' and type(rule.gss) == 'string' and string.lower(rule.gss) == want then
+                    rule.gss = new -- (2026-12-15: the set for the start of a cast)
                     changed = changed + 1
                 end
             end

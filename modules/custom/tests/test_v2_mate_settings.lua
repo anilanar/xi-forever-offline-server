@@ -426,6 +426,18 @@ do
     PLAYER = p
     PB.setLook(guest, {})
     check(#shown == 6 and shown[6][2] == nil, 'an invited bot shows what it wears')
+
+    -- (2026-12-17, Discord Syfin) bots.lua asks for the look for every bot, not only inside the Blue Mage block: a WAR/NIN
+    -- mate was never locked
+    local h = assert(io.open(LUA_DIR .. '/bots.lua', 'rb'))
+    local src = h:read('*a'):gsub('\r\n', '\n')
+    h:close()
+    local call = src:find('pcall(partyPlay.setLook, bot, st)', 1, true)
+    local blu = src:find('\n    if partyPlay and (bot:getMainJob() == 16 or bot:getSubJob() == 16) then\n', 1, true)
+    local bluEnd = blu and src:find('\n    end\n', blu + 1, true)
+    check(call ~= nil and blu ~= nil and bluEnd ~= nil and (call < blu or call > bluEnd),
+        'bots.lua: the look is asked for outside the Blue Mage block')
+    check(select(2, src:gsub('partyPlay%.setLook, bot, st', '')) == 1, 'bots.lua: asked for in one place')
 end
 
 section('U13: blue magic learned for the squad')

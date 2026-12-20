@@ -12,6 +12,9 @@
 --     World options: the launcher's own switch per perk (2026-12-14), from an older launcher the preset "Squadmate
 --     comforts" (all on) or "Normal rules" (all off but M.IN_EVERY_PRESET), and a GM's setting per perk (M.worldOn). Always OFF for everyone who is not a squad mate's body. A name not on the list is false, with
 --     one line in the log.
+--   * entry waivers (alliances): what is not asked of any AI member, bot or squadmate, entering content with you.
+--     xi.v2.member.waived(name) -> true | false, per preset in M.WAIVERS (or the launcher's own switch, when it names one),
+--     a GM's setting as for a perk.
 -- And where its settings live: xi.v2.member.settingsId(entity, leader) -> the id the leader's SQUAD_*_<id> settings for
 -- this member are stored under: a squad mate's card (squad_mate.id), so the card and the body read ONE set of
 -- settings (no copy between the mate id and the character id any more); otherwise as before (the character id, or the
@@ -29,6 +32,8 @@ M.CONTROL =
 {
     gear = 'SQUAD_AUTOG_',
     away = 'SQUAD_AUTOL_',
+    -- (2026-12-14, design 3.2 "Job: you choose") a job asked of it in chat changes its squad record (bot_job_request.lua)
+    job  = 'SQUAD_AUTOJ_',
 }
 
 -- design 3.3, in the order of its table
@@ -69,6 +74,27 @@ M.session = M.session or {}
 -- gear you gave the squad, or Squad bags (its own bag; squad_recruit_kit.lua asks K.levelThree first). With "Normal rules"
 -- a trade still unlocked gear for the squad, but no squad mate's body ever put it on. Only a GM's own setting turns it off.
 M.IN_EVERY_PRESET = { sharedGear = true }
+-- (2026-12-14, alliances) entry waivers: what is not asked of an AI member (a squadmate's body or a bot player) when it
+-- comes into content with you (modules/custom/lua/alliance_entry.lua; loaded only with SQUAD_ALLIANCES on). Perks of the
+-- same two presets, with a GM's own setting each (!recruit perk <name> on | off | preset; on = waived), but asked with
+-- M.waived, never M.perk: they hold for bots as for squadmates, and they keep a value under "Normal rules". The values are
+-- the owner's decision "for now" (a bot cannot earn story access yet); changing what a preset waives is one value here.
+--   allianceStory       Dynamis: the area's own entry check (entry_era.lua checkEntryRequirements: the Vial of Shrouded
+--                       Sand, the Hydra Corps key items, the slivers, Chains of Promathia "Darkness Named"). A battlefield
+--                       in a formed alliance: the content's own checkRequirements (missions, quests, key items; not Limbus).
+--                       Not waived: the member stays outside and you are told why.
+--   allianceLimbusKeys  Limbus in a formed alliance: the Cosmo-Cleanse and the card. Not waived: a member without them
+--                       waits outside, and gets its Cosmo-Cleanse at Sagheera when you get yours (allianceFree decides
+--                       whether it pays and waits).
+--   allianceFree        a member's own gil and own wait: no Cosmo-Cleanse price or wait, and its own Dynamis wait does
+--                       not keep it out. Not waived: it pays with its own gil, and its own wait keeps it out.
+M.WAIVERS =
+{
+    allianceStory      = { comforts = true, normal = true  },
+    allianceLimbusKeys = { comforts = true, normal = true  },
+    allianceFree       = { comforts = true, normal = false },
+}
+M.WAIVER_ORDER = { 'allianceStory', 'allianceLimbusKeys', 'allianceFree' }
 M.CONFIG_PATH = M.CONFIG_PATH or 'modules/custom/lua/perks_config'
 M.PERK_VAR = '[V2]Perk_'
 
@@ -251,6 +277,48 @@ M.heldBy = function(entity)
     return (ownerId and ownerId ~= 0) and ownerId or nil
 end
 
+-- A visiting card is marked at enlistment, including after a passport is renumbered.
+-- Keep its claim while the visitor is between zones. A local second window has no such mark.
+M.visitorOwner = function(id)
+    local R = recruits()
+    local entry = R and type(R.loadState) == 'function' and R.loadState()[id] or nil
+    if
+        entry and entry.g == 1 and entry.off ~= 1 and
+        (entry.owner or 0) > 0 and (entry.mate or 0) > 0
+    then
+        return entry.owner, entry.on
+    end
+
+    return nil
+end
+
+-- In an ordinary party a visitor's own member follows the visitor and uses that card's Gambits.
+-- A claimed member with no matching player present waits instead of following the host.
+M.visitorController = function(bot)
+    local id, name = M.visitorOwner(bot:getID())
+    if not id then
+        return false, nil
+    end
+
+    local owner = GetPlayerByID(id)
+    local coop = rawget(xi, 'coop')
+    if
+        owner == nil or BotIsBot(id) or
+        not (coop and coop.isGuest and coop.isGuest(owner)) or
+        (name and name ~= '' and name ~= string.gsub(owner:getName(), '[^%a]', ''))
+    then
+        return true, nil
+    end
+
+    for _, member in pairs(bot:getParty() or {}) do
+        if member:getID() == id then
+            return true, owner
+        end
+    end
+
+    return true, nil
+end
+
 M.settingsId = function(entity, leader)
     local mateId, ownerId = M.cardOf(entity)
     if mateId and (leader == nil or leader:getID() == ownerId) then
@@ -314,6 +382,49 @@ M.perk = function(entity, name)
     end
 
     return M.heldBy(entity) ~= nil
+end
+
+-- (2026-12-19, Discord Euthice: "I have it selected to prevent squadmates from leveling down, but they just did when
+-- dying") asked by the game at a fall that would cost a level (charutils.cpp DelExperiencePoints, through
+-- luautils::KeepsLevelOnFall): true = the perk "Never lose a level" holds for this body, so the game takes the exp it
+-- has in its level and keeps the level. The squad record is charged as before (squad_recruits.lua R.chargeFall).
+-- False for every character that is not a squad mate's body, and with the perk off: the game's own rule.
+M.keepsLevel = function(entity)
+    local ok, on = pcall(M.perk, entity, 'keepLevel')
+    return ok and on == true
+end
+
+-- is this entry rule waived for every AI member in this world (M.WAIVERS)? A GM's own setting first, then the preset.
+-- A name not on the list is false (not waived), with one line in the log
+M.waived = function(name)
+    local values = M.WAIVERS[name]
+    if values == nil then
+        local key = string.format('waiver %s', tostring(name))
+        if not warned[key] then
+            warned[key] = true
+            print(string.format('[v2] xi.v2.member.waived: "%s" is not on the waiver list (modules/custom/v2/member.lua)', tostring(name)))
+        end
+
+        return false
+    end
+
+    local own = M.override(name)
+    if own ~= nil then
+        return own == 'on'
+    end
+
+    -- (v0.4.27: the launcher's switch per perk) a waiver the launcher names (perks_config.lua perks) is its own switch; one it
+    -- does not name follows the preset, and with the launcher's own choices ("chosen") the "Squadmate comforts" value
+    local word = M.preset()
+    if chosen ~= nil and type(chosen[name]) == 'boolean' then
+        return chosen[name]
+    end
+
+    if values[word] == nil then
+        word = 'comforts'
+    end
+
+    return values[word] == true
 end
 
 return M

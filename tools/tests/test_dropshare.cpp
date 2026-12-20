@@ -35,14 +35,32 @@ int main()
     check(near(share(fafnir, 0.5, 1), 2.5 / 97.5), "0.5x: Ridill rarer");
     check(share(fafnir, 100.0, 0) > 0.15, "the common item still drops at 100x");
 
+    // (2026-12-16, Discord Light Windscar) Byakko's abjuration slot: hands 31 / head 23 / legs 23 / feet 23. No piece is rare in
+    // its slot (all over 15 %), so the split stays at every setting. Before, the hands fell to 31 / 6931 = 0.45 % at 100x.
     const std::vector<std::uint16_t> abj = { 31, 23, 23, 23 };
-    check(near(share(abj, 2.0, 0), 31.0 / 169.0) && near(share(abj, 2.0, 2), 46.0 / 169.0), "four items: only the most common keeps its weight");
+    check(near(share(abj, 1.0, 0), 0.31) && near(share(abj, 1.0, 1), 0.23), "abjurations at 1x: 31 / 23");
+    check(near(share(abj, 2.0, 0), 0.31) && near(share(abj, 2.0, 2), 0.23), "abjurations at 2x: the split stays");
+    check(near(share(abj, 100.0, 0), 0.31) && near(share(abj, 100.0, 3), 0.23), "abjurations at 100x: hands still 31 %");
+
+    // King Behemoth: Pixie Earring 95 / Defending Ring 5, boosted as Ridill
+    const std::vector<std::uint16_t> kb = { 95, 5 };
+    check(near(share(kb, 100.0, 1), 500.0 / 595.0), "100x: Defending Ring 84 %");
 
     const std::vector<std::uint16_t> even = { 500, 500 };
     check(near(share(even, 50.0, 0), 0.5) && near(share(even, 50.0, 1), 0.5), "items of the same weight: nothing changes");
 
-    const std::vector<std::uint16_t> twoTop = { 40, 40, 20 };
-    check(near(share(twoTop, 4.0, 2), 80.0 / 160.0) && near(share(twoTop, 4.0, 0), 0.25), "two most common items both keep their weight");
+    const std::vector<std::uint16_t> twoTop = { 45, 45, 10 };
+    check(near(share(twoTop, 4.0, 2), 40.0 / 130.0) && near(share(twoTop, 4.0, 0), 45.0 / 130.0), "two most common items both keep their weight");
+
+    const std::vector<std::uint16_t> notRare = { 40, 40, 20 }; // 20 % of the slot: not a rare item
+    check(near(share(notRare, 4.0, 2), 0.20) && near(share(notRare, 4.0, 0), 0.40), "an item at 20 % of its slot keeps its weight");
+
+    const std::vector<std::uint16_t> mixed = { 70, 20, 10 }; // only the 10 is under 15 %
+    check(near(share(mixed, 10.0, 2), 100.0 / 190.0) && near(share(mixed, 10.0, 1), 20.0 / 190.0), "only the item under 15 % is boosted");
+
+    const std::vector<std::uint16_t> edge = { 85, 15 }; // exactly 15 %: not under it
+    check(near(share(edge, 10.0, 1), 0.15), "an item at exactly 15 % keeps its weight");
+    check(near(share(fafnir, 0.5, 1), 2.5 / 97.5), "below 1 the rare item still gets rarer");
 
     check(dropshare::pick({}, 2.0, 0.3) == -1 && dropshare::pick({ 0, 0 }, 2.0, 0.3) == -1, "nothing to pick");
     check(dropshare::pick({ 0, 7 }, 3.0, 0.0) == 1 && dropshare::pick({ 7, 0 }, 3.0, 0.999999) == 0, "an item of weight 0 is never picked");
@@ -68,9 +86,20 @@ int main()
     const std::vector<std::uint16_t> mostlyNothing = { 20, 80 }; // a rare item, nothing the rest
     check(near(shareWith(mostlyNothing, { false, true }, 2.0, 0), 40.0 / 120.0), "a nothing share that is the most common: the item is boosted");
 
-    const std::vector<std::uint16_t> threeWay = { 60, 30, 10 }; // two items and nothing
-    check(near(shareWith(threeWay, { false, false, true }, 2.0, 1), 60.0 / 130.0) && near(shareWith(threeWay, { false, false, true }, 2.0, 2), 10.0 / 130.0),
-          "with nothing beside two items: the rarer item is boosted, nothing keeps its 10");
+    const std::vector<std::uint16_t> threeWay = { 60, 30, 10 }; // two items and nothing; the 30 is not rare (2026-12-16)
+    check(near(shareWith(threeWay, { false, false, true }, 2.0, 1), 0.30) && near(shareWith(threeWay, { false, false, true }, 2.0, 2), 0.10),
+          "with nothing beside two common items: the split stays, nothing keeps its 10");
+
+    const std::vector<std::uint16_t> rareBeside = { 80, 5, 15 }; // an item, a rare item, nothing
+    check(near(shareWith(rareBeside, { false, false, true }, 10.0, 1), 50.0 / 145.0) && near(shareWith(rareBeside, { false, false, true }, 10.0, 2), 15.0 / 145.0),
+          "a rare item beside nothing: boosted, nothing keeps its 15");
+
+    const std::vector<std::uint16_t> twoUnderNothing = { 10, 10, 80 }; // two items, nothing the rest
+    check(near(shareWith(twoUnderNothing, { false, false, true }, 4.0, 0), 40.0 / 160.0) && near(shareWith(twoUnderNothing, { false, false, true }, 4.0, 2), 80.0 / 160.0),
+          "nothing the most common: both items boosted");
+
+    const std::vector<std::uint16_t> tieNothing = { 50, 50 }; // an item as common as nothing
+    check(near(shareWith(tieNothing, { false, true }, 3.0, 0), 150.0 / 200.0), "an item as common as nothing is boosted");
 
     std::printf("%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

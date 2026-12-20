@@ -63,6 +63,7 @@ for name in pairs(R.ADV_WEIGHT) do
 end
 
 local fav = {}
+local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 L.fav = fav
 fav.NAMES = NAMES
 
@@ -144,7 +145,7 @@ function fav.size(bot)
 
     local range = SIZE[style]
     local h = 0
-    for c in tostring(bot:getName()):gmatch('.') do
+    for c in tostring(okBorn and BORN.of(bot) or bot:getName()):gmatch('.') do
         h = (h * 31 + c:byte()) % 1000003
     end
 

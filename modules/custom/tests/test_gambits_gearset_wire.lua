@@ -30,7 +30,17 @@ check('with subjects and flags too', back ~= nil and back.gs == 'TP' and back.wa
 check('a rule from before (16 fields) has no set', G.decodeRule('1,SELF,MPP_LT.S,30,HPP_LT,90,w,BEST,,,,,,,,wo', 1).gs == nil)
 check('an empty 17th field is refused', G.decodeRule('1,SELF,MPP_LT.S,30,HPP_LT,90,w,BEST,,,,,,,,wo,', 1) == nil)
 check('a name that is too long is refused', G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,' .. string.rep('x', 17), 1) == nil)
-check('18 fields are refused', G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,x', 1) == nil)
+-- (2026-12-15) the 18th field: the gear set for the start of the cast
+local both = G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast', 1)
+check('18 fields: the rule\'s set and its start set', both ~= nil and both.gs == 'Cure' and both.gss == 'Fast Cast')
+check('and it is written the same way', both ~= nil and G.encodeRule(both, 1) == '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,Fast_Cast', both and G.encodeRule(both, 1))
+local only = G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,Fast_Cast', 1)
+check('a start set alone: the 17th field is empty', only ~= nil and only.gs == nil and only.gss == 'Fast Cast' and G.encodeRule(only, 1) == '1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,,Fast_Cast', only and G.encodeRule(only, 1))
+check('a start set that is no name is refused', G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,a+b', 1) == nil)
+check('19 fields are refused', G.decodeRule('1,PARTY,HPP_LT,50,,,f,CURE,,,,,,,,,Cure,x,y', 1) == nil)
+check('the check: a start set goes with a spell', #R.ruleProblems({ target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' }, gss = 'Fast Cast' }) == 0)
+check('not with a weapon skill or an ability', table.concat(R.ruleProblems({ target = 'SELF', cond = { 'ALWAYS' }, action = { 'ja', 'BERSERK' }, gss = 'FC' }), ' '):find('a gear set for the start goes with', 1, true) ~= nil)
+check('and its name is checked', table.concat(R.ruleProblems({ target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' }, gss = 'a+b' }), ' '):find('gss must be the name', 1, true) ~= nil)
 check('a set name the line cannot carry: the rule is shown as "?" (not sent)', G.encodeRule({ on = true, target = 'PARTY', cond = { 'HPP_LT', 50 }, action = { 'family', 'CURE' }, gs = 'a+b' }, 1) == nil)
 check('the rule checks agree: a set on a spell is fine, on a pet command it is not', #R.ruleProblems(back) >= 0
     and table.concat(R.ruleProblems({ target = 'SELF', cond = { 'HPP_LT', 50 }, action = { 'pet', 'FIGHT' }, gs = 'TP' }), ' '):find('a gear set goes with', 1, true) ~= nil)

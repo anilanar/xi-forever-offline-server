@@ -196,6 +196,12 @@ check('a piece it does not carry: its player is told once', #TOLD == 1 and TOLD[
 check('and everything is back', wears(OUTFIT))
 SETS['3:cure'][6] = nil
 
+-- (2026-12-19, Discord Yurial) a piece of the outfit itself that is not in the bag yet: the kit's matter, no line about a set
+TOLD, OUTFIT[6] = {}, 14001
+S.before(bot, 'ma', 3, 1); S.after(bot)
+check('a piece of its outfit it does not have yet: no line', #TOLD == 0, TOLD[1])
+OUTFIT[6] = nil
+
 print('== what the kit must hand out')
 local used = S.setsFor(bot)
 check('the sets of its modes and of its rules', table.concat(used.modes, ',') == 'TP,Rest' and table.concat(used.rules, ',') == 'Cure')
@@ -281,6 +287,113 @@ xi.recruits.kit.now = nil
 PLAYERS[bot.id] = nil
 S.tick(bot)
 GetSquadItemInfo, squadSubConflict = nil, nil
+print('== a Level Sync (2026-12-16, Discord blitz): a level 75 mate at 30 with level 75 pieces in its sets')
+local LV = { [15200] = 75, [15201] = 75, [17001] = 75, [15202] = 10 }
+function GetSquadItemInfo(id)
+    return { valid = true, level = LV[id] or 1, rslot = id == 15201 and 2 ^ 4 or 0, skill = id == 17001 and 12 or 3, shield = id == 12300 and 1 or 0 }
+end
+function squadSubConflict(main, sub)
+    return (main and main.skill == 12 and sub and (sub.shield or 0) ~= 0) and 'a two-handed weapon takes both hands' or nil
+end
+TWO_HANDED[17001] = true
+for _, id in ipairs({ 15200, 15201, 17001, 15202 }) do bot:add(id) end
+local hadCan = bot.canEquipItem
+bot.level, bot.own = 30, 75
+function bot:getJobLevel() return self.own end
+function bot:canEquipItem(item, chk) return not self.cannot[item] and (not chk or (LV[item] or 1) <= self.level) end
+SETS['3:high'] = { [0] = 17001, [4] = 15200, [15] = 15202 } -- staff and hat for 75, a cape for 10
+SETS['3:cloak'] = { [5] = 15201 }
+local function lay(scaling)
+    xi.settings = { map = { DISABLE_GEAR_SCALING = not scaling } }
+    S.forget(bot.id); S.rules(bot, nil); S.rule(bot, '9_3_1', 'High')
+end
+lay(true)
+S.before(bot, 'ma', 3, 1)
+check('scaling on: the level 75 set goes on at 30', bot.worn[0] == 17001 and bot.worn[1] == nil and bot.worn[4] == 15200 and bot.worn[15] == 15202)
+S.after(bot)
+check('and the outfit is back', wears(OUTFIT))
+bot.own = 60
+S.before(bot, 'ma', 3, 1)
+check('scaling on, but above its OWN level: left out, the shield and the hat stay', bot.worn[0] == 16500 and bot.worn[1] == 12300 and bot.worn[4] == 12432 and bot.worn[15] == 15202)
+S.after(bot); bot.own = 75
+lay(false)
+S.before(bot, 'ma', 3, 1)
+check('scaling off: only the piece for 30 goes on, the shield and the hat stay', bot.worn[0] == 16500 and bot.worn[1] == 12300 and bot.worn[4] == 12432 and bot.worn[15] == 15202)
+S.after(bot)
+xi.settings = nil
+S.rules(bot, { idle = 'Cloak' }); S.tick(bot)
+check('no setting to read: as off. The cloak is left out and the hat stays on', bot.worn[4] == 12432 and bot.worn[5] == nil)
+bot.level = 75
+S.rules(bot, { idle = 'Cloak' }); S.tick(bot)
+check('at its own level the cloak goes on and the hat comes off', bot.worn[5] == 15201 and bot.worn[4] == nil)
+S.rules(bot, nil); S.tick(bot)
+bot.canEquipItem, bot.getJobLevel = hadCan, nil
+GetSquadItemInfo, squadSubConflict = nil, nil
+print('== a set for the start of a cast only (2026-12-15, the owner: Fast Cast > switch > Cure Potency)')
+local LISTEN = {}
+function bot:addListener(event, id, fn) LISTEN[event] = { id = id, fn = fn } end
+function bot:removeListener(id) for ev, l in pairs(LISTEN) do if l.id == id then LISTEN[ev] = nil end end end
+bot:add(12700); bot:add(12510)
+SETS['3:fc'] = { [4] = 12510, [6] = 12700 }       -- a Fast Cast hat and Fast Cast gloves
+SETS['3:cure'] = { [4] = 12500, [15] = 15000 }    -- a Cure Potency hat and a cape
+S.forget(bot.id)
+S.rules(bot, nil)
+check('the body listens for the start of a cast and of a shot', LISTEN.MAGIC_START ~= nil and LISTEN.RANGE_START ~= nil)
+GEAR_SET = {}
+check('a rule with both sets is told to the engine', S.rule(bot, '9_2_1', 'Cure', 'FC') == true and GEAR_SET['9_2_1'] == 1)
+check('the same pair again is the same number', S.rule(bot, '9_2_2', 'cure', 'fc') == true and GEAR_SET['9_2_2'] == 1)
+check('the same set without a start set is another', S.rule(bot, '9_2_3', 'Cure') == true and GEAR_SET['9_2_3'] == 2)
+check('a start set alone is a rule\'s set too', S.rule(bot, '9_2_4', nil, 'FC') == true and GEAR_SET['9_2_4'] == 3)
+check('neither: nothing', S.rule(bot, '9_2_5', nil, nil) == false)
+check('the kit hands out the pieces of both', table.concat(S.setsFor(bot).rules, ',') == 'Cure,FC')
+BUSY = false
+S.before(bot, 'ma', 3, 1)
+check('before the cast: the start set over the rule\'s set (the Fast Cast hat and gloves, the Cure set\'s cape)',
+    bot.worn[4] == 12510 and bot.worn[6] == 12700 and bot.worn[15] == 15000 and bot.worn[0] == 16500)
+LISTEN.MAGIC_START.fn(bot)
+check('the cast has begun: the Cure Potency hat is on, the Fast Cast gloves are off, the cape stays', bot.worn[4] == 12500 and bot.worn[6] == nil and bot.worn[15] == 15000)
+check('said once: a second start changes nothing', S.started(bot) == false)
+BUSY = true; clock = clock + 2
+S.tick(bot)
+check('while it casts: still the rule\'s set', bot.worn[4] == 12500 and bot.worn[15] == 15000)
+BUSY = false
+S.tick(bot)
+check('it has landed: the outfit again', wears(OUTFIT))
+S.before(bot, 'ma', 3, 3)
+check('a start set alone: on before the cast', bot.worn[4] == 12510 and bot.worn[6] == 12700 and bot.worn[15] == nil)
+LISTEN.MAGIC_START.fn(bot)
+check('and off as the cast begins: the outfit lands the spell', wears(OUTFIT))
+S.after(bot)
+S.before(bot, 'ma', 3, 1)
+S.after(bot)
+check('a cast that was refused: both sets off at once', wears(OUTFIT))
+S.before(bot, 'ma', 3, 1)
+BUSY = true; clock = clock + 2
+LISTEN.MAGIC_START = nil
+S.tick(bot)
+check('no word from the map server: its next think takes the start set off', bot.worn[4] == 12500 and bot.worn[6] == nil)
+BUSY = false
+S.tick(bot)
+S.before(bot, 'ja', 16, 1)
+check('an ability has no start of its own: the rule\'s set only', bot.worn[4] == 12500 and bot.worn[6] == nil)
+S.after(bot)
+check('an ability with a start set alone: nothing is worn', S.before(bot, 'ja', 16, 3) == false and wears(OUTFIT))
+S.before(bot, 'ra', 0, 1)
+check('a ranged attack has one (Snapshot)', bot.worn[6] == 12700)
+S.started(bot)
+check('and it comes off as the aim begins', bot.worn[6] == nil and bot.worn[4] == 12500)
+S.after(bot)
+PLAYERS[bot.id] = bot
+SETS['3:quick'] = SETS['3:fc']; SETS['3:fc'] = nil
+S.changed(me, nil, nil, { old = 'FC', new = 'Quick' })
+PLAYERS[bot.id] = nil
+S.tick(bot)
+S.before(bot, 'ma', 3, 1)
+check('the start set was renamed while it is out: the rule follows', bot.worn[6] == 12700 and table.concat(S.setsFor(bot).rules, ',') == 'Cure,Quick')
+S.after(bot)
+S.rules(bot, nil)
+SETS['3:cure'] = { [0] = 17000, [4] = 12500, [15] = 15000 }
+bot.addListener, bot.removeListener = nil, nil
 print('== another job, a new stay')
 bot.job = 4
 S.tick(bot)

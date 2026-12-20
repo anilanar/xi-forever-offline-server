@@ -114,6 +114,10 @@ xi.v2 = { member = { cardOf = function(e)
     end
 end } }
 
+local requests = 0
+xi.bots.onTradeRequest = function()
+    requests = requests + 1
+end
 assert(loadfile(string.format('%s/modules/custom/v2/items.lua', ROOT)))()
 local IT = xi.v2.items
 
@@ -142,6 +146,17 @@ check(IT.targets(4202, 'party') and IT.targets(4202, 'self'), 'Daedalus Wing: it
 print('== rule names (xi.item)')
 check(IT.idOf('BOTTLE_OF_PSYCHOANIMA') == 5261 and IT.ruleName(5261) == 'BOTTLE_OF_PSYCHOANIMA', 'name and id, both ways')
 check(IT.idOf('NO_SUCH_THING') == nil, 'an unknown name: nil')
+-- (2026-12-15, Discord Jaymz) an item xi.item leaves out gets a name made from its own
+check(IT.ruleName(5264) == 'BOTTLE_OF_YELLOW_LIQUID', 'Yellow Liquid (not in xi.item): a made name: ' .. tostring(IT.ruleName(5264)))
+check(IT.idOf('BOTTLE_OF_YELLOW_LIQUID') == 5264, '... and back to its id')
+check(IT.ruleName(5261) == 'BOTTLE_OF_PSYCHOANIMA' and IT.ruleName(99999) == nil, 'an xi.item name stays; no item, no name')
+ITEMS[5999] = { "copy_of_rem's_tale,_chapter_9", CAN_USE, USABLE, 1 }
+check(IT.ruleName(5999) == 'COPY_OF_REMS_TALE_CHAPTER_9', 'shaped as xi.item keys (apostrophe dropped, comma and spaces to _)')
+ITEMS[5998] = { 'mistmelt_two', CAN_USE, USABLE, 1 }
+GetItemIDByName = function(name) return name == 'mistmelt_two' and 5998 or 0 end
+check(IT.idOf('MISTMELT_TWO') == 5998, 'a made name asked first (a rule saved before a restart): found by the item\'s name')
+check(IT.idOf('NO_SUCH_THING_EITHER') == nil, 'an unknown made-looking name: nil')
+GetItemIDByName, ITEMS[5998], ITEMS[5999] = nil, nil, nil
 
 -- ---------------------------------------------------------------- unlock by trade to a Classic squad mate
 print('== a trade to a Classic squad mate: the first one unlocks for the whole squad and is used up')
@@ -249,6 +264,7 @@ local function inWorld(c, kind)
     function c:getLocalVar(k) return self.locals[k] or 0 end
     function c:setLocalVar(k, v) self.locals[k] = v end
     function c:timer(_, fn) fn(self) end
+    function c:checkDistance(other) return math.abs((self.at or 0) - (other.at or 0)) end
     function c:getItems()
         local out = {}
         for id, n in pairs(self.bag) do
@@ -413,6 +429,264 @@ do
     pass(2)
     xi.recruits = kit
     check(#uses == 1, 'its free one went back while it waited: it gets a new one')
+
+    -- (2026-12-19, Discord blitz "Squad Item Usage Range", Dation) an Anima for a mate at the back
+    print('== out of reach: it walks there; a use that did not go off; the monster named; the end of a name')
+    do
+        ITEMS[5262] = { 'bottle_of_hysteroanima', CAN_USE + RARE + BOX, USABLE, 4 }
+        local st, walk, stopped = { mode = 'follow' }, nil, 0
+        xi.bots.state = function(id) return id == BODY and st or nil end
+        BotFollow = function(id, target, near) walk = { id = id, target = target, near = near } return true end
+        BotStop = function() walk, stopped = nil, stopped + 1 end
+        BotHeal = function(_, on) st.healed = on end
+        function body:getItemCount(id) return self.bag[id] or 0 end
+        local pace, consumes = 5, true
+        BotUseItem = function(...)
+            uses[#uses + 1] = { ... }
+            -- (the packet's and the script's own limit)
+            if select(4, ...) == mob:getID() and body:checkDistance(mob) > 10 then return true end
+            body.action = 28
+            if consumes then body.bag[5261] = 0 end
+            return true
+        end
+        local function go(seconds)
+            for _ = 1, seconds do
+                pass(1)
+                if walk and body.at > walk.near then body.at = math.max(walk.near, body.at - pace) end
+            end
+        end
+        local function start(text, at)
+            clock2 = clock2 + 60
+            uses, lines, timers, walk, stopped = {}, {}, {}, nil, 0
+            st.requestWalk, st.requestUntil, st.healed = nil, nil, nil
+            body.alive, body.at, body.action, body.bag, mob.at, mob.alive = true, at, 1, { [5261] = 1 }, 0, true
+            cursor = mob
+            return IT.partyRequest(owner, text)
+        end
+
+        start('Mira psychoanima', 10)
+        check(#uses == 1 and st.requestWalk == nil and uses[1][4] == mob:getID(), '10 yalms: in reach, at once')
+        start('Mira psychoanima', 18)
+        check(#uses == 0 and walk and walk.target == mob and walk.near == 8 and st.requestWalk > clock2, '18 yalms: walks to 8')
+        check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') > clock2, '... its own rules wait meanwhile')
+        go(5)
+        check(#uses == 1 and body.action == 28 and walk == nil and stopped == 1, '... stands still and uses it once')
+        body.action = 1
+        go(6)
+        check(st.requestWalk == nil and st.requestUntil <= clock2 and body:getLocalVar('GAMBIT_REQUEST_UNTIL') <= clock2, '... then its own place and rules again')
+        check(#lines == 1 and heard('on my way'), '... it said it was on its way, and a use that went off needs no word')
+        st.resting = true
+        start('Mira psychoanima', 18)
+        check(st.resting == nil and st.healed == false, 'resting: it gets up first')
+        pace = 0
+        start('Mira psychoanima', 18)
+        go(30)
+        check(#uses == 0 and heard("can't get close enough to use Bottle of Psychoanima") and st.requestWalk <= clock2, 'no way there: says so, and lets go')
+        pace, st.mode = 5, 'stay'
+        start('Mira psychoanima', 18)
+        go(12)
+        check(#uses == 0 and walk == nil and heard('you told me to stay'), 'told to stay: it stays, and says so')
+        start('Mira psychoanima', 9)
+        check(#uses == 1, 'told to stay, in reach: used')
+        st.mode = 'follow'
+        start('Mira psychoanima', 18)
+        mob.alive = false
+        local gone = GetMobByID
+        GetMobByID = function() return nil end
+        go(12)
+        check(#uses == 0 and heard('the target is gone'), 'the monster is gone on the way: says so')
+        GetMobByID = gone
+
+        consumes = false
+        start('Mira psychoanima', 5)
+        go(2)
+        check(#lines == 0, 'under way: nothing said yet')
+        body.action = 1
+        go(3)
+        check(heard('did not go off') and #uses == 1, 'stopped by a hit: still in its bag, says so')
+        consumes = true
+
+        for _, said in ipairs({ 't', '<t>', 'it' }) do
+            start('Mira psychoanima ' .. said, 5)
+            check(#uses == 1 and uses[1][4] == mob:getID(), '"psychoanima ' .. said .. '": what you target')
+        end
+        cursor = nil
+        uses, lines, body.action, body.bag = {}, {}, 1, { [5261] = 1 }
+        check(IT.partyRequest(owner, 'Mira psychoanima <t>') and #uses == 0, 'nothing targeted')
+        go(2)
+        check(heard('no enemy to use'), '... says so')
+
+        local words = xi.v2.words
+        assert(loadfile(string.format('%s/modules/custom/v2/words.lua', ROOT)))() -- (the real reading of a monster's name)
+        function mob:getPacketName() return 'Memory Receptacle' end
+        start('Mira psychoanima Memory Receptacle', 5)
+        check(#uses == 1 and uses[1][4] == mob:getID(), 'the name the game writes for <t>, two words')
+        check(start('Mira anima Memory Receptacle', 5) and #uses == 1, '"anima <t>": the only one it has')
+        check(start('Mira psychoanima Somebody', 5) and #uses == 0, 'a name that is nobody here: not used')
+        go(2)
+        check(heard('no "somebody" here'), '... and says so')
+        start('Mira echo drops', 5)
+        uses, lines, body.action, body.bag = {}, {}, 1, { [4151] = 1 }
+        check(IT.partyRequest(owner, 'Mira echo drops Memory Receptacle') and #uses == 0, 'Echo Drops on a monster: not used')
+        go(2)
+        check(heard('does not go on an enemy'), '... and says so')
+        check(IT.partyRequest(owner, 'Mira echo drops please') == false, 'other words after an item for itself: not an item request, as before')
+        xi.v2.words, mob.getPacketName = words, nil
+
+        start('Mira hello', 5)
+        uses, lines, body.bag = {}, {}, { [5261] = 1, [5262] = 1, [4151] = 1 }
+        check(IT.partyRequest(owner, 'Mira anima', 2) == false, '"anima": not before the spells')
+        check(IT.partyRequest(owner, 'Mira anima') and #uses == 0, '"anima" with two kinds')
+        go(2)
+        check(heard('which one? ') and heard('Psychoanima') and heard('Hysteroanima'), '... asks which one')
+        for _, word in ipairs({ 'rops', 'nima', 'ima', 'tion' }) do
+            local took = IT.partyRequest(owner, 'Mira ' .. word)
+            check(took == (word == 'nima'), '"' .. word .. '": only the end (4 letters or more) of an item for an enemy')
+        end
+
+        -- (2026-12-19, the owner) the same for a "Use item" rule of its own: asked on every rules pass, every 2-3 s
+        print('== a "Use item" rule: it walks there, and does not run back and forth')
+        do
+            local alliance, called = xi.alliance, {}
+            xi.alliance = { call = function(_, key) return called[key] end }
+            local function fresh(at)
+                start('Mira hello', at)
+                st.itemWalk = nil
+                body:setLocalVar('GAMBIT_REQUEST_UNTIL', 0)
+            end
+
+            fresh(9)
+            check(IT.ruleReach(body, mob) and walk == nil and stopped == 0, 'in reach: used where it stands')
+            fresh(18)
+            check(not IT.ruleReach(body, mob) and walk and walk.target == mob and walk.near == 8, '18 yalms: walks to 8')
+            check(st.requestWalk >= clock2 + 5, '... its brain leaves it alone past the next pass')
+            check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') == clock2 + 1, '... the rules after it wait on this pass, and the ones before it run on the next')
+            go(3)
+            check(IT.ruleReach(body, mob) and walk == nil and stopped == 1 and st.requestWalk == nil, '... there: it stands, used now')
+            fresh(18)
+            IT.ruleReach(body, mob)
+            local till = st.requestWalk
+            go(6)
+            check(st.requestWalk == till and till <= clock2, 'the rule holds no more: nothing renews the walk, it goes back')
+
+            pace = 0
+            fresh(18)
+            local asked, walked = 0, 0
+            for _ = 1, 20 do -- (50 s)
+                walk = nil
+                IT.ruleReach(body, mob)
+                asked, walked = asked + 1, walked + (walk and 1 or 0)
+                go(asked % 2 == 0 and 2 or 3)
+            end
+            check(walked == 8, 'no way there: 20 s of tries, then it leaves it (' .. walked .. ')')
+            go(5)
+            walk = nil
+            IT.ruleReach(body, mob)
+            check(walk ~= nil, '... and tries again 30 s later')
+            pace = 5
+
+            fresh(26)
+            check(not IT.ruleReach(body, mob) and walk == nil, 'a monster far off (a pull on its way): it does not go')
+            fresh(18)
+            st.mode = 'stay'
+            check(not IT.ruleReach(body, mob) and walk == nil, 'told to stay: it stays')
+            check(body:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0, '... and its other rules go on')
+            st.mode = 'follow'
+            for _, key in ipairs({ 'away', 'spread', 'stack' }) do
+                fresh(18)
+                called = { [key] = 15 }
+                check(not IT.ruleReach(body, mob) and walk == nil, 'placed by a call (' .. key .. '): it holds its place')
+            end
+            called = {}
+            fresh(18)
+            check(IT.ruleReach(body, belan) and walk == nil, 'a party member: as before')
+            xi.alliance = alliance
+        end
+
+        BotFollow, BotStop, BotHeal, xi.bots.state, body.getItemCount, body.at, mob.at = nil, nil, nil, nil, nil, nil, nil
+        cursor, body.action, uses, lines, timers = mob, 16, {}, {}, {}
+    end
+
+    -- (2026-12-16, Discord blitz) "everyone <item>": each bot with one uses its own on itself, one line for the group
+    print('== everyone <item>: each its own')
+    ITEMS[4154] = { 'flask_of_holy_water', CAN_USE, USABLE, 1 }
+    local bodyTimer, belanTimer = body.timer, belan.timer
+    local queue = {}
+    local function slow(c)
+        c.action = 16
+        function c:getCurrentAction() return self.action end
+        function c:timer(_, fn) queue[#queue + 1] = { c, fn } end
+    end
+    slow(body) slow(belan)
+    local byId = { [BODY] = body, [21000005] = belan }
+    BotUseItem = function(id, ...)
+        uses[#uses + 1] = { id, ... }
+        byId[id].action = 28
+        return true
+    end
+    local function tick(seconds)
+        for _ = 1, seconds do
+            clock2 = clock2 + 1
+            local due = queue
+            queue = {}
+            for _, t in ipairs(due) do t[2](t[1]) end
+        end
+    end
+    local function group(text, seconds)
+        uses, lines, queue = {}, {}, {}
+        clock2 = clock2 + 30
+        body.action, belan.action = body.action == 30 and 30 or 16, 16
+        local took = IT.partyRequest(owner, text, 2) or IT.partyRequest(owner, text)
+        tick(seconds or 3)
+        return took
+    end
+    local function usedBy(id) for _, u in ipairs(uses) do if u[1] == id then return u end end return nil end
+
+    body.bag, belan.bag = { [4154] = 1 }, { [4154] = 2 }
+    check(group('everyone holy water') and usedBy(BODY) and usedBy(21000005) and usedBy(BODY)[4] == nil and usedBy(21000005)[4] == nil,
+        '"everyone holy water": each uses its own, on itself (not the spell Holy)')
+    check(#lines == 1 and lines[1] == 'Flask of Holy Water: Mira, Belan', 'one line for the group: ' .. tostring(lines[1]))
+    body.bag, belan.bag = { [4151] = 1 }, {}
+    check(group('all echo drops') and usedBy(BODY) and not usedBy(21000005), '"all echo drops": the one that has it')
+    check(#lines == 1 and lines[1] == 'Flask of Echo Drops: Mira (Belan has none)', 'and who had none: ' .. tostring(lines[1]))
+    for _, lead in ipairs({ 'everybody', 'party', 'us', 'every1' }) do
+        body.bag = { [4151] = 1 }
+        check(group(lead .. ' echo drops') and usedBy(BODY), '"' .. lead .. ' echo drops"')
+    end
+    body.bag, belan.bag = {}, {}
+    check(group('everyone echo drops') and #uses == 0 and lines[1] == 'none of us has Flask of Echo Drops', 'nobody has one: one line says so')
+    body.bag, belan.bag = { [4154] = 1 }, { [4154] = 1 }
+    body.action = 30
+    check(group('everyone holy water', 2) and usedBy(21000005) and not usedBy(BODY), 'one casting: the free one at once')
+    body.action = 16
+    tick(4)
+    check(usedBy(BODY) ~= nil and #lines == 1, '... the other right after its cast, and still one line')
+    body.bag, belan.bag = { [5261] = 1 }, {}
+    check(group('all psychoanima') and #uses == 0 and lines[1] and lines[1]:find('by name', 1, true), 'an item for an enemy: not for each, ask one by name')
+    body.bag = { [4154] = 1 }
+    check(group('everyone holy water Mira') == false and #uses == 0, 'a name after it: not this (no target for the group)')
+    check(group('everyone ready') == false and group('everyone hello there') == false, 'talk: not an item request')
+    xi.recruits = { kit = { supplyFor = function(b, id) if b == belan then b.bag[id] = 1 return true end return false end } }
+    body.bag, belan.bag = {}, {}
+    owner:setCharVar('SQUAD_ITEMU_4151', 1)
+    check(group('everyone echo drops') and usedBy(21000005) and lines[1] == 'Flask of Echo Drops: Belan (Mira has none)',
+        'issued by the same supply rules as one mate: ' .. tostring(lines[1]))
+    owner:setCharVar('SQUAD_ITEMU_4151', 0)
+    xi.recruits = nil
+    -- a full party of long names: the line stays short
+    local party = { owner }
+    for k = 1, 5 do
+        local b = inWorld(character(21000100 + k, string.rep(string.char(64 + k), 15)), 1)
+        slow(b)
+        b.bag, byId[b:getID()] = { [4154] = 1 }, b
+        party[#party + 1] = b
+    end
+    local plainParty = owner.getPartyWithTrusts
+    function owner:getPartyWithTrusts() return party end
+    group('everyone holy water')
+    check(#uses == 5 and lines[1] ~= nil and #lines[1] <= 150 and lines[1]:find('+', 1, true), 'a full party of long names: all five use it, the line stays within 150 bytes: ' .. tostring(lines[1]))
+    owner.getPartyWithTrusts = plainParty
+    body.timer, belan.timer = bodyTimer, belanTimer
 end
 
 -- ---------------------------------------------------------------- gear given to the body (Discord MisterProfane)
@@ -450,6 +724,31 @@ do
     dofile(ROOT .. '/modules/custom/v2/party.lua')
     package.preload['modules/custom/lua/squad_bags'] = function() return { worldOn = function() return LEVEL3 end } end
     package.loaded['modules/custom/lua/squad_bags'] = nil
+
+    local hint = 0
+    function owner:getLocalVar(k)
+        assert(k == 'SquadAFHint')
+        return hint
+    end
+
+    function owner:setLocalVar(k, v)
+        assert(k == 'SquadAFHint')
+        hint = v
+    end
+
+    owner.said = {}
+    xi.bots.onTradeRequest(body, { id = FRIEND })
+    xi.bots.onTradeRequest(stray, { id = OWNER })
+    check(#owner.said == 0, 'no hint on another player or a free bot')
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    check(#owner.said == 1 and owner.said[1]:find('Give AF', 1, true) and owner.said[1]:find('!squad give', 1, true),
+        'owner sees the Gear shortcut and the plain command once')
+    LEVEL3, hint = true, 0
+    xi.bots.onTradeRequest(body, { id = OWNER })
+    check(#owner.said == 2 and owner.said[2]:find('Bag window', 1, true), 'level three points to individual bags')
+    check(requests == 5 and next(unlocks) == nil, 'all requests reach the original handler and unlock nothing')
+    LEVEL3 = false
 
     local function offer(id, qty, from)
         lines = {}
@@ -573,10 +872,45 @@ do
     perks.supplies = false
     give(FOOD, 1)
     check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'Supplies off: it stays in its bag, to eat')
+    -- (2026-12-15, Discord idontwannaknow) and the giver is told why, in one line
+    check(#owner.said == 1 and owner.said[1]:find('Supplies', 1, true) ~= nil and owner.said[1]:find('!squad unlock', 1, true) ~= nil,
+        'Supplies off: told why and how: ' .. tostring(owner.said[1]))
     perks.supplies, level3 = nil, true
     give(FOOD, 1)
     check(body.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0, 'world level 3: it stays in its own bag')
+    check(#owner.said == 1 and owner.said[1]:find('world level', 1, true) ~= nil, 'world level 3: told why: ' .. tostring(owner.said[1]))
+
+    -- (2026-12-15, Discord idontwannaknow) "!squad unlock <food>": one from your bag goes on the food menu
+    print('== !squad unlock <food>: from your own bag onto the food menu')
+    function owner:delItemAt(id, n, _, slot)
+        if (self.bag[id] or 0) < n or slot ~= id % 80 then
+            return false
+        end
+
+        self.bag[id] = self.bag[id] - n
+        return true
+    end
+
+    owner.bag, owner.said = { [FOOD] = 1 }, {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 1 and owner:getCharVar(meals.unlockVar(FOOD)) == 0 and owner.said[1]:find('world level', 1, true) == nil
+        and owner.said[1]:find('At this level', 1, true) ~= nil, 'world level 3: refused with the reason, nothing taken: ' .. tostring(owner.said[1]))
     level3 = false
+    owner.said = {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 0 and owner:getCharVar(meals.unlockVar(FOOD)) ~= 0, 'one taken from your bag, on the food menu')
+    check(owner.said[#owner.said] and owner.said[#owner.said]:find('!squad food', 1, true) ~= nil, 'told how to choose it: ' .. tostring(owner.said[#owner.said]))
+    owner.bag[FOOD], owner.said = 1, {}
+    IT.command(owner, { 'bubble', 'chocolate' })
+    check(owner.bag[FOOD] == 1 and owner.said[1]:find('already', 1, true) ~= nil, 'on the menu already: said so, nothing taken')
+    owner:setCharVar(meals.unlockVar(FOOD), 0)
+    owner.bag[FOOD], owner.said = 0, {}
+    IT.command(owner, { tostring(FOOD) })
+    check(owner:getCharVar(meals.unlockVar(FOOD)) == 0 and owner.said[1]:find('Trade one to a squad mate, or carry one', 1, true) ~= nil,
+        'none carried: how to add it: ' .. tostring(owner.said[1]))
+    owner.said = {}
+    IT.command(owner, { 'sole', 'sushi' })
+    check(owner.said[1]:find('a food too', 1, true) ~= nil, 'a name you do not carry: says to carry one: ' .. tostring(owner.said[1]))
 
     info = give(SCROLL_ID, 1, 'Pal')
     check(body.bag[SCROLL_ID] == 0 and #info.items == 0 and friend.said[1] == 'Your squad learns it.', 'a spell scroll: the squad learns it, it is used up')

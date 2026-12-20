@@ -97,5 +97,38 @@ fresh.sheet(nil, { mjob = 10 }, 30, 0, 0, {}, { say = ctx.say, jobNames = { [10]
 check(table.concat(said, '\n'):find('squadsheet:lockedspell|battlefield_elegy|21|BRD', 1, true) ~= nil, 'BRD 30: the elegy at 21 is listed')
 check(table.concat(said, '\n'):find('boost', 1, true) == nil, 'no Abyssea spell in the sheet')
 
+-- (2026-12-18, Discord Kupo Nut) a mate out as a New body: a spell the character knows (body:hasSpell) is learned, so it
+-- is neither "missing" in the profile nor locked in the list; a Classic mate (no body) as before
+package.loaded['modules/custom/lua/core_spell_data'] = { SPELL = {
+    RAISE = { id = 12, lv = { [3] = 25 } },
+    HOLY  = { id = 21, lv = { [3] = 30 } },
+} }
+squadContentOn = nil
+local knows = { [12] = true }
+local body = { getID = function() return 16000020 end, getObjType = function() return 1 end,
+    hasSpell = function(_, id) return knows[id] == true end }
+local owner = { getID = function() return 21 end, getParty = function(self) return { self, body } end }
+xi = { objType = { TRUST = 4 }, squad = {}, v2 = { member = { cardOf = function(e)
+    if e == body then return 7, 21 end
+    return nil
+end } } }
+local withBody = dofile(SERVER .. '/modules/custom/lua/squad_spells_locked.lua')
+said = {}
+withBody.sheet(owner, { id = 7, mjob = 3 }, 40, 0, 0, {}, { say = ctx.say, jobNames = { [3] = 'WHM' }, spellKey = 60000 })
+text = table.concat(said, '\n')
+check(text:find('lockedspell|raise', 1, true) == nil and text:find('lockedspell|holy|30|WHM', 1, true) ~= nil,
+    'sheet, a body: Raise it knows is not missing, Holy is: ' .. text)
+said = {}
+withBody.sheet(owner, { id = 8, mjob = 3 }, 40, 0, 0, {}, { say = ctx.say, jobNames = { [3] = 'WHM' }, spellKey = 60000 })
+check(table.concat(said, '\n'):find('lockedspell|raise', 1, true) ~= nil, 'sheet, a Classic mate (no body): Raise as before')
+said = {}
+withBody(owner, { { id = 7, mjob = 3, lvl = 40 } }, {}, ctx)
+text = table.concat(said, '\n')
+check(text:find('Raise') == nil and text:find('Holy') ~= nil, 'locked, only the body on WHM: Raise left out: ' .. text)
+said = {}
+withBody(owner, { { id = 7, mjob = 3, lvl = 40 }, { id = 8, mjob = 3, lvl = 40 } }, {}, ctx)
+check(table.concat(said, '\n'):find('Raise') ~= nil, 'locked, a Classic WHM too: Raise still locked for it')
+xi = nil
+
 io.write(('squad_spells_locked: %d passed, %d failed\n'):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)

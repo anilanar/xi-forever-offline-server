@@ -543,10 +543,10 @@ auto CCharEntity::isAnon() const -> bool
 
 auto CCharEntity::isAway() const -> bool
 {
-    // (XI: Forever Offline, 2026-12-01, the user: "take away the /away command") the away mark is the permadeath
-    // Randomized shield now (hardcoreutils::modeMarks), so nobody is ever away: tells always go through, and a flag
-    // saved before this change does nothing
-    return false;
+    // (XI: Forever Offline) from 2026-12-01 to 2026-12-18 nobody was ever away: the away mark was lent to the
+    // permadeath Randomized shield. The shields have letters of their own now (hardcoreutils::modeMarks), so /away
+    // is the game's own again.
+    return playerConfig.AwayFlg;
 }
 
 auto CCharEntity::hasAutoTargetEnabled() const -> bool
@@ -1490,7 +1490,10 @@ void CCharEntity::OnDisengage(CAttackState& state)
 {
     TracyZoneScopedN("CCharEntity::OnDisengage");
 
-    if (auto* controller = dynamic_cast<CPlayerController*>(PAI->GetController()))
+    // XI: Forever Offline (2026-12-18, Discord koaka_koala "disengaging between targets") a bot character (a squad mate's body, an
+    // invited bot; accounts from 21000000, gambit_char_controller.cpp BotAccountBase) takes the next monster at once, as a
+    // Trust does: the re-engage wait is the client's, and a bot has no client to wait for
+    if (auto* controller = dynamic_cast<CPlayerController*>(PAI->GetController()); controller != nullptr && this->accid < 21000000)
     {
         controller->setEngageLockedUntil(timer::now() + state.EngageLockout());
     }
@@ -1921,11 +1924,11 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
         // TODO: this is DIFFERENT than gear reduction mod which is a static reduction for the entire ability!
         auto recastReduction = 0s;
 
-        if (PAbility->getMeritModID() > 0 && !(PAbility->getAddType() & ADDTYPE_MERIT))
+        if (PAbility->getMeritModID() > 0 && !PAbility->hasAddType(xi::AbilityAddType::Merit))
         {
             recastReduction = std::chrono::seconds(PMeritPoints->GetMeritValue(static_cast<xi::Merit>(PAbility->getMeritModID()), this));
 
-            if (PAbility->getID() == ABILITY_THIRD_EYE && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Seigan))
+            if (PAbility->getID() == xi::JobAbility::ThirdEye && StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Seigan))
             {
                 recastReduction = recastReduction / 2;
             }
@@ -1936,7 +1939,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
 
         timer::duration bloodPactRecast = 0s;
 
-        if (charge && PAbility->getID() != ABILITY_SIC)
+        if (charge && PAbility->getID() != xi::JobAbility::Sic)
         {
             auto chargesUsed = timer::count_seconds(PAbility->getRecastTime()); // charge cost is stored in the recast...
 
@@ -1959,7 +1962,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
             action.recast = PAbility->getRecastTime() - recastReduction;
         }
 
-        if (PAbility->getID() == ABILITY_LIGHT_ARTS || PAbility->getID() == ABILITY_DARK_ARTS || PAbility->getRecastId() == xi::Recast::Stratagem)
+        if (PAbility->getID() == xi::JobAbility::LightArts || PAbility->getID() == xi::JobAbility::DarkArts || PAbility->getRecastId() == xi::Recast::Stratagem)
         {
             if (this->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::TabulaRasa))
             {
@@ -2009,11 +2012,11 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
         }
 
         // remove invisible if aggressive
-        if (PAbility->getID() != ABILITY_TAME && PAbility->getID() != ABILITY_FIGHT && PAbility->getID() != ABILITY_DEPLOY && PAbility->getID() != ABILITY_GAUGE)
+        if (PAbility->getID() != xi::JobAbility::Tame && PAbility->getID() != xi::JobAbility::Fight && PAbility->getID() != xi::JobAbility::Deploy && PAbility->getID() != xi::JobAbility::Gauge)
         {
             if ((PAbility->getValidTarget() & xi::TargetType::Enemy) != xi::TargetType::None)
             {
-                if (PAbility->getID() == ABILITY_ASSAULT)
+                if (PAbility->getID() == xi::JobAbility::Assault)
                 {
                     charutils::RemoveInvisible(this);
                 }
@@ -2024,7 +2027,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
                 }
                 StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Illusion);
             }
-            else if (PAbility->getID() != ABILITY_TRICK_ATTACK)
+            else if (PAbility->getID() != xi::JobAbility::TrickAttack)
             {
                 // remove invisible only
                 charutils::RemoveInvisible(this);
@@ -2032,7 +2035,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
             }
         }
 
-        if (PAbility->getID() == ABILITY_REWARD)
+        if (PAbility->getID() == xi::JobAbility::Reward)
         {
             CItem* PItem = getEquip(SLOT_HEAD);
             if (PItem && (PItem->getID() == 15157 || PItem->getID() == 15158 || PItem->getID() == 16104 || PItem->getID() == 16105))
@@ -2042,14 +2045,14 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
                 action.recast -= 10s; // remove 10 seconds
             }
         }
-        else if (PAbility->getID() == ABILITY_READY || PAbility->getID() == ABILITY_SIC)
+        else if (PAbility->getID() == xi::JobAbility::Ready || PAbility->getID() == xi::JobAbility::Sic)
         {
             action.recast = std::max<timer::duration>(0s, action.recast - std::chrono::seconds(getMod(xi::Mod::SIC_READY_RECAST)));
         }
 
         action.actorId    = this->id;
         action.actiontype = PAbility->getActionType();
-        action.actionid   = PAbility->getID();
+        action.actionid   = std::to_underlying(PAbility->getID());
 
         // Calculate ability AoE type and radius via Lua
         const auto  aoeResult = luautils::callGlobal<sol::table>("xi.combat.abilityAoE.calculateTypeAndRadius", this, PAbility);
@@ -2060,7 +2063,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
         if (PAbility->isPetAbility())
         {
             CPetEntity* PPetEntity = dynamic_cast<CPetEntity*>(PPet);
-            CPetSkill*  PPetSkill  = battleutils::GetPetSkill(PAbility->getID());
+            CPetSkill*  PPetSkill  = battleutils::GetPetSkill(std::to_underlying(PAbility->getID()));
 
             // is a real pet (charmed pets won't return a valid PPetEntity)
             // and has pet ability in the pet_skills sql table
@@ -2151,7 +2154,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
             xi::MsgBasic prevMsg          = actionResult.messageID;
 
             // Check for special situations from Steal (The Tenshodo Showdown quest)
-            if (PAbility->getID() == ABILITY_STEAL)
+            if (PAbility->getID() == xi::JobAbility::Steal)
             {
                 // Force a specific result to be stolen based on the mob LUA
                 actionResult.param = luautils::OnSteal(this, PTarget, PAbility, &action);
@@ -2312,7 +2315,7 @@ void CCharEntity::OnRaise()
 
         action_t action{
             .actorId    = id,
-            .actiontype = ActionCategory::MagicFinish,
+            .actiontype = xi::ActionCategory::MagicFinish,
         };
 
         auto& actionTarget = action.addTarget(id);
@@ -2368,7 +2371,7 @@ void CCharEntity::OnRaise()
         // If Arise was used then apply a reraise 3 effect on the target
         if (m_hasArise)
         {
-            StatusEffectContainer->AddStatusEffect(xi::StatusEffect::Reraise, static_cast<uint16>(xi::StatusEffect::Reraise), 3, 0s, 1h);
+            StatusEffectContainer->AddStatusEffect(xi::StatusEffect::Reraise, static_cast<uint16>(xi::StatusEffect::Reraise), 3, 0s, 1h, 0, 0, 0, 0, xi::StatusEffectFlag::OnLevelSync);
         }
 
         m_hasArise = false;
@@ -2410,7 +2413,7 @@ auto CCharEntity::OnItemFinish(CItemState& state, action_t& action) -> bool
     }
 
     action.actorId    = this->id;
-    action.actiontype = ActionCategory::ItemFinish;
+    action.actiontype = xi::ActionCategory::ItemFinish;
     action.actionid   = PItem->getID();
 
     auto processAction = [&](CBaseEntity* PTargetFound) -> void

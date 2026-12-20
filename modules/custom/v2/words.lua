@@ -4,7 +4,7 @@
 --
 --     [who]  what  [on whom]        "dispel", "Lina dispel Ouryu", "all stone", "provoke it", "attack", "Mira stay"
 --
---   * who: a bot's name, or "all". what: a spell (a number is its tier: "sleep 2"), an ability, "2hr", or follow / stay / attack /
+--   * who: a bot's name, or "all" (or "everyone", "everybody", "party", "us": GROUP). what: a spell (a number is its tier: "sleep 2"), an ability, "2hr", or follow / stay / attack /
 --     stop / release. on whom: you, a name, "all", a monster's name (the game writes it for <t>) or "it": what you target.
 --   * Small words ("please", "can you") are skipped. Any other word makes the line talk and nothing is done: "sleep well everyone"
 --     was cast as Sleep, "stop using dispel" called the bots off.
@@ -19,6 +19,7 @@ local W = xi.v2.words
 
 W.MAX_WORDS = 12
 W.REACH     = 50 -- yalms: a monster further away than this is not meant
+W.SELF_WS   = { STARLIGHT = true, MOONLIGHT = true } -- (weapon skills that go on the one who uses them)
 
 local function set(text)
     local out = {}
@@ -35,7 +36,8 @@ local TAIL     = set('please pls plz now again asap quick thanks thx ty on at to
 local SELFTALK = set('i we to need will') -- "i need to sleep", "can we stop": about you
 local TIRED    = { SLEEP = true, SLOW = true }
 local ME       = set('me myself')
-local GROUP    = set('all us everyone everybody party group team squad')
+local GROUP    = set('all us everyone everybody every1 party group team squad')
+W.GROUP        = GROUP -- (custom/v2/items.lua: "everyone echo drops")
 local IT       = set('it that this him her them target mob monster enemy boss')
 local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}, stop = set('attacking fighting'), release = {} }
 local ROMAN    = { ['2'] = 'II', ['3'] = 'III', ['4'] = 'IV', ['5'] = 'V', ['6'] = 'VI' }
@@ -59,6 +61,23 @@ end
 local VAGUE    = set('ready rage roar rush gauge focus hide dodge boost fight leave stay heel sic release retreat repair reward run cover charge ' ..
     'break burst burn freeze choke drown death flash fire water light holy virus curse flood quake foil drain')
 local NO_SPELL = 896 -- spell ids from here on are Trusts ("Prishe" in party chat is a name)
+
+-- (alliances, 2026-12-13) the words read here that name nothing, for alliance.lua: a party, a mark or a tactic may not be
+-- called one of them ("to now" would be read as "to"). SMALL: the words that are skipped; ENEMY: the monster you mean;
+-- GROUPS: you and your party; TWO_HOURS: the two-hour ability
+W.SMALL, W.ENEMY, W.GROUPS, W.TWO_HOURS = {}, {}, {}, { 'ability' }
+for list, sets in pairs({ [W.SMALL] = { LEAD, LEAD_MID, TAIL }, [W.ENEMY] = { IT }, [W.GROUPS] = { ME, GROUP }, [W.TWO_HOURS] = { TWO_HOUR } }) do
+    local seen = {}
+    for _, words in ipairs(sets) do
+        for word in pairs(words) do
+            if not seen[word] and not word:find('_', 1, true) then
+                seen[word], list[#list + 1] = true, word
+            end
+        end
+    end
+
+    table.sort(list)
+end
 
 function W.tokens(text)
     local out = {}
@@ -144,7 +163,7 @@ function W.enemy(player, bots, asked)
 end
 
 -- the monsters you can name: the one above first, then those that fight your party
-local function foes(player, bots, asked)
+local function foes(player, bots, asked, party)
     local out, seen = {}, {}
     local function add(mob)
         if living(mob) and not seen[mob:getID()] and player:checkDistance(mob) <= W.REACH then
@@ -153,13 +172,36 @@ local function foes(player, bots, asked)
     end
 
     add(W.enemy(player, bots, asked))
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+    for _, member in pairs(party or player:getPartyWithTrusts() or {}) do
         for _, mob in pairs(call(member, 'getNotorietyList') or {}) do
             add(mob)
         end
     end
 
     return out
+end
+
+-- (alliances, 2026-12-13) the monster a raid call names ("kill Tiamat", "keep asleep crab": alliance_calls.lua): one you could
+-- name in a request, its whole name before a word of it; with `near`, also one of that name that fights nobody yet
+function W.foe(player, bots, said, near)
+    local alliance = call(player, 'getAlliance')
+    local enemies = foes(player, bots, nil, alliance)
+    for _, want in ipairs({ 2, 1 }) do
+        for _, mob in ipairs(enemies) do
+            if fits(mob, said) == want then
+                return mob
+            end
+        end
+    end
+
+    local zone = near and call(player, 'getZone') or nil
+    for _, mob in pairs(zone and call(zone, 'getMobs') or {}) do
+        if fits(mob, said) == 2 and living(mob) and player:checkDistance(mob) <= W.REACH then
+            return mob
+        end
+    end
+
+    return nil
 end
 
 -- letters to change, swap, add or leave out to make b of a
@@ -242,15 +284,18 @@ local function action(toks, i)
             return 'order', key, nil, last + 1
         elseif abilities[keys[1]] ~= nil then
             return 'ability', keys[1], abilities[keys[1]], last + 1
+        elseif (xi.weaponskill or {})[keys[1]] ~= nil then
+            return 'ws', keys[1], xi.weaponskill[keys[1]], last + 1 -- (2026-12-15) "Lina fast blade", "Sten raging axe <t>"
         end
     end
 
     return nil
 end
 
--- -> nil: talk. Else { kind = 'spell' | 'ability' | 'order', key, id, name, asked = bot, everyone = bool, group = bool,
+-- -> nil: talk. Else { kind = 'spell' | 'ability' | 'ws' | 'order', key, id, name, asked = bot, everyone = bool, group = bool,
 --    who = a party member, foe = a monster (named = you said which), vague = talk when nobody can, problem = what a bot says instead, again = the line to read in its place }
-function W.read(player, text)
+-- scope (alliances, 2026-12-13): nil in one party. Else who the line reaches and whom it can name (alliance_calls.lua C.scope)
+local function reading(player, text, scope)
     local first = tostring(text or ''):match('^%s*(.)')
     local toks = W.tokens(text)
     if first == '!' or first == '/' or #toks == 0 or #toks > W.MAX_WORDS then
@@ -258,14 +303,16 @@ function W.read(player, text)
     end
 
     local members, people, bots = {}, {}, {}
-    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+    local party = scope ~= nil and scope.on or player:getPartyWithTrusts() or {}
+    for _, member in pairs(party) do
         if member:getZoneID() == player:getZoneID() then
             members[#members + 1] = member
             for _, name in ipairs(namesOf(member)) do
                 people[name] = member
             end
 
-            if member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) then
+            -- (in an alliance: only a member the line reaches is asked)
+            if member:getObjType() == xi.objType.PC and BotIsBot(member:getID()) and (scope == nil or scope.acts[member:getID()]) then
                 bots[#bots + 1] = member
             end
         end
@@ -273,16 +320,20 @@ function W.read(player, text)
 
     -- who, and the small words before the action
     local read = { everyone = false, group = false }
-    local i, selfTalk = 1, false
+    local i, selfTalk, lead = 1, false, nil
     while toks[i] ~= nil do
         local word = toks[i]
         local bot = people[word]
         if action(toks, i) ~= nil then
             break
-        elseif bot ~= nil and read.asked == nil and not read.everyone and bot:getObjType() == xi.objType.PC and BotIsBot(bot:getID()) then
+        elseif
+            bot ~= nil and read.asked == nil and not read.everyone and bot:getObjType() == xi.objType.PC and BotIsBot(bot:getID()) and
+            (scope == nil or scope.acts[bot:getID()])
+        then
             read.asked = bot
-        elseif word == 'all' and read.asked == nil then
-            read.everyone = true
+        elseif GROUP[word] and read.asked == nil and (word == 'all' or not read.everyone) then
+            -- (2026-12-16, Discord blitz) "everyone", "everybody", "party", "us" ... mean the same as "all"
+            read.everyone, lead = true, lead or word
         elseif ME[word] and i > 1 then
             read.who = player
         elseif not (LEAD[word] or (i > 1 and LEAD_MID[word])) then
@@ -301,6 +352,19 @@ function W.read(player, text)
 
     if selfTalk or toks[1] == 'give' or toks[2] == 'give' then
         if read.key == '2HR' and HOURS[join(toks, '_', i, after - 1)] then
+            return nil
+        end
+    end
+
+    -- (2026-12-16) "everyone ready?", "everybody focus": a word that is talk alone stays talk after the new group words
+    -- ("all" as before: "all fire" is the spell)
+    if lead ~= nil and lead ~= 'all' and after == i + 1 and VAGUE[toks[i]] then
+        local rest = after
+        while TAIL[toks[rest]] do
+            rest = rest + 1
+        end
+
+        if toks[rest] == nil then
             return nil
         end
     end
@@ -347,7 +411,7 @@ function W.read(player, text)
     elseif IT[said] then
         it, read.named = true, true
     else
-        enemies = foes(player, bots, read.asked)
+        enemies = foes(player, bots, read.asked, scope ~= nil and party or nil)
         for _, want in ipairs({ 2, 1 }) do
             for _, mob in ipairs(enemies) do
                 if read.foe == nil and fits(mob, said) == want then
@@ -402,6 +466,11 @@ function W.read(player, text)
     local needsEnemy
     if read.kind == 'spell' then
         needsEnemy = type(SquadSpellKind) == 'function' and SquadSpellKind(read.id) == 'enemy'
+    elseif read.kind == 'ws' then
+        needsEnemy = not W.SELF_WS[read.key] -- (Starlight, Moonlight: on itself)
+        if not needsEnemy and (read.foe ~= nil or read.who ~= nil or read.group or it) then
+            return problem('%s goes on myself', read.name)
+        end
     else
         needsEnemy = read.id ~= nil and type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(read.id)
     end
@@ -431,6 +500,18 @@ function W.read(player, text)
     return read
 end
 
+function W.read(player, text)
+    local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
+    local scope = calls ~= nil and calls.scope or nil
+    local read = reading(player, text, scope)
+    -- (alliances) a group in front ("blm 2hr", "pt2 stone"): each of them that can, as "all" in front
+    if read ~= nil and scope ~= nil and scope.group and read.asked == nil and (read.kind == 'ability' or read.enemy) then
+        read.everyone = true
+    end
+
+    return read
+end
+
 -- what you can say, for !squad words
 W.LIST =
 {
@@ -438,8 +519,9 @@ W.LIST =
     'Buffs and cures: cure, haste, protect, sneak, invis, stealth, raise, erase, "cure 3" or "c3" ... on you; on others: "haste Sten", "haste all".',
     'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party.',
     'Abilities: "provoke", "provoke <t>", "2hr" or "two hour". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
-    'One of them: the name first, "Lina dispel". Every one that can: "all stone", "all 2hr".',
-    'Items: "Lina echo drops", "Lina hi-potion Sten".   Small words are fine ("can you dispel please"); any other word makes it talk.',
+    'Weapon skills: "Lina fast blade", "Sten raging axe <t>" - it waits for 1000 TP (its own weapon skills wait too), then uses it.',
+    'One of them: the name first, "Lina dispel". Every one that can: "all stone", "everyone 2hr" (or everybody, party, us).',
+    'Items: "Lina echo drops", "Lina hi-potion Sten"; each its own: "everyone holy water". Small words are fine ("can you dispel please").',
 }
 
 return W

@@ -1377,6 +1377,17 @@ void CMobEntity::DropItems(CCharEntity* PChar)
             // clang-format off
             PChar->ForParty([this, &playersNearby, requiredEffect, belligerent](CBattleEntity* PMember)
             {
+                // (XI: Forever Offline, 2026-12-18, Discord, Hexblood's thread on crystal drops; Hurami: "stop the
+                // crystals for the squad mates counting") Every member with Signet near the kill adds a roll. A New
+                // squad mate is a party member of its own and can have Signet, a Classic one never counted, so a
+                // player with five such mates rolled six times at 45% where it had been once at 55%. A squad mate
+                // adds no roll: its player counts, as before. Bot players of the world and other players still count.
+                if (const auto* PMemberChar = dynamic_cast<const CCharEntity*>(PMember);
+                    PMemberChar != nullptr && hardcoreutils::squadMateOwnerId(PMemberChar) != 0)
+                {
+                    return;
+                }
+
                 if ((PMember->StatusEffectContainer->HasStatusEffect(requiredEffect) || belligerent) &&
                     PMember->getZone() == getZone() &&
                     distance(PMember->loc.p, loc.p) < 100)

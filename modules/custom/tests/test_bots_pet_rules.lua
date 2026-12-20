@@ -106,6 +106,11 @@ SQUAD_PUPPET = {
         melee = { frame = 'valoredge', maneuvers = { 'fire', 'thunder', 'wind' } },
         harlequin = { frame = 'harlequin', maneuvers = { 'fire', 'wind', 'light' } },
     },
+    FRAMES = { harlequin = { id = 32 }, valoredge = { id = 33 } },
+    HEADS = { harlequin = { id = 1 }, valoredge = { id = 2 } },
+    presetWanted = function(name)
+        return { maneuvers = name == 'melee' and { 1, 5, 3 } or { 1, 3, 7 } }
+    end,
     maneuverAbility = function(e)
         return 140 + e
     end,

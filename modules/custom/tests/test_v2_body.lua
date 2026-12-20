@@ -140,6 +140,11 @@ local function newBody(id, name, main, sub, levels)
 end
 BotJobExp = nil -- set per case
 
+-- Use the fixture's default comforts even if PLAY wrote a local notice setting.
+package.preload['modules/custom/lua/perks_config'] = function()
+    return { preset = 'comforts', notice = false }
+end
+
 package.preload['modules/module_utils'] = function()
     local overrides = {}
     Module = { new = function(_, name)
@@ -154,7 +159,7 @@ package.preload['modules/module_utils'] = function()
 end
 
 xi = { effect = { DEDICATION = 249, SIGNET = 253, SANCTION = 256 }, mod = { EXP_BONUS = 382 }, keyItem = { RHAPSODY_IN_WHITE = 2884 },
-    recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
+    recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18, alliancesOn = function() return true end }, settings = { map = { EXP_RATE = 1 } }, objType = { TRUST = 4 }, skill = { HANDBELL = 3 } }
 local function load(rel)
     local chunk = assert(loadfile(SERVER .. '/' .. rel))
     return chunk()
@@ -221,7 +226,7 @@ check(passBody ~= '' and not passBody:find('syncVars', 1, true), 'the kit\'s pas
 local grants = {}
 xi.squad.grantExp = function(master, mate, squadId, gain)
     grants[#grants + 1] = gain
-    AddSquadExp(squadId, mate:getMainJob(), gain, 75)
+    AddSquadExp(squadId, mate:getMainJob(), gain, math.min(75, master:getLevelCap()))
 end
 local calc = bodyModule.overrides['xi.experiencePoints.calculate']
 check(type(calc) == 'function', 'v2/body.lua overrides xi.experiencePoints.calculate')
@@ -238,12 +243,33 @@ xi.hardcore = { rateFor = function() return 2 end }
 calc(body, { getLocalVar = function(_, k) return k == 'EXP_SHARE_PCT' and 50 or 0 end }, {})
 check(grants[2] == 300 and jobs[7][5].exp == 850, 'the owner\'s rate (x2) and a module\'s cut (50%) as for a Classic mate')
 xi.hardcore = nil
+-- (2026-12-18, Discord Tetsu: level-up HP/MP) a level only its main job gained is put on while it fights, and fills
+-- its HP and MP; another job's level (or new jobs) still waits for the end of the fight
+body.hp, body.mp, body.maxHp, body.maxMp = 100, 20, 400, 150
+body.getMaxHP = function() return body.maxHp end
+body.getMaxMP = function() return body.maxMp end
+body.setHP = function(_, v) body.hp = v end
+body.setMP = function(_, v) body.mp = v end
 body.engaged = true
 calc(body, mob, {})
-check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level == 30, 'a level in the record; the body waits while it fights')
+check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level == 31 and body.main == 5,
+    'a level in the record; the body takes it at once, mid-fight (31)')
+check(body.hp == 400 and body.mp == 150, 'the level up fills its HP and MP')
 body.engaged = false
-check(R.rebuild(body) == true and body.jobs[5].level == 31 and body.main == 5, 'after the fight the body is built from the record (31)')
 check(R.rebuild(body) == false, 'built already: nothing to do')
+body.hp = 50
+jobs[7][3] = { level = 16, exp = 0 }
+jobs[7][5] = { level = 32, exp = 0 }
+body.engaged = true
+check(R.rebuild(body) == false and body.jobs[5].level == 31, 'another job\'s level changed too: waits while it fights')
+body.engaged = false
+check(R.rebuild(body) == true and body.jobs[5].level == 32 and body.jobs[3].level == 16 and body.main == 5 and body.hp == 400,
+    'after the fight: built from the record, and filled')
+jobs[7][3] = { level = 15, exp = 0 }
+jobs[7][5] = { level = 31, exp = 150 }
+body.hp = 50
+R.rebuild(body)
+check(body.jobs[5].level == 31 and body.jobs[3].level == 15 and body.hp == 50, 'a level down (the row) is no level up: no refill')
 -- (Discord bug report) a body that levels under Level Sync stays at the synced level: setLevel alone put it at its new
 -- level, above the sync, and the party's exp stopped until the sync was set again
 body:levelRestriction(25)
@@ -303,6 +329,52 @@ do -- (2026-12-13, Discord blitz) the chain: the game's own script, and the game
 end
 local atTop = calc(body, mob, {})
 check(atTop.exp == 300 and #grants == 3, 'at the top (the cap): the game\'s rules, for its own limit points')
+-- A limit break stops levels below 75, but the squad row still fills to 1 TNL on kills and pages.
+do
+    local ownCap, level, row, n = owner.getLevelCap, body.jobs[5].level, jobs[7][5], #grants
+    local bodyPaid = 0
+    local addExp = body.addExp
+    body.addExp = function(_, gain) bodyPaid = bodyPaid + gain end
+    for _, cap in ipairs({ 50, 55, 60, 65, 70 }) do
+        owner.getLevelCap = function() return cap end
+        body.jobs[5].level, jobs[7][5] = cap, { level = cap, exp = 0 }
+        local paid = calc(body, mob, {})
+        check(paid.exp == 0 and jobs[7][5].exp == 300, string.format('kill fills the squad row at level %d', cap))
+        B.page(owner, body, 7, 400)
+        check(jobs[7][5].exp == 700 and bodyPaid == 0, string.format('page also fills the row only at %d', cap))
+        calc(body, mob, {})
+        local full = calc(body, mob, {})
+        check(full.exp == 0 and jobs[7][5].level == cap and jobs[7][5].exp == NEEDED - 1,
+            string.format('kills stop at 1 TNL without levelling or paying the body at %d', cap))
+    end
+
+    owner.getLevelCap = function() return 75 end
+    calc(body, mob, {})
+    check(jobs[7][5].level == 71 and jobs[7][5].exp == 299, 'after G5 the next kill uses the banked exp once')
+    while #grants > n do table.remove(grants) end
+    owner.getLevelCap, body.jobs[5].level, jobs[7][5], body.addExp = ownCap, level, row, addExp
+end
+
+-- (2026-12-18, Discord Albe, tealeah) a mate of 75 with an owner of 49: "Level: never above yours" has it play at 49,
+-- under the owner's level cap (50). Its own job is at the top, so the kill is the game's: its limit points
+do
+    local ownCap, level, row, n = owner.getLevelCap, body.jobs[5].level, jobs[7][5], #grants
+    owner.getLevelCap = function() return 50 end
+    body.jobs[5].level, jobs[7][5] = 75, { level = 75, exp = 0 }
+    body:levelRestriction(49)
+    check(body:getMainLvl() == 49 and body:getJobLevel(5) == 75, '(a mate of 75 playing at 49)')
+    local synced = calc(body, mob, {})
+    check(synced.exp == 300 and #grants == n and jobs[7][5].exp == 0,
+        'a mate of 75 playing at its owner\'s level keeps its share, for its limit points: nothing goes into a full record')
+    body.jobs[5].level, jobs[7][5] = 40, { level = 40, exp = 0 }
+    body:levelRestriction(30)
+    owner.getLevelCap = function() return 75 end
+    local growing = calc(body, mob, {})
+    check(growing.exp == 0 and #grants == n + 1, 'a mate of 40 playing at 30 still pays its share into its record')
+    while #grants > n do table.remove(grants) end
+    body:levelRestriction(0)
+    owner.getLevelCap, body.jobs[5].level, jobs[7][5] = ownCap, level, row
+end
 body.jobs[5].level = 31
 
 -- ------------------------------------------------------------ 3b. the owner's exp bonuses (Discord Zathura, 2026-12-12)
@@ -420,13 +492,14 @@ check(rebuilt == 1, 'skills at their caps already: nothing built again')
 body.getCharSkillLevel = ownSkill
 
 -- (2026-12-13, Discord Altair) what it steals goes to its owner: "Gil and drops" on, one party, one area
+-- (alliances, 2026-12-13) "one party" is asked as the owner's alliance: outside one, getAlliance is the party
 do
-    local perk, seen, zone, members = M.perk, GetPlayerByID, owner.getZoneID, owner.getParty
+    local perk, seen, zone, members = M.perk, GetPlayerByID, owner.getZoneID, owner.getAlliance
     local on, together = true, true
     M.perk = function(_, name) return name ~= 'noShare' or on end
     GetPlayerByID = function(id) return id == owner:getID() and owner or nil end
     owner.getZoneID = function() return 100 end
-    owner.getParty = function() return together and { owner, body } or { owner } end
+    owner.getAlliance = function() return together and { owner, body } or { owner } end
     check(R.lootOwner(body) == owner, 'stolen: to the owner')
     on = false
     check(R.lootOwner(body) == nil, 'stolen, "Gil and drops" off: its own')
@@ -439,7 +512,7 @@ do
     check(R.lootOwner({ getID = function() return 16000030 end }) == nil, 'stolen by a bot that is nobody\'s: its own')
     GetPlayerByID = function() return nil end
     check(R.lootOwner(body) == nil, 'stolen, the owner offline: its own')
-    M.perk, GetPlayerByID, owner.getZoneID, owner.getParty = perk, seen, zone, members
+    M.perk, GetPlayerByID, owner.getZoneID, owner.getAlliance = perk, seen, zone, members
 end
 V2BodyEngine = nil
 R.sync(body, owner, e)

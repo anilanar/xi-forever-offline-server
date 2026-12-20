@@ -54,14 +54,17 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/bitset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/char_points_queries_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/abilities_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/data_binding_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/database_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/ecosystems_tree_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/experience_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/job_points_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/merits_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_spell_lists_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/msg_basic_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/skills_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_skill_lists_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_skills_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/spells_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/weapon_skills_dataset_tests.cpp
@@ -85,10 +88,13 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_burst_pick_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/gambits_rule_note_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_enemy_name_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_enspell_pick_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_weakness_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_follow_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_position_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_pact_rule_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_alliance_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_alliance_off_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_reaction_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_ring_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/squad_party_role_tests.cpp

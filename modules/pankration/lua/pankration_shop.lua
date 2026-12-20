@@ -43,9 +43,119 @@ local function byZandjarl(player)
     return zandjarl ~= nil and player:checkDistance(zandjarl) <= xi.pankration.BUY_BACK_DISTANCE
 end
 
+-----------------------------------
+-- Menus that fit (2026-12-18, Hexblood's ticket kupo-105: "XP ring section has an error in the listing for Champ ring")
+-----------------------------------
+-- A menu travels in one chat packet of 150 bytes (GP_SERV_COMMAND_CHAT_STD Mes[150]): the title and every choice, each
+-- in quotes. The client gets a longer one cut off. The experience rings menu was 213 bytes: the Champion's Ring read
+-- "+", and the Pankrator's Ring and Back were not there at all. Each ring's "Buy the ... ?" question was 154 to 159:
+-- its answers were cut, so the rings could not be bought. With two skill rings owned, their first page was over too.
+-- fitMenu makes any menu fit: a title that is too long is said in the chat log in full and shortened in the menu, and
+-- choices that still do not fit go to further pages behind "More". The menu's own last choice (Back, No, Never mind)
+-- is the last choice of the last page, as it was.
+xi.pankration.MENU_BYTES = 150
+xi.pankration.MENU_MORE  = 'More'
+
+local function menuBytes(title, options, first)
+    local total = #title + 2
+    for i = first or 1, #options do
+        total = total + #tostring(options[i][1]) + 2
+    end
+
+    return total
+end
+
+xi.pankration.menuBytes = function(menu)
+    return menuBytes(tostring(menu.title or ''), menu.options or {})
+end
+
+-- a long text as chat lines (a chat line is cut after 150 bytes too): broken at spaces
+local function sayLong(player, text)
+    local line = ''
+    for word in text:gmatch('%S+') do
+        if line ~= '' and #line + #word + 1 > 140 then
+            player:printToPlayer(line, xi.msg.channel.SYSTEM_3)
+            line = word
+        else
+            line = line == '' and word or (line .. ' ' .. word)
+        end
+    end
+
+    if line ~= '' then
+        player:printToPlayer(line, xi.msg.channel.SYSTEM_3)
+    end
+end
+
+-- menu: { title, options = { { label, function }, ... } }. first: the choice a later page starts at.
+xi.pankration.fitMenu = function(player, menu, first)
+    local limit   = xi.pankration.MENU_BYTES
+    local more    = xi.pankration.MENU_MORE
+    local options = menu.options or {}
+    local title   = tostring(menu.title or '')
+    first = first or 1
+
+    if first == 1 and menuBytes(title, options) <= limit then
+        return menu
+    end
+
+    -- the title: all of it if the choices leave room; else what is left beside the choices (when that is still a
+    -- readable line), else what is left beside the longest choice and "More"
+    local beside = limit - (menuBytes('', options) - 2) - 2
+    if #title > beside then
+        local longest = 0
+        for _, option in ipairs(options) do
+            longest = math.max(longest, #tostring(option[1]) + 2)
+        end
+
+        local room = beside >= 40 and beside or math.max(12, limit - longest - (#more + 2) - 2)
+        if #title > room then
+            if first == 1 then
+                sayLong(player, title)
+            end
+
+            title = title:sub(1, room - 3) .. '...'
+        end
+    end
+
+    local page  = {}
+    local used  = #title + 2
+    local index = first
+    while index <= #options do
+        local size  = #tostring(options[index][1]) + 2
+        local after = index == #options and 0 or (#more + 2) -- (room for "More" unless this is the last choice)
+        if #page > 0 and used + size + after > limit then
+            break
+        end
+
+        page[#page + 1] = options[index]
+        used  = used + size
+        index = index + 1
+    end
+
+    if index <= #options then
+        local nextFirst = index
+        page[#page + 1] = { more, function(p)
+            p:timer(50, function(q)
+                q:customMenu(xi.pankration.fitMenu(q, menu, nextFirst))
+            end)
+        end }
+    end
+
+    local fitted = {}
+    for key, value in pairs(menu) do
+        fitted[key] = value
+    end
+
+    fitted.title   = title
+    fitted.options = page
+
+    return fitted
+end
+
 local function sendMenu(player, menu)
     player:timer(50, function(p)
-        p:customMenu(menu)
+        -- (2026-12-18) made to fit the one chat packet a menu travels in (pankration_shop.lua fitMenu)
+        p:customMenu(xi.pankration.fitMenu and xi.pankration.fitMenu(p, menu) or menu)
     end)
 end
 

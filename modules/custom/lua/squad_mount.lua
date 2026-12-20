@@ -47,7 +47,7 @@ local function onMount(player)
         end
 
         for _, b in ipairs(xi.squad.bodies(player)) do
-            if byId[b.mateId] and recruits.dismissMate(player, byId[b.mateId]) then
+            if byId[b.mateId] and recruits.dismissMate(player, byId[b.mateId], 'mount') then
                 out[b.mateId], body[b.mateId] = true, true
             end
         end

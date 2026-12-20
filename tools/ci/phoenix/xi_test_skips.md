@@ -38,7 +38,7 @@ Replaced by `systems/spawn_handler.lua`.
 
 ### Chocobo digging
 
-`phoenix/lua/globals/hobbies/chocobo_digging` replaces digging with era rules that have no raised chocobo abilities, and keeps fatigue in account vars.
+`phoenix/lua/globals/hobbies/chocobo_digging` replaces digging with era rules, Burrow and Bore included, and keeps fatigue in account vars.
 Replaced by `systems/chocobo_raising/digging.lua`.
 
 - `^systems::chocobo_raising::Chocobo digging::`
@@ -146,6 +146,14 @@ Replaced by `systems/stable_npcs.lua`.
 Replaced by `systems/spawn_handler.lua`.
 
 - `^systems::Spawn Handler::scripted spawns::respawns Simurgh after kill within respawn window`
+
+### Fame ranks
+
+`era/lua/data/fame_rank_points.lua` keeps the fame ranks from before February 2014, when rank 3 needed 500 fame.
+The test gives 125 fame, so Nanaa Mihgo never offers the quest and every later case fails with it.
+There's nothing to replace this with yet.
+
+- `^quests::Quest: Rock Racketeer::`
 
 ### Nightingale and Troubadour
 

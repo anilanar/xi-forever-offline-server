@@ -450,19 +450,13 @@ void CCharUpdatePacket::updateWith(CCharEntity* PChar, ENTITYUPDATE type, uint8 
         packet->Flags4.TrialFlag     = 0; // Trial accounts not implemented.
         packet->Flags4.JobMasterFlag = PChar->getMod(xi::Mod::SUPERIOR_LEVEL) == 5 && PChar->m_jobMasterDisplay;
 
-        // (XI: Forever Offline, 2026-11-23) the game-mode marks beside the name (hardcoreutils::applyModeMarks): four
-        // marks the era never uses carry the four modes' shields, which the launcher draws into the game's icon sheet
+        // (XI: Forever Offline) a character with a game mode shows no new-player mark: its shield stands in for it.
+        // (2026-12-18) The shields are letters of their own now (hardcoreutils::modeMarks, the hcicons add-on), so the
+        // game's own marks set above (away, PlayOnline, link-dead, mentor, accepting party requests, trial) are no
+        // longer lent to the modes.
+        if (hardcoreutils::modeMarks(PChar).mode != 0)
         {
-            const auto marks                = hardcoreutils::modeMarks(PChar);
-            packet->Flags1.PlayOnelineFlag  = marks.pol;
-            packet->Flags4.TrialFlag        = marks.trial;
-            packet->Flags3.MentorFlag       = marks.mentor;
-            packet->Flags3.LfgMasterFlag    = marks.recruit;
-            packet->Flags1.AwayFlag = marks.away; // (2026-12-01) Randomized with permadeath: its own shield
-            if (marks.mode != 0)
-            {
-                packet->Flags3.NewCharacterFlag = 0;
-            }
+            packet->Flags3.NewCharacterFlag = 0;
         }
     }
 }
