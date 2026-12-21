@@ -343,7 +343,7 @@ check(p.vars[C.VAR_GIVEN .. 'zeid'] == 1 and p.items[10112] == 1, 'a Cipher alre
 p = newPlayer({ free = 0 })
 quest(p, 'BASTOK', 'bastok', 'CIDS_SECRET')
 C.checkMilestones(p)
-check((p.items[10138] or 0) == 0 and C.has(p, C.byKey.cid) and said(p, 'Your bags are full, so it went straight to your squad') ~= nil,
+check((p.items[10138] or 0) == 0 and C.has(p, C.byKey.cid) and said(p, 'Your bags are full. Saved to your collection') ~= nil,
     'with no room the look goes straight to the squad')
 
 p = newPlayer()
@@ -635,12 +635,12 @@ for _, key in ipairs(C.VENTURE) do
     clear(p)
     check(C.award(p, look, 'found near Valkurm Dunes') == 'item', 'award a Cipher')
     local text = table.concat(p.lines, ' ')
-    check(text:find(string.format('!squad give %d', look.item), 1, true) and text:find('Classic') and text:find('New')
-        and not text:find('Trade it'), 'explain how to save a Classic look with New squadmates')
+    check(text:find(string.format('!squad give %d', look.item), 1, true) and text:find('collection') and text:find('V2')
+        and not text:find('Trade it'), 'collection only, no promise of a wearable V2 look')
     check(p.items[look.item] == 1 and not C.has(p, look), 'reading the hint consumes nothing')
     clear(p)
     C.give(p, look.item)
-    check(C.has(p, look) and p.items[look.item] == 0 and said(p, 'Classic'), 'one used and the Classic unlock is saved')
+    check(C.has(p, look) and p.items[look.item] == 0 and said(p, 'collection'), 'one used and the unlock is saved')
     p.items[look.item] = 1
     C.give(p, look.item)
     check(p.items[look.item] == 1, 'a duplicate stays in the bag')
@@ -649,7 +649,7 @@ clear(p)
 C.sheet(p, galka)
 check(#p.lines == 0, 'no unusable Cipher choices in a New profile')
 p.free = 0
-check(C.award(p, C.byKey.lion) == 'squad' and C.has(p, C.byKey.lion) and said(p, 'Classic'), 'full bags save the Classic look')
+check(C.award(p, C.byKey.lion) == 'squad' and C.has(p, C.byKey.lion) and said(p, 'collection'), 'full bags save the look')
 newSquad = false
 clear(p)
 C.sheet(p, galka)

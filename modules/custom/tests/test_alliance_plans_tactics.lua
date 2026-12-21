@@ -19,6 +19,17 @@ local function run(player, line)
     plans.command(player, words)
 end
 
+-- (2026-12-21) an edit says nothing in chat: only the menu's own squadpanel: lines; nil when so, else the first chat line
+local function chatSaid(player)
+    for _, line in ipairs(player.lines) do
+        if not line:find('^squadpanel:') then
+            return line
+        end
+    end
+
+    return nil
+end
+
 local function crew()
     local player, c = T.world({
         { name = 'Oriel', job = 'PLD', sub = 'WAR', pt = 1 }, { name = 'Koten', job = 'NIN', sub = 'WAR', pt = 2 },
@@ -120,7 +131,7 @@ run(player, 'default add hold 2hr')
 run(player, 'default add pt3 assist off')
 check(table.concat(plan.defaultCalls, ';') == 'follow;join defend;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 join order;hold 2hr;pt2 to ledge',
     'default add: (F5) each new row of the player\'s own goes to the top of them (kept after the six base rows)')
-check(T.said(player, '^Nothing else is in force') ~= nil, 'every answer ends with the line')
+check(chatSaid(player) == nil, '(2026-12-21) an edit says nothing in chat, only the menu\'s lines: ' .. tostring(chatSaid(player)))
 check(T.said(player, '^squadpanel:aldf|1|0|pt3 join order|') ~= nil and T.said(player, '^squadpanel:aldf|3|0|pt2 to ledge|') ~= nil and
     T.said(player, '^squadpanel:aldf|4|1|follow|') ~= nil and T.said(player, '^squadpanel:aldf|15|1|restfight off|') ~= nil and
     T.said(player, '^squadpanel:alok|default|15$') ~= nil,
@@ -366,6 +377,7 @@ local KIND_OF = { hold = 'hold', go = 'hold', to = 'place', follow = 'place', st
     assist = 'join', join = 'join', engagedist = 'engagedist', getup = 'getup', rest = 'rest', sleep = 'sleep', support = 'support', mb = 'mb' }
 local edited = {}
 local outNow = 3
+local problemsNow = nil
 xi.alliance.calls = {
     check = function(_, call) return nil, call:find('2hr', 1, true) and 'once' or 'hold', call:match('^(%a+)') end,
     rowKey = function(call)
@@ -397,7 +409,7 @@ xi.alliance.calls = {
     end,
     defaultsEdited = function(_, before, after)
         edited[#edited + 1] = { before = table.concat(before, ';'), after = table.concat(after, ';') }
-        return outNow > 0 and { 'assist off' } or {}, {}, outNow
+        return outNow > 0 and { 'assist off' } or {}, problemsNow or {}, outNow
     end,
 }
 
@@ -442,10 +454,17 @@ run(player, 'default set 3 join order')
 check(#edited == 1 and edited[1].before == 'follow;join defend;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 hold' and
     edited[1].after == 'follow;join order;engagedist 20;tankpos front;meleepos behind;rangedpos any;spacing 3;raisewait 3;getup now;weakness rest;rest 100;restfight off;pt3 hold',
     '14: the edit is made for the members out (C.defaultsEdited, before and after)')
-check(T.said(player, '^In force now for the 3 members out: assist off%.$') ~= nil, '14: and the answer says so')
+check(chatSaid(player) == nil and T.said(player, '^squadpanel:alok|default|') ~= nil, '14: (2026-12-21) and nothing is said in chat, the menu is told: ' .. tostring(chatSaid(player)))
 outNow = 0
 run(player, 'default remove 1')
-check(T.said(player, '^Nobody is out: each member gets them as it comes out%.$') ~= nil, '14: with nobody out, said')
+check(chatSaid(player) == nil, '14: with nobody out, nothing said either')
+outNow = 3
+problemsNow = { 'Koten: not out of town' }
+run(player, 'default add pt3 hold')
+check(chatSaid(player) == 'Kept, but not in force on every member: Koten: not out of town.',
+    '14: (2026-12-21) only what could not be put in force is said: ' .. tostring(chatSaid(player)))
+problemsNow = nil
+run(player, 'default remove 1')
 outNow = 3
 edited = {}
 run(player, 'default')
@@ -486,8 +505,8 @@ plans.ensure(player)
 plan = plans.working(player)
 run(player, 'default add pt3 hold melee')
 run(player, 'default add pt3 hold magic')
-check(#plan.defaultCalls == 13 and plan.defaultCalls[13] == 'pt3 hold' and T.said(player, '^pt3 hold melee and pt3 hold magic add up: row 1 is pt3 hold now%.$') ~= nil,
-    'R2: "pt3 hold melee" then "pt3 hold magic": one row "pt3 hold", and the player is told: ' .. table.concat(plan.defaultCalls, ';'))
+check(#plan.defaultCalls == 13 and plan.defaultCalls[13] == 'pt3 hold' and chatSaid(player) == nil,
+    'R2: "pt3 hold melee" then "pt3 hold magic": one row "pt3 hold", the menu shows it (2026-12-21: nothing in chat): ' .. table.concat(plan.defaultCalls, ';'))
 run(player, 'default add pt2 hold magic')
 run(player, 'default add mb thunder')
 run(player, 'default set 1 pt2 hold melee')

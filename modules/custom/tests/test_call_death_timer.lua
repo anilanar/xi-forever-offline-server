@@ -1,6 +1,6 @@
 -- The call/death timer (2026-12-19, the owner's call/death timer decisions): modules/custom/lua/call_timer.lua, the town
 -- clear (late/call_timer_town.lua), its use in squad_recruits.lua (R.call, the fall wait), bots.lua (backReady, the dead
--- branch's way back, an offline friend's log in), alliance_form.lua (summon), squad.lua (Classic keeps its own timer) and
+-- branch's way back, an offline friend's log in), alliance_form.lua (summon), squad.lua (V2 call dispatch) and
 -- the Dynamis re-entry rule (late/dynamis_squad_mates.lua, Q1). A fixed clock, stand-ins for the game; no server, no
 -- database.
 --   luajit test_call_death_timer.lua <server root>
@@ -554,6 +554,11 @@ xi.squad = { MAX_SLOTS = 18, alliancesOn = function() return false end, plansOn 
 xi.settings = { main = {}, map = {} }
 xi.zoneMisc, xi.zone = {}, {}
 xi.v2.member.perk = function() return true end
+function GetServerVariable(key)
+    return key == xi.recruits.IMPORTED_VAR and 1 or 0
+end
+
+dofile(SERVER .. '/modules/custom/tests/squad_body_fixture.lua')
 assert(loadfile(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER)))()
 local R = xi.recruits
 R.newBodies = function() return true end
@@ -647,48 +652,54 @@ local recruitsSrc = readAll(string.format('%s/modules/custom/lua/squad_recruits.
 check(recruitsSrc:find('local okW, waiting = pcall(fallWait, owner, e, id)\n            if not (okW and waiting ~= nil) then\n                place(id, owner)', 1, true) ~= nil,
     'squad_recruits.lua: one that still waits after a fall logs in where it is')
 
--- (review) a squadmate whose enlistment is refused comes as a Trust: the Classic call timer still holds it
-local enlist = R.enlist
-R.enlist = function() return false end
+-- V2 first call. Check the existing timer before trying to enlist the squadmate.
+local enlist, attempts = R.enlist, 0
+R.enlist = function()
+    attempts = attempts + 1
+    return false
+end
 local ROW2 = { id = 9, slot = 2, name = 'Ayame', race = 1, face = 1, mjob = 1, sjob = 0, jobs = { [1] = { level = 30, exp = 0 } } }
 you.vars.SQUAD_CALLED_9 = clock - 10
-check(R.callMate(you, ROW2, true) == true and lastSaid('Ayame is not ready to come out yet: 4 min 50 s left.'), 'Trust after a refused enlistment: its call timer holds')
+check(R.callMate(you, ROW2, true) == true and lastSaid('Ayame is not ready to come out yet: 4 min 50 s left.'), 'old timer still holds')
+check(attempts == 0 and you.vars.SQUAD_CALLED_9 == clock - 10, 'do not enlist while waiting or extend the previous timer')
 you.vars.SQUAD_CALLED_9 = 0
-check(R.callMate(you, ROW2, true) == false, '... over: it comes as a Trust (squad.lua callMate)')
+check(R.callMate(you, ROW2, true) == true and attempts == 1, 'failed enlistment is handled without a Trust')
+check(you.vars.SQUAD_CALLED_9 == 0, 'failed enlistment costs no call timer')
 R.enlist = enlist
 you.vars.SQUAD_FELL_7 = 0
 
--- ---------------------------------------------------------------- 10. Classic keeps its own call timer and fall wait (Q9)
+-- ---------------------------------------------------------------- 10. No fallback to a Trust if the character call fails.
 local squadSrc = readAll(string.format('%s/modules/custom/lua/squad.lua', SERVER))
-local classic = assert(loadstring(string.format([[
+local dispatch, restore = assert(loadstring(string.format([[
 local function say(player, text) player:printToPlayer(text) end
-local function isSummoned() return false end
-local trusts = 0
-local function callMate(player, mate, opts) trusts = trusts + 1 return { trust = true } end
 %s
 %s
-%s
-return callWithCooldown, function() return trusts end]], cut(squadSrc, 'local function callCooldownSec()', '\nend\n', 'callCooldownSec'),
-    cut(squadSrc, 'local function cooldownLeft(', '\nend\n', 'cooldownLeft'), cut(squadSrc, 'local function callWithCooldown(', '\nend\n', 'callWithCooldown'))))
-local callClassic, trustCount = classic()
-xi.recruits = { comesNew = function() return false end }
-you.zone = CITY
-you.vars.SQUAD_CALLED_7 = clock - 10
-callClassic(you, MATE_ROW)
-check(trustCount() == 0 and lastSaid('not ready to come out yet'), 'Classic: its call timer as before, in a town too')
-you.vars.SQUAD_CALLED_7 = 0
-callClassic(you, MATE_ROW)
-check(trustCount() == 1 and you.vars.SQUAD_CALLED_7 == clock, 'Classic: called, its timer starts')
-xi.recruits = { comesNew = function() return true end }
-you.vars.SQUAD_CALLED_7 = clock
-callClassic(you, MATE_ROW)
-check(trustCount() == 2, 'New: squad.lua\'s own check is skipped (R.call alone decides)')
+return callWithCooldown, callMate]], cut(squadSrc, 'local function callMate(', '\nend\n', 'callMate'),
+    cut(squadSrc, 'local function callWithCooldown(', '\nend\n', 'callWithCooldown'))))()
+local callStamp, flags = clock - 10, {}
+you.vars.SQUAD_CALLED_7 = callStamp
+xi.recruits = nil
+dispatch(you, MATE_ROW)
+check(lastSaid('Squadmates V2 is unavailable'), 'a missing handler reports a failure and stops')
+xi.recruits = {
+    callMate = function(player, mate, timed)
+        flags[#flags + 1] = timed
+        return false
+    end,
+}
+dispatch(you, MATE_ROW)
+check(lastSaid('Could not call Zelda') and flags[1] == true, 'an older handler declining a timed call never requests a Trust')
+restore(you, MATE_ROW)
+check(lastSaid('Could not call Zelda') and flags[2] == false, 'an untimed return also requires V2')
+xi.recruits.callMate = function()
+    error('simulated character call failure')
+end
+local messages = #said
+dispatch(you, MATE_ROW)
+check(#said > messages and lastSaid('Could not call Zelda'), 'an exception stops the summon and tells the player')
+check(you.vars.SQUAD_CALLED_7 == callStamp, 'dispatch never stamps a failed call')
+xi.recruits = R
 you.zone = FIELD
-assert(loadstring(cut(squadSrc, 'xi.squad.fallenWaitSeconds = function()', '\nend\n', 'fallenWaitSeconds')))()
-check(squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)', 1, true) ~= nil and
-    squadSrc:find('tonumber(xi.settings.main.SQUAD_FALLEN_RECALL)', 1, true) ~= nil, 'Classic: its fall wait still reads its own two settings')
-xi.settings.main.SQUAD_FALLEN_WAIT_MIN = 3
-check(xi.squad.fallenWaitSeconds() == 180, 'Classic: SQUAD_FALLEN_WAIT_MIN, not the call/death timer')
 
 -- ---------------------------------------------------------------- 11. Dynamis: a member that walked out with you (Q1)
 local overrides = {}

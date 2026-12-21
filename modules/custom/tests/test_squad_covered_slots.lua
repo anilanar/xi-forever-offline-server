@@ -119,32 +119,24 @@ e = run(shuriken, { [3] = 9 })
 check(e[3] == 9 and SET[3] == nil, 'shuriken worn in Ammo, nothing in Ranged: it stays, no tathlum over it')
 e = run({ [10] = weapon(1, AMMO, 0, 0), [11] = weapon(30, AMMO, 0, 0) }, { [3] = 10 })
 check(e[3] == 11, 'weaker stat ammunition worn: the better one')
--- which mates come as New: the real R.comesNew and R.newBodies, cut out of squad_recruits.lua
-do
-    local h = assert(io.open(SERVER .. '/modules/custom/lua/squad_recruits.lua', 'rb')); local recruits = h:read('*a'); h:close()
-    local function piece(from, to)
-        local first = assert(recruits:find(from, 1, true), from)
-        return recruits:sub(first, assert(recruits:find(to, first, true), to) - 1)
+-- Use the full module so this check also exercises missing, 0 and 1 launcher values.
+package.preload['modules/module_utils'] = function()
+    Module = { new = function(_, name) return setmetatable({ name = name }, { __index = function() return function() end end }) end }
+    return true
+end
+local function yes() return true end
+BotIsBot, BotList, BotJoinParty, BotLogin, BotLogout = yes, function() return {} end, yes, yes, yes
+xi.settings = { main = {} }
+xi.recruits = { STATE_PATH = (os.getenv('TEMP') or os.getenv('TMP') or '.') .. '/test_squad_covered_slots_state.lua' }
+dofile(SERVER .. '/modules/custom/lua/squad_recruits.lua')
+local R = xi.recruits
+for _, world in ipairs({ false, 0, 1, 2 }) do
+    xi.settings.main.SQUAD_BODIES = world or nil
+    for choice = 0, 2 do
+        local owner = { getID = function() return 1 end, getCharVar = function() return choice end }
+        check(R.comesNew(owner, { id = 5 }) == true, 'V2 equipment rules, world ' .. tostring(world) .. ', choice ' .. choice)
+        check(R.comesNew(owner, nil) == false, 'no mate')
     end
-    local R, entry, converted, chosen, isReady, others = { BODY_VAR = 'SQUAD_BODYMODE' }, nil, false, 0, true, {}
-    R.convertedOn = function() return converted end
-    local chunk = "local R, ready, linked, load = ...\n" .. piece('local function bodyVarOf(player, name)', '-- the names of the player')
-        .. piece('R.comesNew = function(player, mate)', '-- The names to try for its character')
-    assert(loadstring(chunk, 'comesNew'))(R, function() return isReady end, function() if entry then return 77, entry end end,
-        function() return entry and { [77] = entry } or others end)
-    local player = { getID = function() return 1 end, getCharVar = function() return chosen end }
-    local function is(want, label) check(R.comesNew(player, { id = 5 }) == want, 'comesNew: ' .. label) end
-    is(false, 'never chosen, no recruit: a Trust')
-    chosen = 2; is(true, 'New chosen, not enlisted yet')
-    chosen = 1; is(false, 'Classic chosen')
-    entry = { owner = 1, out = 0 }; is(false, 'Classic chosen, a recruit at home: a Trust')
-    entry.out = 1; is(true, 'Classic chosen, but out as its character now')
-    chosen, entry.out = 0, 0; is(true, 'never chosen, a recruit')
-    entry, others = nil, { [78] = { owner = 1, out = 0 } }; is(true, 'never chosen, another mate is a recruit: New, as the menu shows')
-    others = {}
-    converted = true; is(true, 'the world\'s conversion is on')
-    isReady = false; is(false, 'a server without bots')
-    check(R.comesNew(player, nil) == false, 'comesNew: no mate')
 end
 io.write(string.format('passed %d, failed %d\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

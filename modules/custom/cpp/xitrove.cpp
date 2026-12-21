@@ -4980,6 +4980,76 @@ void recruitStillOffline(const RecruitView& r)
     }
 }
 
+// (2026-12-21, owner: "the squad bag should be the mate's own inventory") A CALLED recruit. While it is logged in its
+// items live in memory, as the player's own do, and a transfer goes the way a deposit or a withdrawal goes for the
+// player: the rows change in the transaction, and once it is known committed memory follows. Its own state must allow
+// it (as transferBlock for the player): never while it fights ("rcombat") or is busy ("rbusy": casting, using an item,
+// trading, dead, in an event...). A piece it wears is taken off before it leaves. Nothing reaches it by packet: a bot
+// player has no client; its own code reads its containers.
+// -> the recruit's character in memory, or nullptr while it is not logged in (or on its way in or out)
+auto liveRecruit(const RecruitView& r) -> CCharEntity*
+{
+    if (!r.out)
+    {
+        return nullptr;
+    }
+    return zoneutils::GetChar(r.charid);
+}
+
+// "" = a called recruit may have its things changed now
+auto liveBlock(CCharEntity* PBot) -> std::string
+{
+    const auto code = transferBlock(PBot);
+    if (code.empty())
+    {
+        return "";
+    }
+    return code == "combat" ? "rcombat" : "rbusy";
+}
+
+// The recruit, offline or called, at the start of a transfer: "" = go on; PBot is set when it is called.
+auto recruitReady(const RecruitView& r, CCharEntity*& PBot) -> std::string
+{
+    PBot = nullptr;
+    if (!r.out)
+    {
+        return "";
+    }
+    PBot = liveRecruit(r);
+    if (PBot == nullptr)
+    {
+        return "out"; // a session row but no character in a zone: on its way in or out
+    }
+    return liveBlock(PBot);
+}
+
+// Inside a transfer: still the same as at its start (offline, or the same character in memory).
+void recruitStillSame(const RecruitView& r, CCharEntity* PBot)
+{
+    if (PBot == nullptr)
+    {
+        recruitStillOffline(r);
+        return;
+    }
+    if (zoneutils::GetChar(r.charid) != PBot)
+    {
+        throw Refusal("out");
+    }
+}
+
+// The equipment slot a called recruit wears this very item in, or -1.
+auto liveWornSlot(CCharEntity* PBot, const CItem* PItem) -> int
+{
+    for (uint8 s = 0; s < 16; ++s)
+    {
+        if (PBot->getEquip(static_cast<SLOTTYPE>(s)) == PItem)
+        {
+            return s;
+        }
+    }
+    return -1;
+}
+
 // A row id's container and slot; false when it does not name one of the recruit's eight containers.
 auto recruitSlotOf(uint32 rowId, uint8& location, uint8& slot) -> bool
 {
@@ -5008,8 +5078,9 @@ auto charExtraOf(const std::string& raw) -> std::optional<Extra>
     return blobToExtra(raw);
 }
 
-// Inside the transaction: the first free slot of one of its containers (its rows locked); 0 = full.
-auto recruitFreeSlot(uint32 charid, const RecruitBag& bag) -> uint8
+// Inside the transaction: the first free slot of one of its containers (its rows locked); 0 = full. A called recruit's
+// slot must be free in memory as well (and within its container there).
+auto recruitFreeSlot(uint32 charid, const RecruitBag& bag, CCharEntity* PBot = nullptr) -> uint8
 {
     if (bag.size == 0)
     {
@@ -5021,39 +5092,91 @@ auto recruitFreeSlot(uint32 charid, const RecruitBag& bag) -> uint8
     {
         used[rset->get<uint32>("slot") & 0xFF] = true;
     }
+    CItemContainer* PLive = PBot != nullptr ? PBot->getStorage(static_cast<xi::Container>(bag.location)) : nullptr;
+    if (PBot != nullptr && PLive == nullptr)
+    {
+        return 0;
+    }
     for (uint32 s = 1; s <= bag.size; ++s)
     {
-        if (!used[s])
+        if (used[s])
         {
-            return static_cast<uint8>(s);
+            continue;
         }
+        if (PLive != nullptr && (s > PLive->GetSize() || PLive->GetItem(static_cast<uint8>(s)) != nullptr))
+        {
+            continue;
+        }
+        return static_cast<uint8>(s);
     }
     return 0;
 }
 
 // Where an item goes in a recruit: a piece of gear that does not stack into the first wardrobe with room, else (and
 // everything else: food, medicines, ammunition, tools) into its inventory. Slot 0 = no room.
-auto recruitPlace(const RecruitView& r, const CItem* PItem) -> std::pair<uint8, uint8>
+auto recruitPlace(const RecruitView& r, const CItem* PItem, CCharEntity* PBot = nullptr) -> std::pair<uint8, uint8>
 {
     const bool gear = (PItem->isType(ITEM_EQUIPMENT) || PItem->isType(ITEM_WEAPON)) && PItem->getStackSize() <= 1;
     if (gear)
     {
         for (std::size_t i = 1; i < r.bags.size(); ++i)
         {
-            if (const auto slot = recruitFreeSlot(r.charid, r.bags[i]); slot != 0)
+            if (const auto slot = recruitFreeSlot(r.charid, r.bags[i], PBot); slot != 0)
             {
                 return { r.bags[i].location, slot };
             }
         }
     }
-    return { r.bags[0].location, recruitFreeSlot(r.charid, r.bags[0]) };
+    return { r.bags[0].location, recruitFreeSlot(r.charid, r.bags[0], PBot) };
 }
 
 // Inside the transaction: a Rare item the recruit holds already (any of its containers) cannot be given again.
-auto recruitHas(uint32 charid, uint16 itemId) -> bool
+auto recruitHas(uint32 charid, uint16 itemId, CCharEntity* PBot = nullptr) -> bool
 {
+    if (PBot != nullptr && charutils::HasItem(PBot, itemId))
+    {
+        return true;
+    }
     const auto rset = must(db::preparedStmt("SELECT COUNT(*) AS n FROM char_inventory WHERE charid = ? AND itemId = ?", charid, itemId), "recruit has");
     return rset->next() && rset->get<uint32>("n") > 0;
+}
+
+// After a known commit: a called recruit's container takes the item into the slot the transaction gave it.
+auto liveInsert(CCharEntity* PBot, uint8 location, uint8 slot, std::unique_ptr<CItem> PItem) -> bool
+{
+    auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+    if (PCont == nullptr || PItem == nullptr || PCont->GetItem(slot) != nullptr)
+    {
+        return false;
+    }
+    return PCont->InsertItem(std::move(PItem), slot) == slot;
+}
+
+// After a known commit: `qty` of the stack in a called recruit's slot leave it (all of it: the item itself).
+auto liveRemove(CCharEntity* PBot, uint8 location, uint8 slot, const CItem* PItem, uint32 had, uint32 qty) -> bool
+{
+    auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+    if (PCont == nullptr || PCont->GetItem(slot) != PItem || PItem->getQuantity() != had)
+    {
+        return false;
+    }
+    if (qty < had)
+    {
+        PCont->GetItem(slot)->setQuantity(had - qty);
+        return true;
+    }
+    return PCont->RemoveItem(slot) != nullptr;
+}
+
+// Before the claim: a piece the called recruit wears comes off (its equipment, look and stats as the game takes it off).
+void liveTakeOff(CCharEntity* PBot, const CItem* PItem)
+{
+    const auto worn = liveWornSlot(PBot, PItem);
+    if (worn >= 0)
+    {
+        charutils::UnequipItem(PBot, static_cast<uint8>(worn));
+        charutils::SaveCharEquip(PBot);
+    }
 }
 
 // Inside the transaction: one stack into a free slot of the recruit (a stale equipment row for that slot goes first).
@@ -5147,7 +5270,10 @@ auto apiRecruitInfo(CLuaBaseEntity* player, sol::object botArg) -> sol::table
         capacity += bag.size;
     }
 
-    const auto block = !view.lockState.empty() ? view.lockState : (r.out ? std::string("out") : transferBlock(PChar));
+    // (2026-12-21) a called recruit's bags may change too, unless its own state stops it (rcombat, rbusy)
+    CCharEntity* PBot      = nullptr;
+    const auto   botBlock  = recruitReady(r, PBot);
+    const auto   block     = !view.lockState.empty() ? view.lockState : (!botBlock.empty() ? botBlock : transferBlock(PChar));
 
     sol::table out     = ::lua.create_table();
     out["ok"]          = true;
@@ -5411,9 +5537,10 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
     }
 
     if (!view.lockState.empty())
@@ -5465,11 +5592,25 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     const uint32 remaining = before - *qty;
     const bool   rare      = PItem->hasFlag(xi::ItemFlag::Rare);
 
+    // (2026-12-21) a called recruit: the item it gets in memory, built as a login builds it from the row written below
+    std::unique_ptr<CItem> liveItem;
+    if (PBot != nullptr)
+    {
+        liveItem = hydrate(static_cast<uint16>(*itemId), *qty, signature, extra);
+        if (liveItem == nullptr)
+        {
+            claim->rollback();
+            return refuse("unknown");
+        }
+    }
+
     uint32                    gen = 0;
     uint64                    rev = 0;
     std::string               result;
     std::optional<FenceIssue> fenceIssue;
     bool                      witnessSent = false;
+    uint8                     location    = 0;
+    uint8                     target      = 0;
 
     TxOutcome outcome = TxOutcome::NotCommitted;
     try
@@ -5479,14 +5620,14 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
 
                 XITROVE_FAULT(2, "capacity");
-                if (rare && recruitHas(r.charid, static_cast<uint16>(*itemId)))
+                if (rare && recruitHas(r.charid, static_cast<uint16>(*itemId), PBot))
                 {
                     throw Refusal("rare");
                 }
-                const auto [location, target] = recruitPlace(r, PItem);
+                std::tie(location, target) = recruitPlace(r, PItem, PBot);
                 if (target == 0)
                 {
                     throw Refusal("full");
@@ -5643,6 +5784,12 @@ auto apiRecruitPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object req
     }
     PChar->updateCharVarCache(GenVar, static_cast<int32>(gen));
 
+    if (PBot != nullptr && !liveInsert(PBot, location, target, std::move(liveItem)))
+    {
+        failClosed(PChar, fmt::format("recruit deposit {} committed but {}'s slot {}/{} could not take the item", *reqid, r.name, location, target));
+        return refuse("halted");
+    }
+
 #ifdef XITROVE_TEST_HOOKS
     ++testHooks.memoryApplies;
 #endif
@@ -5702,9 +5849,10 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
     }
     if (!view.lockState.empty())
     {
@@ -5724,11 +5872,11 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("gone");
     }
-    const auto storedItem = stored->get<uint16>("itemId");
-    const auto storedQty  = stored->get<uint32>("quantity");
-    const auto signature  = stored->get<std::string>("signature");
-    const auto extraBytes = rawExtraOf(stored);
-    const auto extraValid = charExtraOf(extraBytes);
+    const auto storedItem   = stored->get<uint16>("itemId");
+    const auto storedQty    = stored->get<uint32>("quantity");
+    const auto rowSignature = stored->get<std::string>("signature");
+    const auto extraBytes   = rawExtraOf(stored);
+    const auto extraValid   = charExtraOf(extraBytes);
     if (storedItem != *itemId)
     {
         return refuse("stale");
@@ -5741,10 +5889,30 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("corrupt");
     }
-    const Extra& extra = *extraValid;
+    std::string signature = rowSignature;
+    Extra       extra     = *extraValid;
     if (*qty > storedQty)
     {
         return refuse("qty");
+    }
+
+    // (2026-12-21) a called recruit: the very stack in memory, which may be newer than its row (its extra bytes)
+    CItem* PLive = nullptr;
+    if (PBot != nullptr)
+    {
+        auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+        PLive       = PCont != nullptr ? PCont->GetItem(from) : nullptr;
+        if (PLive == nullptr || PLive->getID() != storedItem || PLive->getQuantity() != storedQty)
+        {
+            return refuse("stale");
+        }
+        // (a piece it wears is marked busy: it comes off below, and must be free then)
+        if ((PLive->isBusy() && liveWornSlot(PBot, PLive) < 0) || itemInUse(PBot, PLive) || PLive->getCharPrice() != 0)
+        {
+            return refuse("rbusy");
+        }
+        signature = PLive->getSignature();
+        std::memcpy(extra.data(), PLive->m_extra, ExtraSize);
     }
     auto PItem = hydrate(storedItem, *qty, signature, extra);
     if (PItem == nullptr)
@@ -5780,6 +5948,16 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse("invfull");
     }
 
+    // (a called recruit takes off what it wears of it before anything else: as the game takes off a piece)
+    if (PBot != nullptr)
+    {
+        liveTakeOff(PBot, PLive);
+        if (PLive->isBusy())
+        {
+            return refuse("rbusy");
+        }
+    }
+
     uint32                    gen = 0;
     uint64                    rev = 0;
     std::string               result;
@@ -5795,7 +5973,7 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
 
                 XITROVE_FAULT(2, "item row lock");
                 const auto row = must(db::preparedStmt("SELECT itemId, quantity, bazaar, signature, extra FROM char_inventory WHERE charid = ? AND location = ? AND slot = ? FOR UPDATE",
@@ -5807,7 +5985,7 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 {
                     throw Refusal("gone");
                 }
-                if (row->get<uint16>("itemId") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != signature ||
+                if (row->get<uint16>("itemId") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != rowSignature ||
                     rawExtraOf(row) != extraBytes || row->get<uint32>("bazaar") != 0)
                 {
                     throw Refusal("stale");
@@ -5915,6 +6093,11 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse("halted");
     }
 #endif
+    if (PBot != nullptr && !liveRemove(PBot, location, from, PLive, storedQty, *qty))
+    {
+        failClosed(PChar, fmt::format("recruit withdrawal {} committed but {}'s slot {}/{} no longer holds the stack", *reqid, r.name, location, from));
+        return refuse("halted");
+    }
     if (PInventory->GetItem(target) != nullptr || PInventory->InsertItem(std::move(PItem), target) != target)
     {
         failClosed(PChar, fmt::format("recruit withdrawal {} committed but inventory slot {} could not take the item", *reqid, target));
@@ -6004,9 +6187,10 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return answerEarlier(*earlier, params);
     }
-    if (r.out)
+    CCharEntity* PBot = nullptr;
+    if (const auto code = recruitReady(r, PBot); !code.empty())
     {
-        return refuse("out");
+        return refuse(code);
     }
     if (!view.lockState.empty())
     {
@@ -6039,11 +6223,11 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("gone");
     }
-    const auto storedItem = stored->get<uint16>("itemid");
-    const auto storedQty  = stored->get<uint32>("quantity");
-    const auto signature  = stored->get<std::string>("signature");
-    const auto extraBytes = rawExtraOf(stored);
-    const auto extraValid = into ? blobToExtra(extraBytes) : charExtraOf(extraBytes);
+    const auto storedItem   = stored->get<uint16>("itemid");
+    const auto storedQty    = stored->get<uint32>("quantity");
+    const auto rowSignature = stored->get<std::string>("signature");
+    const auto extraBytes   = rawExtraOf(stored);
+    const auto extraValid   = into ? blobToExtra(extraBytes) : charExtraOf(extraBytes);
     if (storedItem != *itemId)
     {
         return refuse("stale");
@@ -6056,11 +6240,32 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse("corrupt");
     }
-    const Extra extra = *extraValid;
+    std::string signature = rowSignature;
+    Extra       extra     = *extraValid;
     if (*qty > storedQty)
     {
         return refuse("qty");
     }
+
+    // (2026-12-21) out of a called recruit: the very stack in memory, which may be newer than its row (its extra bytes)
+    CItem* PLive = nullptr;
+    if (PBot != nullptr && !into)
+    {
+        auto* PCont = PBot->getStorage(static_cast<xi::Container>(location));
+        PLive       = PCont != nullptr ? PCont->GetItem(from) : nullptr;
+        if (PLive == nullptr || PLive->getID() != storedItem || PLive->getQuantity() != storedQty)
+        {
+            return refuse("stale");
+        }
+        // (a piece it wears is marked busy: it comes off below, and must be free then)
+        if ((PLive->isBusy() && liveWornSlot(PBot, PLive) < 0) || itemInUse(PBot, PLive) || PLive->getCharPrice() != 0)
+        {
+            return refuse("rbusy");
+        }
+        signature = PLive->getSignature();
+        std::memcpy(extra.data(), PLive->m_extra, ExtraSize);
+    }
+
     const auto PItem = hydrate(storedItem, *qty, signature, extra);
     if (PItem == nullptr)
     {
@@ -6076,6 +6281,27 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse("stack"); // never a stack above the template's size in a character's container
     }
 
+    // into a called recruit: the item it gets in memory (as a login builds it from the row written below)
+    std::unique_ptr<CItem> liveItem;
+    if (PBot != nullptr && into)
+    {
+        liveItem = hydrate(storedItem, *qty, signature, extra);
+        if (liveItem == nullptr)
+        {
+            return refuse("unknown");
+        }
+    }
+    if (PLive != nullptr)
+    {
+        liveTakeOff(PBot, PLive);
+        if (PLive->isBusy())
+        {
+            return refuse("rbusy");
+        }
+    }
+
+    uint8                     toLocation = 0;
+    uint8                     toSlot     = 0;
     uint32                    newRow = 0;
     uint64                    rev    = 0;
     std::string               result;
@@ -6092,7 +6318,7 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
             {
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
-                recruitStillOffline(r);
+                recruitStillSame(r, PBot);
 
                 XITROVE_FAULT(2, "item row lock");
                 std::unique_ptr<db::ResultSet> row;
@@ -6124,22 +6350,20 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 {
                     throw Refusal("gone");
                 }
-                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != signature ||
+                if (row->get<uint16>("itemid") != storedItem || row->get<uint32>("quantity") != storedQty || row->get<std::string>("signature") != rowSignature ||
                     rawExtraOf(row) != extraBytes || row->get<uint32>("bazaar") != 0)
                 {
                     throw Refusal("stale");
                 }
 
                 XITROVE_FAULT(3, "capacity");
-                uint8 toLocation = 0;
-                uint8 toSlot     = 0;
                 if (into)
                 {
-                    if (rare && recruitHas(r.charid, storedItem))
+                    if (rare && recruitHas(r.charid, storedItem, PBot))
                     {
                         throw Refusal("rare");
                     }
-                    std::tie(toLocation, toSlot) = recruitPlace(r, PItem.get());
+                    std::tie(toLocation, toSlot) = recruitPlace(r, PItem.get(), PBot);
                     if (toSlot == 0)
                     {
                         throw Refusal("full");
@@ -6304,6 +6528,18 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
         return refuse(code);
     }
     forgetStock(store.mate);
+
+    // known committed: a called recruit's memory follows
+    if (PBot != nullptr)
+    {
+        const bool followed = into ? liveInsert(PBot, toLocation, toSlot, std::move(liveItem)) : liveRemove(PBot, location, from, PLive, storedQty, *qty);
+        if (!followed)
+        {
+            failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, r.name, *dir,
+                                          into ? toLocation : location, into ? toSlot : from));
+            return refuse("halted");
+        }
+    }
 
     sol::table out = resultTable(result);
     out["ok"]      = true;
@@ -8215,6 +8451,19 @@ void registerTestApi()
         return rset && rset->next() ? rset->get<uint32>("inventory") : 0;
     };
     // a session row, as a logged-in bot player has (bots.cpp upsertSessionRow); false removes it
+    // (2026-12-21) a character in the world made a bot player's (its account in the bots' range), as a called recruit is;
+    // accid given: put back. -> the account it had
+    t["asRecruit"] = [](uint32 charid, sol::optional<uint32> accid) -> uint32
+    {
+        const auto old = db::preparedStmt("SELECT accid FROM chars WHERE charid = ?", charid);
+        if (!old || !old->next())
+        {
+            return 0;
+        }
+        const auto had = old->get<uint32>("accid");
+        db::preparedStmt("UPDATE chars SET accid = ? WHERE charid = ?", accid.value_or(BotAccountBase + 950000 + (charid % 40000)), charid);
+        return had;
+    };
     t["setRecruitOnline"] = [](uint32 charid, bool online)
     {
         if (online)

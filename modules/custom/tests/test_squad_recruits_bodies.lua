@@ -1,7 +1,5 @@
--- (2026-12-16) "Squadmates: New | Classic" in the launcher (main.SQUAD_BODIES). The real squad_recruits.lua with stand-ins
--- for the map server: R.bodyMode under each setting, !recruit body and !recruit conversion on | off answering where the
--- setting lives, the character's own value left as it is, the one-time notice at log in, who holds a wanted name, the
--- conversion check's lines, and Classic as before when the setting is left to each character (0 or missing).
+-- Retiring V1. Old launcher values, per-player choices and commands cannot restore Trust squads.
+-- Real squad_recruits.lua with stand-ins for the map server. Also test migration notices, name checks and relogs.
 --   luajit test_squad_recruits_bodies.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_squad_recruits_bodies.lua <server root>')
 local passed, failed = 0, 0
@@ -70,52 +68,44 @@ package.preload['modules/custom/lua/bots_friends'] = function()
 end
 
 xi = { recruits = { STATE_PATH = STATE }, squad = { MAX_SLOTS = 18 }, settings = { main = {} } }
+dofile(SERVER .. '/modules/custom/tests/squad_body_fixture.lua')
 dofile(SERVER .. '/modules/custom/lua/squad_recruits.lua')
 local R = xi.recruits
 local function setting(v) xi.settings.main.SQUAD_BODIES = v end
 local function told(p) return table.concat(p.told, '\n') end
 
--- 1. R.bodyMode under each setting, whatever the character chose
+-- 1. Every combination of old settings resolves to V2, including a missing settings entry.
 local p = newPlayer(21, 'Owner')
-setting(nil)
-check((R.bodyMode(p)) == 'classic' and R.worldBodies() == nil, 'no setting (an older settings file): the character\'s own rule, Classic')
-setting(0)
-check((R.bodyMode(p)) == 'classic', 'SQUAD_BODIES 0: the character\'s own rule')
-p.vars[R.BODY_VAR] = 2
-check((R.bodyMode(p)) == 'new', '... and its own choice New counts')
+for _, world in ipairs({ false, 0, 1, 2, -1 }) do
+    setting(world or nil)
+    for _, choice in ipairs({ false, 1, 2 }) do
+        p.vars[R.BODY_VAR] = choice or nil
+        for _, converted in ipairs({ 0, 1 }) do
+            serverVars[R.CONVERT_VAR] = converted
+            local mode, chosen = R.bodyMode(p)
+            check(R.worldBodies() == 'new' and mode == 'new' and chosen == true and R.newBodies(p),
+                string.format('world %s, saved choice %s, conversion %d', tostring(world), tostring(choice), converted))
+            check(p.vars[R.BODY_VAR] == (choice or nil), 'the saved choice is untouched')
+        end
+    end
+end
+serverVars[R.CONVERT_VAR] = nil
+
+-- 2. An older addon cannot reactivate the body selector.
 p.vars[R.BODY_VAR] = 1
-setting(2)
-local mode, chosen, launcher = R.bodyMode(p)
-check(mode == 'new' and chosen == true and launcher == true, 'SQUAD_BODIES 2: New for a character that chose Classic')
-check(R.newBodies(p) == true, '... newBodies follows it')
+setting(0)
+for _, want in ipairs({ 'classic', 'new', '' }) do
+    check(R.setBodyMode(p, want) == false and p.vars[R.BODY_VAR] == 1, 'retired body command: ' .. want)
+    check(has(p.told[#p.told], 'V2') and not has(p.told[#p.told], 'Rules > Squad'), 'V2 explanation: ' .. told(p))
+end
+
+-- 3. Old administrative commands are inert, even on a world previously set to Classic.
 setting(1)
-p.vars[R.BODY_VAR] = 2
-mode, chosen, launcher = R.bodyMode(p)
-check(mode == 'classic' and launcher == true, 'SQUAD_BODIES 1: Classic for a character that chose New')
-serverVars[R.CONVERT_VAR] = 1
-check((R.bodyMode(p)) == 'classic', '... the world\'s old conversion switch does not decide either')
-serverVars[R.CONVERT_VAR] = nil
-
--- 2. !recruit body answers where it is set; the character's value is left as it is
-setting(2)
-p.vars[R.BODY_VAR] = 1
-for i = #p.told, 1, -1 do p.told[i] = nil end
-check(R.setBodyMode(p, 'classic') == false and p.vars[R.BODY_VAR] == 1, '!recruit body classic: refused, the stored Classic stays')
-check(has(told(p), 'New (characters of their own)') and has(told(p), 'Rules > Squad > Squadmates'), 'it says New, and where: ' .. told(p))
-check(R.setBodyMode(p, '') == false and p.vars[R.BODY_VAR] == 1, '!recruit body alone: the same answer, nothing changed')
-setting(0)
-local p0 = newPlayer(25, 'Legacy')
-check(R.setBodyMode(p0, 'new') == true and p0.vars[R.BODY_VAR] == 2, 'SQUAD_BODIES 0: !recruit body works as before')
-
--- 3. !recruit conversion on | off
-setting(2)
 local gm = newPlayer(26, 'Gm', true)
-R.command(gm, 'conversion', 'on')
-check(serverVars[R.CONVERT_VAR] == nil and has(told(gm), 'set in the launcher'), 'the launcher decides: conversion on changes nothing and says where: ' .. told(gm))
-setting(0)
-R.command(gm, 'conversion', 'on')
-check(serverVars[R.CONVERT_VAR] == 1, 'left to each character: the GM switch works as before')
-serverVars[R.CONVERT_VAR] = nil
+for _, action in ipairs({ 'on', 'off', 'undo' }) do
+    R.command(gm, 'conversion', action)
+    check(serverVars[R.CONVERT_VAR] == nil and has(gm.told[#gm.told], 'V2'), 'retired conversion command: ' .. action)
+end
 
 -- 4. who holds a name, and what the check says
 local st = R.loadState()
@@ -151,23 +141,41 @@ check(has(text, 'held by your bot friend (this map server cannot rename a charac
 check(has(text, 'held by a recruited bot player: its character will be called Liona'), 'Lion: a recruit')
 check(has(text, 'held by another player\'s squad mate: its character will be called Zeida'), 'Zeid: another squad mate')
 check(has(text, 'Nanaa: gets its character the first time you call it.'), 'Nanaa: no clash')
-check(has(text, '5 squad mates. Your squad comes as New (characters of their own) (set in the launcher'), 'the last line: New, set in the launcher')
+check(has(text, 'Your squad uses V2.'), 'explains V2 even on old world settings: ' .. text)
 bots[16000005] = { name = 'Ayamea' }
 local _, again = R.conversionCheck(q, true)
 check(again[1].as == 'Ayameo', 'the next letter when the first is taken too: ' .. tostring(again[1].as))
 bots[16000005] = nil
+
+-- 4b. A preview is not a repair. Missing and conflicting characters must be reported and left alone.
+do
+    local id = 16000006
+    local entry = { owner = 22, mate = 5, mn = 'Other', lk = 257, name = 'Other', out = 0, off = 0, rec = 1 }
+    st[id], bots[id] = entry, { name = 'Other' }
+    R.conversionCheck(q)
+    check(has(told(q), 'Nanaa: needs review because the saved character does not match this card'), 'mismatch is visible')
+    check(st[id] == entry and entry.mate == 5 and entry.mn == 'Other' and entry.lk == 257, 'preview preserved conflicting link')
+    check(R.callMate(q, GetSquad(22)[5], true) == true and st[id] == entry and entry.mate == 5, 'mismatch blocks the call and keeps the link')
+    entry.lk = 7 * 256 + 2
+    R.conversionCheck(q)
+    check(entry.mn == 'Other', 'a preview does not record a rename')
+    bots[id] = nil
+    R.conversionCheck(q)
+    check(has(told(q), 'Nanaa: needs review because the linked character is missing'), 'missing character is visible')
+    check(st[id] == entry and entry.mate == 5 and entry.rec == 1, 'preview kept an unavailable character linked')
+    st[id] = nil
+end
 
 -- 5. the notice at log in: once, only when the kind changes, and only with squad mates
 for i = #q.told, 1, -1 do q.told[i] = nil end
 local login = override['xi.player.onGameIn']
 check(type(login) == 'function', 'a log in hook')
 super = function() return 'ok' end
-check(login(q, false, false) == 'ok' and #q.timers == 1, 'a log in with the launcher deciding: the notice is looked at shortly after')
+check(login(q, false, false) == 'ok' and #q.timers == 1, 'login schedules the V2 notice')
 q.timers[1]()
 text = told(q)
-check(has(text, 'Squadmates are New now') and has(text, 'the first time you call it'), 'what changed: ' .. text)
-check(has(text, 'Ayame: the name is held by a bot player of this world, so its character will be called Ayamea (its card keeps Ayame).'), 'each name clash, by name')
-check(has(text, 'To switch back: the launcher: Rules > Squad > Squadmates, then close the game and PLAY.'), 'where to switch back')
+check(has(text, 'Squadmates now use V2.') and has(text, 'first'), 'the first call is explained: ' .. text)
+check(has(text, '!recruit conversion check') and not has(text, 'switch back'), 'notice offers a preview, no retired setting')
 check(q.vars[R.NOTICE_VAR] == 2, 'marked with the setting told of (2 New)')
 local lines = #q.told
 check(R.bodiesNotice(q) == false and #q.told == lines, 'never twice')
@@ -184,46 +192,26 @@ setting(1)
 local wasNew = newPlayer(27, 'WasNew')
 wasNew.vars[R.BODY_VAR] = 2
 mates[12] = { charid = 27, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-check(R.bodiesNotice(wasNew) == true and has(told(wasNew), 'Squadmates are Classic now'), 'New chosen before, Classic set: told so')
-setting(0)
--- (L4) a world first on Classic, then New: the change is told again
-setting(1)
+check(R.bodiesNotice(wasNew) == false and wasNew.vars[R.NOTICE_VAR] == 2, 'old Classic setting cannot announce a downgrade')
 local later = newPlayer(31, 'Later')
+later.vars[R.NOTICE_VAR] = 1
 mates[15] = { charid = 31, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-check(R.bodiesNotice(later) == false and later.vars[R.NOTICE_VAR] == 1, 'Classic at the start, its own rule Classic: nothing to tell, marked 1')
-setting(2)
-check(R.bodiesNotice(later) == true and has(table.concat(later.told, '\n'), 'Squadmates are New now'), 'the launcher set to New later: told now')
-check(later.vars[R.NOTICE_VAR] == 2 and R.bodiesNotice(later) == false, '... marked 2, and not again')
+check(R.bodiesNotice(later) == true and has(told(later), 'Squadmates now use V2.'), 'previous Classic notice gets one upgrade notice')
 setting(0)
-local left = newPlayer(28, 'Left')
-mates[13] = { charid = 28, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-check(R.bodiesNotice(left) == false and left.vars[R.NOTICE_VAR] == nil, 'left to each character: no notice, not marked (it comes when the launcher decides)')
-check(login(left, false, false) == 'ok' and #left.timers == 0, '... and, no bot ever renamed here, the log in asks for nothing (as v0.4.29)')
-serverVars[R.SEQ_VAR] = 1
-check(login(left, false, false) == 'ok' and #left.timers == 1, '... once a bot was renamed in this world it looks for renamed friends')
-left.timers[1]()
-check(left.vars[R.NOTICE_VAR] == nil and #left.told == 0, '... and still no bodies notice, not marked')
-serverVars[R.SEQ_VAR] = nil
+check(later.vars[R.NOTICE_VAR] == 2 and R.bodiesNotice(later) == false, 'obsolete settings do not repeat the notice')
 
--- 5b. (2026-12-17) an Era character's squad is New whatever the launcher says: the answers and the notice say so
+-- 5b. Era remains V2.
 xi.hardcore = { ERA = 6, ERA_LABEL = 'Era mode', mode = function(player) return player:getName() == 'Era' and 6 or 0 end }
 setting(1)
 local era = newPlayer(30, 'Era')
 mates[15] = { charid = 30, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-check(R.bodyMode(era) == 'new' and R.bodiesNotice(era) == false and #era.told == 0 and era.vars[R.NOTICE_VAR] == 1, 'Era, the launcher on Classic: no "Squadmates are Classic now", marked: ' .. table.concat(era.told, ' | '))
-check(R.setBodyMode(era, 'classic') == false and has(era.told[#era.told], 'Your squad comes as New (characters of their own). An Era squad always does, whatever the launcher says.'), '!recruit body says New and why: ' .. tostring(era.told[#era.told]))
+check(R.bodyMode(era) == 'new' and R.bodiesNotice(era) == false and #era.told == 0, 'Era was already on V2')
+check(R.setBodyMode(era, 'classic') == false and has(era.told[#era.told], 'V2'), 'Era still refuses Classic')
 R.conversionCheck(era)
-check(has(era.told[#era.told], 'Your squad comes as New (characters of their own) (an Era squad always does).'), 'the conversion check too: ' .. tostring(era.told[#era.told]))
-setting(2)
-local lines = #era.told
-check(R.bodiesNotice(era) == false and #era.told == lines, 'set to New later: nothing changes for it, nothing is said')
-local plainOne = newPlayer(31, 'Plain')
-setting(1)
-check(R.setBodyMode(plainOne, '') == false and has(plainOne.told[1], 'Your squad comes as Classic (Trusts). That is set in the launcher'), 'anyone else: the launcher\'s, as before: ' .. tostring(plainOne.told[1]))
+check(has(era.told[#era.told], 'V2'), 'conversion check in Era')
 xi.hardcore = nil
 
--- 5c. (2026-12-17, soak) who was out when the player left: a Classic squad's characters do not come back at the log in, a New one's
--- do. An enlisted squadmate (Nanaa) and a recruited bot player with its card (Kupipi)
+-- 5c. Existing V2 bodies, including a recruited bot, survive relogs on upgraded worlds.
 do
     local saved = { BotLogin, GetPlayerByID, BotPlace, BotLogout, BotLeaveParty, xi.v2, xi.squad.alliancesOn }
     local logins, logouts, left, players, T = {}, {}, {}, {}, os.time()
@@ -246,7 +234,7 @@ do
         who.isInMogHouse = function() return false end
         who.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
         who.getZoneID = function() return 100 end
-        who.getParty = function() return {} end
+        who.getParty = function() return players end
         who.vars[R.BODY_VAR] = choice
         players = { [id] = who }
         for i, mateName in ipairs({ 'Nanaa', 'Kupipi' }) do
@@ -264,47 +252,23 @@ do
         return login(who, false, zoning or false)
     end
 
-    for _, case in ipairs({ { 1, 2, 'the launcher on Classic' }, { 0, 1, 'left to each character, who chose Classic' } }) do
+    for _, case in ipairs({ { 1, 2 }, { 0, 1 }, { 2, 1 }, { 0, 2 } }) do
         setting(case[1])
         local who, a, b = back(32 + case[1], 'Back', case[2])
-        pass() -- (a pass that sees the player before its log in is done)
-        check(#logins == 0 and st[a].out == 0 and st[b].out == 0, case[3] .. ': no character comes back, the recruited bot player\'s neither')
-        who, a, b = back(34 + case[1], 'Back', case[2])
         answer(who)
-        check(st[a].out == 0 and st[b].out == 0, case[3] .. ': nobody is out once the log in is done')
-        pass(3)
-        check(#logins == 0 and R.mateOut(who, { id = who:getID() * 10 + 1, name = 'Nanaa', race = 7, face = 2 }) == false, '... and none comes later')
-        local row = { id = who:getID() * 10 + 1, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-        local rowB = { id = who:getID() * 10 + 2, slot = 2, name = 'Kupipi', race = 7, face = 2, mjob = 6, sjob = 0 }
-        local lines = #who.told
-        check(R.callMate(who, row) == false and R.callMate(who, rowB) == false and #who.told == lines, '... called, both come as Trusts; nothing says "out as its character already"')
-        check(st[a].mate ~= 0 and st[b].owner == who:getID(), '... their characters are the player\'s still')
+        pass()
+        check(#logins == 2 and st[a].out == 1 and st[b].out == 1, 'both come back regardless of previous settings')
+        check(st[a].mate == who:getID() * 10 + 1 and st[b].owner == who:getID(), 'same card and ownership')
+        R.command(who, 'conversion', 'undo')
+        check(st[a] and st[b] and st[b].rec == 1 and mates[st[b].mate], 'legacy undo leaves both cards intact')
 
         who, a, b = back(36 + case[1], 'Quick', case[2], true)
         answer(who)
         pass(3)
-        check(st[a].out == 0 and #left == 2 and #logouts == 2 and #logins == 0, case[3] .. ', a quick log in again: the ones still in the world leave the party and go home: ' .. #left .. ' ' .. #logouts)
-        who, a, b = back(38 + case[1], 'Zoner', case[2], true)
+        check(st[a].out == 1 and st[b].out == 1 and #left == 0 and #logouts == 0 and #logins == 0,
+            string.format('a quick relog does not eject or double-login either member: %d %d %d %d %d', st[a].out, st[b].out, #left, #logouts, #logins))
         answer(who, true)
-        check(st[a].out == 1, '... on the way between areas nothing is sent home')
-    end
-
-    -- one the player calls by name in Classic comes, this time; not again at the next log in
-    setting(1)
-    local who, a = back(40, 'Byname', 1)
-    answer(who)
-    check(R.call(who, 'Nanaa') == true and st[a].out == 1, '(!recruit call Nanaa)')
-    pass(2)
-    check(#logins > 0 and st[a].out == 1, 'Classic, called by name with !recruit call: it comes')
-    answer(who)
-    check(st[a].out == 0, '... and stays home at the next log in')
-
-    for _, case in ipairs({ { 2, 1, 'the launcher on New' }, { 0, 2, 'left to each character, who chose New' } }) do
-        setting(case[1])
-        local w, c, d = back(42 + case[1], 'Newone', case[2])
-        answer(w)
-        pass()
-        check(#logins == 2 and st[c].out == 1 and st[d].out == 1, case[3] .. ': both come back, as before: ' .. #logins)
+        check(st[a].out == 1 and st[b].out == 1, 'zoning does not send anyone home')
     end
 
     BotLogin, GetPlayerByID, BotPlace, BotLogout, BotLeaveParty, xi.v2, xi.squad.alliancesOn = unpack(saved, 1, 7)
@@ -312,18 +276,18 @@ do
     for k in pairs(mates) do mates[k] = nil end
 end
 
--- 6. Classic as before (left to each character): a mate comes as a Trust, nobody is enlisted
+-- 6. A failed first call is handled by V2 for every legacy value. No Trust fallback.
 local enlisted = {}
 R.enlist = function(_, word) enlisted[#enlisted + 1] = word; return false end
-setting(0)
 local classic = newPlayer(29, 'Classic')
+classic.vars[R.BODY_VAR] = 1
 mates[14] = { charid = 29, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
 local plain = { id = 14, slot = 1, name = 'Nanaa', race = 7, face = 2, mjob = 6, sjob = 0 }
-check(R.callMate(classic, plain) == false and #enlisted == 0, 'own rule, Classic: a Trust, nobody enlisted')
-setting(1)
-check(R.callMate(classic, plain) == false and #enlisted == 0, 'the launcher\'s Classic: the same')
-setting(2)
-check(R.callMate(classic, plain) == false and enlisted[1] == '1', 'the launcher\'s New: enlisted at its call')
+for i, world in ipairs({ 0, 1, 2 }) do
+    setting(world)
+    check(R.callMate(classic, plain) == true and enlisted[i] == '1', 'first call, saved mode ' .. world)
+    check(mates[14].name == 'Nanaa' and classic.vars.SQUAD_CALLED_14 == nil, 'failed call preserves card and cooldown')
+end
 
 for _, path in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(path) end
 io.write(string.format('test_squad_recruits_bodies: %d passed, %d failed\n', passed, failed))

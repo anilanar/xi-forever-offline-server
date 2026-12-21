@@ -1110,7 +1110,7 @@ M.positionText = function(value)
             value - M.POS_AWAY)
     end
 
-    return string.format('%s (New squadmates and bots; a Classic mate stands as before)', text)
+    return text
 end
 
 -----------------------------------

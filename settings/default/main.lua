@@ -175,7 +175,7 @@ xi.settings.main =
     ENABLE_SMN_MAGIC_CAST_TIME_MERIT = true,  -- true/false. If false, the Summoning Magic Casting Time merit has no effect on cast time (pre-2012 behavior).
 
     -- TRUSTS
-    ENABLE_TRUST_CASTING           = 1,
+    ENABLE_TRUST_CASTING           = 0, -- (XI: Forever Offline, 2026-12-21) off: regular Trusts are unavailable; squad mates are V2 characters, not Trusts
     ENABLE_TRUST_QUESTS            = 1,
     ENABLE_TRUST_CUSTOM_ENGAGEMENT = 0,
 
@@ -370,11 +370,11 @@ xi.settings.main =
     ANCESTRY_MOOGLES             = 0,     -- 1 = on, 0 = off (default). The Ancestry Moogles in Port San d'Oria, Port Bastok and Windurst Walls (Seekers of Adoulin) change your race, face, hair and size, free and as often as you like. src/map/utils/zoneutils.cpp, modules/custom/late/comforts.lua
     TREASURE_WAIT_MULTIPLIER     = 1.000, -- Multiplies the wait after a treasure chest or coffer is opened before one in that area gives loot again (the 15-60 minute "illusion"; 1 = the era, 0 = none). modules/custom/late/comforts.lua
     SQUAD_UNLIMITED_JUICE        = 0,     -- 1 = on, 0 = off (default). A squad mate with none of the juices you gave it drinks one for its level, free. modules/custom/lua/squad_juice.lua
-    SQUAD_FALLEN_RECALL          = 0,     -- Classic squadmates only (2026-12-19: New squadmates and bot players use the launcher's Call/death timer, modules/custom/lua/call_timer.lua; not shown by the launcher any more). 1 = on, 0 = off (default). A Classic squad mate that fell can be called back at once, even mid-fight. Iron, Steel and Silver characters always wait. modules/custom/lua/squad.lua xi.squad.fallenWait
+    SQUAD_FALLEN_RECALL          = 0,     -- Legacy Trust setting. V2 uses the Call/death timer.
     QUIET_CHATTER                = 0,     -- 1 = on, 0 = off (default). Comfort: squad mates and bot players stay silent (no greetings, fight, idle or camp lines, no AI chat, no bot chat or emotes); they play as before, and a bot still answers what you ask or order it in party chat. (Launcher: RULES > Comforts > No squad or bot chatter)
-    SQUAD_FALLEN_WAIT_MIN        = 2,     -- Classic squadmates only (2026-12-19: New squadmates and bot players use the Call/death timer, modules/custom/lua/call_timer.lua). A Classic squad mate that fell can't be called back while you or your squad is still fighting, nor for this many minutes after it fell (0-60; 0 = only the fight). A Raise brings it back at once. modules/custom/lua/squad.lua xi.squad.fallenWait
-    SQUAD_MATES_RAISABLE         = 1,     -- 1 = on (default), 0 = off. A fallen squad mate stays where it fell for 5 minutes and can be Raised. src/map/entities/trust_entity.cpp, modules/custom/lua/squad.lua
-    SQUAD_BODIES                 = 2,     -- 2 = New (default): every squadmate comes as a character of its own; 1 = Classic: as a Trust; 0 = each character's own choice (!recruit body, the Squads menu's Bodies), as before. (Launcher: RULES > Squad > Squadmates) modules/custom/lua/squad_recruits.lua R.bodyMode
+    SQUAD_FALLEN_WAIT_MIN        = 2,     -- Legacy Trust setting. V2 uses the Call/death timer.
+    SQUAD_MATES_RAISABLE         = 1,     -- Legacy Trust setting. V2 uses character Raise rules.
+    SQUAD_BODIES                 = 2,     -- Compatibility key. Every squadmate uses V2. Its character is created on the first successful call.
     SQUAD_ALLIANCES              = 0,     -- 1 = on, 0 = off (default). Test feature: alliances, up to three parties of squadmates and bot players led by one player (!squad alliance, raid calls in party chat, plans). Off = nothing of it loads and the squad plays as before it. Needs a map server restart. modules/custom/lua/squad.lua xi.squad.alliancesOn (Launcher: RULES > Squad > Alliances (test))
     SQUAD_POSITION_FREE_ABILITIES = 1,    -- 1 = on (default), 0 = off (the era's positions). A squad mate's Sneak Attack works from any side, its Trick Attack gives the enmity to the party's tank (else the enemy's target, else the most enmity), and a squad mate Paladin's Cover protects its target while it is within 20 yalms of the enemy, wherever it stands. Players and ordinary trusts keep the positions. src/map/utils/squad_position_free.h, src/map/utils/battleutils.cpp
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua

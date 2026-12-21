@@ -1,9 +1,8 @@
 -----------------------------------
 -- Squad Mates (v1.15): !squad command   (1.7: level sync; 1.8: rest together; 1.9: adventure journal events for squad chat; 1.10: BST Courier Carrie pets; 1.11: pet skill lists + DRG support magic; 1.12: SMN coverage + pet support skills target the mate; 1.13: per-mate on/off switches for melee, ranged, abilities and spells, and melee-off holds the back line; 1.14: !squad sheet, the stats-and-gear sheet behind the panel's Sheet window; 1.15: exp line on the sheet)
 --
--- Persistent, customizable Trust-style party members. Each squad mate has its own level and exp for
--- every job, like a real character. Needs modules/custom/cpp/squad.cpp.
--- Squad mates do not go through xi.trust.canCast, so the usual Trust zone/battlefield limits do not apply.
+-- Persistent squad cards use character bodies. The shared services still handle older saves,
+-- the squad menu, equipment, party actions and normal Trust hooks.
 -----------------------------------
 require('modules/module_utils')
 -- (2026-12-19) the call/death timer of New squadmates and bot players (xi.callTimer; no local here: squad.lua is at Lua's limit)
@@ -290,20 +289,13 @@ local function optionLine(player, which)
     return string.format('squadpanel:chat|%d', player:getCharVar('SQUAD_CHAT_OFF') == 1 and 0 or 1)
 end
 
--- (2026-12-17) how a player of this world gets New squadmates, as the end of a line: the launcher decides for everyone
--- (SQUAD_BODIES 1 or 2, squad_recruits.lua R.worldBodies), or each character does (0)
+-- Older alliance modules still request setup advice if the recruit module is missing.
 xi.squad.howNew = function()
-    local recruits = rawget(xi, 'recruits')
-    if type(recruits) == 'table' and type(recruits.worldBodies) == 'function' and recruits.worldBodies() ~= nil then
-        return 'set Squadmates to New in the launcher (Rules > Squad), then PLAY'
-    end
-
-    return 'send your squad home, then type !recruit body new'
+    return 'update your launcher and server together, then PLAY'
 end
 
--- what a plan command answers a player whose squad is Classic
 xi.squad.plansClassic = function()
-    return string.format('Plans need New squadmates: %s.', xi.squad.howNew())
+    return 'Squadmates V2 is unavailable. Update your launcher and server together, then PLAY.'
 end
 
 xi.squad.ALLIANCES_OFF = 'Alliances are switched off on this server. Turn on Alliances (test) in the launcher (RULES > Squad), then PLAY.'
@@ -523,7 +515,7 @@ local function usage(player)
     say(player, '!squad unlocked   - show what your squad has been given')
     say(player, '!squad equip <slot> <item name or id> [equip slot]   |   !squad unequip <slot> <equip slot or all>')
     say(player, '!squad lockstyle <slot> <item> [equip slot] | set | off [equip slot]   - how a mate looks, whatever it wears')
-    say(player, '!squad cipher [mate] [name | off]   - a mate looks like a story character of its own race; trade a Cipher to a mate to unlock one')
+    say(player, '!squad give <Cipher> saves it to your collection and uses the item. V2 squadmates cannot wear Cipher looks.')
     say(player, '!squad gear <slot>   (gear is saved per job; equip slots: head body hands legs feet main sub range ammo neck waist ear1 ear2 ring1 ring2 back)')
     say(player, '!squad rename <slot> <name>   |   !squad delete <slot>')
     say(player, '!squad call [slot or all]   |   !squad dismiss [slot]   |   !squad food   (what they have eaten)')
@@ -5564,14 +5556,51 @@ xi.squad.fallenWait = function(player, mate)
     return nil
 end
 
--- V1 BEGIN: calling a squad mate as a Trust (closed: serious fixes only, see modules/custom/v1_closed.txt)
-local function callMate(player, mate, opts)
-    -- (2026-12-10, recruits stage 2) a mate that was enlisted is a recruit: it comes as a character, not as a Trust
-    -- (squad_recruits.lua, !recruit enlist; on a server without that module nothing happens here)
-    if xi.recruits ~= nil and type(xi.recruits.callMate) == 'function' and xi.recruits.callMate(player, mate, opts ~= nil and opts.timed) then
+-- The character logs in with its V2 inventory at level 3. Move any older counters into
+-- its squad bag before that transfer. XiTroveBagAdd clears each counter only on success.
+xi.squad.convertSupplyCounters = function(player, mate)
+    local bags = xi.squad.bags
+    if type(bags) ~= 'table' or type(bags.convert) ~= 'function' then
         return
     end
 
+    local counters = {}
+    for _, which in ipairs({ 'meds', 'juice' }) do
+        local source = xi.squad[which]
+        if source and type(source.varName) == 'function' and type(source.items) == 'table' then
+            counters[#counters + 1] = { var = source.varName, items = source.items }
+        end
+    end
+
+    local ok, err = pcall(bags.convert, player, mate, counters, say)
+    if not ok then
+        print(string.format('[squad] supply conversion failed for %s: %s', tostring(mate.name), tostring(err)))
+        say(player, string.format('Could not finish moving supplies for %s. Any remaining supplies will retry on the next call.', mate.name))
+    end
+end
+
+-- Both a manual Call and an automatic return require V2. Never spend a call timer or
+-- spawn a Trust here, even if an older recruits module declines the request.
+local function callMate(player, mate, opts)
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) ~= 'table' or type(recruits.callMate) ~= 'function' then
+        say(player, 'Squadmates V2 is unavailable. Update your launcher and server together, then PLAY.')
+        return
+    end
+
+    local ok, handled = pcall(recruits.callMate, player, mate, opts ~= nil and opts.timed == true)
+    if not ok then
+        print(string.format('[squad] V2 call failed for %s: %s', tostring(mate.name), tostring(handled)))
+    end
+
+    if not ok or not handled then
+        say(player, string.format('Could not call %s as a squadmate. Try again or check the map server log.', mate.name))
+    end
+end
+
+-- V1 BEGIN: calling a squad mate as a Trust (closed: serious fixes only, see modules/custom/v1_closed.txt)
+-- Retained for the transition release only. No dispatch or export points here.
+local function callLegacyTrust(player, mate, opts)
     -- (2026-12-09) a fallen mate waits (xi.squad.fallenWait); a Raise does not
     if not (opts and opts.raised) then
         local wait = xi.squad.fallenWait(player, mate)
@@ -5771,23 +5800,7 @@ local function callMate(player, mate, opts)
         if not okR then print('[squad] squad_buffs restore failed for ' .. tostring(mate.name) .. ': ' .. tostring(errR)) end
     end
 
-    -- (2026-12-03, D16) level 3: medicines and juices this mate carries in the old counters (traded at levels 1-2 or on
-    -- the co-op Hub) go into its bag, every time it is called (squad_bags.lua B.convert; nothing happens below level 3)
-    if xi.squad.bags then
-        local counters = {}
-        if xi.squad.meds then
-            counters[#counters + 1] = { var = xi.squad.meds.varName, items = xi.squad.meds.items }
-        end
-
-        if xi.squad.juice then
-            counters[#counters + 1] = { var = xi.squad.juice.varName, items = xi.squad.juice.items }
-        end
-
-        local okConvert, convertErr = pcall(xi.squad.bags.convert, player, mate, counters, say)
-        if not okConvert then
-            print('[squad] squad bags: the counters of ' .. tostring(mate.name) .. ' were not moved: ' .. tostring(convertErr))
-        end
-    end
+    xi.squad.convertSupplyCounters(player, mate)
 
     -- (2026-11-22) the "damage you and your squad take" rule (modules/custom/late/comforts.lua)
     if type(xi.comforts) == 'table' and type(xi.comforts.damageTaken) == 'function' then
@@ -6041,21 +6054,6 @@ function squadCutsceneTick(mob, owner)
     end
 end
 -- V1 END: hiding Trusts in a cutscene
-
--- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
--- Summon cooldown: after a squad mate is called with !squad call, that mate cannot be called again for
--- the call timer (each mate has their own timer, kept across logouts): the launcher's "Squad call timer" (squad_config.lua,
--- minutes, 0-30, default 5). Following your level, a mate's level up, zoning and the Squad menu's "Apply now"
--- (!squad reapply) re-call mates without the cooldown.
-local function callCooldownSec()
-    local ok, c = pcall(function()
-        package.loaded['modules/custom/lua/squad_config'] = nil
-        return require('modules/custom/lua/squad_config')
-    end)
-    local minutes = ok and type(c) == 'table' and tonumber(c.call_cooldown_min) or 5
-    return math.max(0, math.min(30, minutes)) * 60
-end
--- V1 END: the call timer
 
 -- (2026-11-17) the launcher's "Squad mates learn spells from scrolls (18+)" switch (squad_config.lua spell_scrolls,
 -- off by default). On: spells a mate's jobs learn at level 18 or above need their scroll given to the squad once
@@ -6529,35 +6527,10 @@ function squadLearnScroll(owner, tell, itemId, takeOne)
     return true
 end
 
--- V1 BEGIN: the call timer (closed: serious fixes only, see modules/custom/v1_closed.txt)
-local function cooldownLeft(player, mate)
-    local calledAt = player:getCharVar('SQUAD_CALLED_' .. mate.id)
-    if calledAt <= 0 then
-        return 0
-    end
-
-    return math.max(0, calledAt + callCooldownSec() - os.time())
-end
-
+-- The character call owns the timer, including town exemptions and death recovery.
 local function callWithCooldown(player, mate)
-    local outAsNew = xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) -- (2026-12-19, the owner's call/death timer decisions: a New one is judged by R.call alone)
-    if not outAsNew and not isSummoned(player, mate.id) then
-        local left = cooldownLeft(player, mate)
-        if left > 0 then
-            say(player, string.format('%s is not ready to come out yet: %d min %02d s left.', mate.name, math.floor(left / 60), left % 60))
-            return nil
-        end
-    end
-
-    -- (timed: a New one comes as a character, and its call starts the same timer, squad_recruits.lua R.call)
-    local trust = callMate(player, mate, { timed = true })
-    if trust ~= nil then
-        player:setCharVar('SQUAD_CALLED_' .. mate.id, os.time())
-    end
-
-    return trust
+    callMate(player, mate, { timed = true })
 end
--- V1 END: the call timer
 
 -- V1 BEGIN: resting with you (closed: serious fixes only, see modules/custom/v1_closed.txt)
 -----------------------------------
@@ -8163,34 +8136,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
-    -- (2026-12-03) !squad cipher ...: a mate drawn as a story character of its own race, once its Cipher was given to the
-    -- squad or the story unlocked it (squad_ciphers.lua; the Squads menu's Gear view, Look)
+    -- Older menus can still ask for an appearance. Keep existing choices and collection unlocks.
     if action == 'cipher' or action == 'ciphers' then
-        -- (2026-12-10, recruits: the conversion) a recruit is a real character: it looks like its race, face and gear, so
-        -- Cipher looks are off while this world's squad mates are recruits (!recruit conversion)
-        -- (2026-12-11, Squadmates V2) per player: the body switch (!recruit body), New = characters
-        local chars = false
-        if xi.recruits ~= nil and type(xi.recruits.newBodies) == 'function' then
-            chars = xi.recruits.newBodies(player)
-        elseif xi.recruits ~= nil and type(xi.recruits.convertedOn) == 'function' then
-            chars = xi.recruits.convertedOn()
-        end
-
-        if chars and xi.squad.plansOn(player) then
-            -- (2026-12-16, the plan menu: "recruit" is an action, not a kind of member)
-            say(player, 'Cipher looks are switched off in this world: your squadmates are real characters, who look like their race, face and gear.')
-            return
-        elseif chars then
-            say(player, 'Cipher looks are switched off in this world: its squad mates are recruits (real characters), who look like their race, face and gear.')
-            return
-        end
-
-        if rawget(_G, 'SQUAD_CIPHERS') == nil then
-            say(player, 'Cipher looks are not available (squad_ciphers.lua did not load).')
-            return
-        end
-
-        SQUAD_CIPHERS.command(player, squad, arg1, arg2, arg3, arg4, arg5)
+        say(player, 'V2 squadmates cannot wear Cipher looks. Your collection is saved. Use !squad unlocked to list unlocks.')
         return
     end
 
@@ -8675,8 +8623,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- mate who is out (1.13) it is how long before a dismiss and call works straight away
         -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
         for _, mate in ipairs(squad) do
-            local left = (xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate)) and
-                xi.callTimer.left(player, { mate = mate.id }) or cooldownLeft(player, mate)
+            local left = xi.callTimer.left(player, { mate = mate.id })
             if left > 0 then
                 say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
             end
@@ -8783,11 +8730,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             -- (2026-12-11, Squadmates V2) recrow = every recruit has a squad card: the rec| lines come with this answer,
             -- with recslot| lines (servermenu 1.71: Release and Merits on the card, no Recruits list in the Bots tab)
             .. ((xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil) and ',recrow' or '')
-            -- (2026-12-11, Squadmates V2 piece 3) bodymode = the Classic / New switch: !recruit body and the body| line
-            .. ((xi.recruits ~= nil and xi.recruits.bodyMode ~= nil) and ',bodymode' or '')
-            -- (2026-12-16) bodies1 = the launcher's Squadmates setting decides for everyone (squad_recruits.lua R.worldBodies):
-            -- the menu draws no Bodies toggle. Without the word (an older server, or the setting left to each character) it does.
-            .. ((xi.recruits ~= nil and xi.recruits.worldBodies ~= nil and xi.recruits.worldBodies() ~= nil) and ',bodies1' or '')
+            -- Older menus need both words to use V2 ranges and hide the retired selector.
+            .. ',bodymode,bodies1'
             -- (2026-12-13) panelpage = !squad panel <slots> and the page| line; presets1 = !squad preset and the preset| lines
             -- (servermenu 1.75) paneldiff = !squad panel <slots | all> k<id> (servermenu 1.78; with every word this line is 108
             -- bytes of at most 150)
@@ -8877,13 +8821,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         if xi.recruits ~= nil and xi.recruits.panel ~= nil and rawget(_G, 'SquadBodyCharacter') ~= nil then
             pcall(xi.recruits.panel, player)
         end
-        -- squadpanel:body|<classic|new>|<1 chosen by the player, 0 the world's default>
-        if xi.recruits ~= nil and xi.recruits.bodyMode ~= nil then
-            local okB, bodyMode, chosen = pcall(xi.recruits.bodyMode, player)
-            if okB then
-                say(player, string.format('squadpanel:body|%s|%d', bodyMode, chosen and 1 or 0))
-            end
-        end
+        -- Keep the selected-character signal for older addons, including attack ranges.
+        say(player, 'squadpanel:body|new|1')
         say(player, 'squadpanel:idle|' .. (player:getCharVar('SQUAD_IDLE_OFF') ~= 1 and 1 or 0))
         say(player, 'squadpanel:idlerest|' .. (player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and 1 or 0)) -- (2026-12-03)
         if xi.squad.plansOn(player) then
@@ -9156,7 +9095,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (2026-12-03) Cipher looks (squad_ciphers.lua; servermenu 1.54): squadsheet:cipher|<model>|<name>|<engine>, then
         -- cipheropt|<model>|<name> for each look this mate can wear and cipherlock|<name>|<how> for the ones still to find
-        if rawget(_G, 'SQUAD_CIPHERS') ~= nil then
+        if rawget(_G, 'SQUAD_CIPHERS') ~= nil and type(xi.recruits) == 'table' and type(xi.recruits.newBodies) == 'function' then
             pcall(SQUAD_CIPHERS.sheet, player, mate, say)
         end
 
@@ -9856,7 +9795,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         end
 
         if player:getCharVar('SQUAD_TOWN_FOLLOW') == 0 and player:getCharVar('SQUAD_TOWN_WAIT') ~= 1 then
-            say(player, 'Town: New squad mates come into towns with you, Classic ones wait outside (!squad town on: all wait outside, !squad town off: all come in).')
+            say(player, 'Town: New squad mates come into towns with you by default. Use !squad town on to wait outside or !squad town off to come in.')
             return
         end
 
@@ -9918,8 +9857,15 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 pcall(SquadLevelSync, player, '')
             end
         end
-        player:clearTrusts()
-        -- (2026-12-10, recruits) squad mates that are out as characters go too (squad_recruits.lua)
+        -- An old squad entity may still be out after a script reload. Never dismiss
+        -- ordinary Trusts or another player's mates with a squad command.
+        if type(SquadDismissMate) == 'function' then
+            for _, trust in ipairs(squadTrusts(player)) do
+                SquadDismissMate(trust)
+            end
+        end
+
+        -- Dismiss the squad characters (squad_recruits.lua).
         if xi.recruits ~= nil and type(xi.recruits.dismissAllMates) == 'function' then
             pcall(xi.recruits.dismissAllMates, player)
         end
@@ -10065,21 +10011,21 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
         end
 
-        if #addonSkipped == 0 then
-            player:clearTrusts()
-        else
-            -- only the mates an add-on does not own leave and come back (one by one); without SquadDismissMate they stay as they are
-            for _, mate in ipairs(addonSkipped) do
-                say(player, string.format('An add-on owns %s: Squads reapply skipped', mate.name))
-            end
-            local addonKept = {}
-            for _, mate in ipairs(out) do
-                local addonTrust = summonedMate(player, mate.id)
-                if addonTrust ~= nil and SquadDismissMate ~= nil and SquadDismissMate(addonTrust) then addonKept[#addonKept + 1] = mate end
-            end
-            out = addonKept
+        -- The V2 handler rebuilds live characters in place. If any pre-update squad
+        -- entities remain, only dismiss their own cards. Never clear regular Trusts.
+        for _, mate in ipairs(addonSkipped) do
+            say(player, string.format('An add-on owns %s: Squads reapply skipped', mate.name))
         end
-        for index, mate in ipairs(out) do
+
+        local recalled = {}
+        for _, mate in ipairs(out) do
+            local trust = summonedMate(player, mate.id)
+            if trust and xi.squad.mine(player, trust) and type(SquadDismissMate) == 'function' and SquadDismissMate(trust) then
+                recalled[#recalled + 1] = mate
+            end
+        end
+
+        for index, mate in ipairs(recalled) do
             player:timer(RECALL_WAIT_MS + (index - 1) * CALL_GAP_MS, function(entity)
                 callMate(entity, mate)
             end)
@@ -13722,7 +13668,7 @@ xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
 -- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
--- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua). Classic keeps cooldownLeft.
+-- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua).
 xi.squad.callTimerLeft = function(player, mate)
     return (xi.callTimer.left(player, { mate = mate.id }))
 end
@@ -13876,7 +13822,7 @@ function SQUAD_CAMPX.pullOrder(player)
             puller = GetPlayerByID(c.pullerBot)
             word = puller ~= nil and puller:getName() or 'The puller'
         elseif c.puller ~= 0 then
-            say(player, 'The puller is a Classic squadmate: it pulls only what the camp picks. A New squadmate or a bot player can pull by order.')
+            say(player, 'The old puller cannot take orders. Call the squadmate again and choose your puller.')
             return
         end
     else

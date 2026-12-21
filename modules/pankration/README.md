@@ -208,7 +208,8 @@ Tests: `luajit modules/custom/tests/test_pankration.lua <server root>`,
   - The Diablo title: Champion rank 1 can challenge the champion at Salyadh. Win and you hold the title, which pays
     25,000 gil and 3,000 jettons a week until Champion rank 1 takes it from you.
   - While you're away: every 10 minutes a bot on each ladder challenges the trainer above it, played out on the
-    monsters' strength, and missed steps are caught up (a day's worth at most). A bot may challenge you from the rank
+    monsters' strength, and missed steps are caught up (a day's worth at most) while you play: one ladder a second, so
+    a day away takes about 15 minutes and never holds up the server. A bot may challenge you from the rank
     just below: your monster defends as strong as when you last booked, and you drop at most one rank (or lose the
     title) a day this way. The registrar and `!pitladder` say what changed since you last looked.
   - `!pitladder` lists each ladder's top 3, your rank and the champion; `!pitladder novice` (or veteran, master,

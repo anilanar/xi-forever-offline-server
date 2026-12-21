@@ -270,4 +270,24 @@ inline auto AttackPauseOver(const bool paused, const bool followUp, const bool p
     return paused && (!followUp || pastLimit);
 }
 
+// XI: Forever Offline (2026-12-21, Discord Jaymz "SATA WS": "SA > TA > auto > WS", about 1 s) the weapon skill has been asked
+// for, but asking is not starting: a character's request can be reported as used before its state is entered. Until it has
+// started, or the effect is gone (used or worn off), the pause stays. waiting: asked for and not seen starting yet;
+// started: the weapon skill state is the current one; effectOn: Sneak or Trick Attack is on the mate.
+inline auto WeaponSkillAwaitOver(const bool waiting, const bool started, const bool effectOn) -> bool
+{
+    return waiting && (started || !effectOn);
+}
+
+// XI: Forever Offline (2026-12-21, Discord Jaymz "/ra gambit steps on ws gambit": Sneak Attack, then a ranged attack rule, then the
+// weapon skill) while Sneak or Trick Attack is on and its weapon skill is pending (or asked for and not started), no rule acts but
+// the weapon skill rows and the support rules (cures, status cures, buffs): nothing else may come in between or use the effect.
+// pending: a paired ability's weapon skill is pending or asked for; effectOn: Sneak or Trick Attack is on the mate, or the ability
+// was just used by a rule above on the same pass (its effect lands with its state: a ranged attack row started together with it).
+// weaponSkillRule: a weapon skill row, counted only once the effect is on (before that the follow-up starts the weapon skill).
+inline auto OtherRulesWait(const bool pending, const bool effectOn, const bool supportRule, const bool weaponSkillRule) -> bool
+{
+    return pending && effectOn && !supportRule && !weaponSkillRule;
+}
+
 } // namespace gambits::sata

@@ -15,6 +15,7 @@
 
   Lua API (global functions, used by modules/custom/lua/bots.lua):
     BotCreate(name, race, face, job, nation, zone, x, y, z) -> charId or 0, message
+    BotCreateSquad(name, race, face, job, nation, zone, x, y, z, row) -> charId or 0, message, recovery ("", "reload" or "uncertain")
     BotLogin(charId) -> true/false, message          BotLogout(charId)
     BotRename(charId, name) -> true/false, message    (only while logged out)
     BotNameTaken(name) -> true when any character has it (a failed query counts as taken)
@@ -40,6 +41,7 @@
 #include "bot_navigation.h"
 #include "bot_pearl_trade.h"
 #include "bot_search_invite.h"
+#include "squad_body_row.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -73,6 +75,9 @@
 #include "map/packets/s2c/0x023_item_trade_list.h"
 #include "map/utils/jailutils.h"
 #include "map/utils/hardcoreutils.h"
+#include "common/settings.h" // (2026-12-21) mateLotsRare: the squad bags level
+#include <functional>
+#include <set>
 #include "map/packets/c2s/0x036_item_transfer.h"
 #include "map/packets/s2c/0x022_item_trade_res.h"
 #include "map/items/transactions/player_trade.h"
@@ -131,6 +136,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -254,6 +260,100 @@ auto botOf(uint32 charId) -> Bot*
 auto charOf(Bot* b) -> CCharEntity*
 {
     return (b && b->session) ? b->session->PChar.get() : nullptr;
+}
+
+// XI: Forever Offline (2026-12-21, the owner: "I wear an Emperor Hairpin and want another for a mate; it drops, but as I
+// have one it is lost"; "only with squad bags on") The loop below makes every bot player of a pool with a real player
+// pass at once ("Bots pass all loot"). A Rare a player already holds cannot go to that player, so when every player of
+// the pool holds one and the bots had passed, nobody could take it and the pool threw it away. With squad bags (world
+// level 3: XITROVE_SQUAD_BAGS and XITROVE_ENABLED), a squad mate's body that has room and none of its own lots on it
+// instead, and wins it into its own bags (the Bag window moves it from there). The players who hold one pass, since they
+// cannot lot on it, so it is handed out at once. Without squad bags, nothing changes. -> true when the body lotted
+//
+// rareLotFor: the lot itself, for a body whose squad bags and owner were checked. isPlayer tells the pool's players from its
+// bot players (botOf; a test passes its own). -> true when PBot lotted (or the pool passed for it)
+auto rareLotFor(CCharEntity* PBot, CTreasurePool* pool, uint16 itemId, uint8 slot, const std::function<bool(const CCharEntity*)>& isPlayer) -> bool
+{
+    const CItem* PDef = xi::items::lookup(itemId);
+    if (PDef == nullptr || !PDef->hasFlag(xi::ItemFlag::Rare) || slot >= TREASUREPOOL_SIZE || pool->getItems()[slot].ID != itemId)
+    {
+        return false;
+    }
+
+    if (pool->hasLottedItem(PBot, slot) || charutils::HasItem(PBot, itemId) || PBot->getStorage(xi::Container::Inventory)->GetFreeSlotsCount() == 0)
+    {
+        return false;
+    }
+
+    // every player of the pool holds one (else a player can take it, as before)
+    std::vector<CCharEntity*> holders;
+    for (CCharEntity* member : pool->getMembers())
+    {
+        if (member == nullptr || member == PBot || !isPlayer(member))
+        {
+            continue;
+        }
+
+        if (!charutils::HasItem(member, itemId))
+        {
+            return false;
+        }
+
+        holders.push_back(member);
+    }
+
+    if (holders.empty())
+    {
+        return false;
+    }
+
+    pool->lotItem(PBot, slot, xirand::GetRandomNumber(1, 1000));
+    if (pool->getItems()[slot].ID != itemId)
+    {
+        ShowInfoFmt("[bots-loot] {} lots on Rare item {} (pool slot {}): every player holds one", PBot->getName(), itemId, slot);
+        return true; // (its lot decided it at once)
+    }
+
+    if (!pool->hasLottedItem(PBot, slot) || pool->hasPassedItem(PBot, slot))
+    {
+        return pool->hasPassedItem(PBot, slot); // (the pool refused the lot: it passed for it, or nothing happened)
+    }
+
+    ShowInfoFmt("[bots-loot] {} lots on Rare item {} (pool slot {}): every player holds one", PBot->getName(), itemId, slot);
+    for (CCharEntity* holder : holders)
+    {
+        if (pool->getItems()[slot].ID == itemId && !pool->hasLottedItem(holder, slot))
+        {
+            pool->passItem(holder, slot);
+        }
+    }
+
+    return true;
+}
+
+auto mateLotsRare(CCharEntity* PBot, CTreasurePool* pool, uint16 itemId, uint8 slot) -> bool
+{
+    const CItem* PDef = xi::items::lookup(itemId);
+    if (PDef == nullptr || !PDef->hasFlag(xi::ItemFlag::Rare))
+    {
+        return false; // (the usual case first: nothing else is asked)
+    }
+
+    if (!settings::get<bool>("main.XITROVE_SQUAD_BAGS") || !settings::get<bool>("main.XITROVE_ENABLED"))
+    {
+        return false;
+    }
+
+    if (hardcoreutils::squadMateOwnerId(PBot) == 0)
+    {
+        return false; // (a bot player of the world, not a squad mate's body)
+    }
+
+    return rareLotFor(PBot, pool, itemId, slot,
+                      [](const CCharEntity* member)
+                      {
+                          return botOf(member->id) == nullptr;
+                      });
 }
 
 // /sea carries only the low 20 bits. Resolve an online bot before the party
@@ -2319,18 +2419,212 @@ enum class IdSpace
 
 // The database layer only accepts queries written out at compile time now, so the id space is chosen here
 // instead of building the query from a table name.
-auto nextId(const IdSpace space, uint32 base, uint32 end) -> uint32
+auto nextId(const IdSpace space, uint32 base, uint32 end, bool strict = false) -> uint32
 {
-    uint32 id   = base;
-    auto   rset = space == IdSpace::Account
-                    ? db::preparedStmt("SELECT MAX(id) AS m FROM accounts WHERE id >= ? AND id < ?", base, end)
-                    : db::preparedStmt("SELECT MAX(charid) AS m FROM chars WHERE charid >= ? AND charid < ?", base, end);
-    if (rset && rset->rowsCount() > 0 && rset->next() && !rset->isNull("m"))
+    uint32     id   = base;
+    const auto rset = [&]()
+    {
+        if (space == IdSpace::Account)
+        {
+            return db::preparedStmt("SELECT MAX(id) AS m FROM accounts WHERE id >= ? AND id < ?", base, end);
+        }
+        return db::preparedStmt("SELECT MAX(charid) AS m FROM chars WHERE charid >= ? AND charid < ?", base, end);
+    }();
+    if (!rset || rset->rowsCount() == 0 || !rset->next())
+    {
+        if (strict)
+        {
+            throw std::runtime_error("bots: could not choose a new id");
+        }
+        return base;
+    }
+
+    if (!rset->isNull("m"))
     {
         id = std::max(base, rset->get<uint32>("m") + 1);
+        if (strict && id >= end)
+        {
+            throw std::runtime_error("bots: no more ids");
+        }
     }
 
     return id;
+}
+
+auto insertBotCharacter(uint32 accId, uint32 charId, const std::string& name, uint8 race, uint8 face, uint8 job, uint8 nation, uint16 zone, float x, float y, float z) -> bool
+{
+    // the same rows the login server writes for a new character (login_helpers.cpp saveCharacter)
+    bool ok = db::preparedStmt("INSERT INTO chars(charid,accid,charname,pos_zone,nation,pos_x,pos_y,pos_z,playtime) VALUES(?,?,?,?,?,?,?,?,60)",
+                               charId,
+                               accId,
+                               name,
+                               zone,
+                               nation,
+                               x,
+                               y,
+                               z) != nullptr;
+    ok      = ok && db::preparedStmt("INSERT INTO char_look(charid,face,race,size) VALUES(?,?,?,?)", charId, face, race, 0) != nullptr;
+    ok      = ok && db::preparedStmt("INSERT INTO char_stats(charid,mjob) VALUES(?,?)", charId, job) != nullptr;
+    // (database triggers may already have made some of these rows: same "ON DUPLICATE KEY" as the login server)
+    ok = ok && db::preparedStmt("INSERT INTO char_exp(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_jobs(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_points(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_unlocks(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_profile(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_storage(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
+
+    ok = ok && db::preparedStmt("INSERT INTO char_flags(charid) VALUES(?) ON DUPLICATE KEY UPDATE disconnecting = disconnecting", charId) != nullptr;
+    ok = ok && db::preparedStmt("DELETE FROM char_inventory WHERE charid = ?", charId) != nullptr;
+    ok = ok && db::preparedStmt("INSERT INTO char_inventory(charid) VALUES(?)", charId) != nullptr;
+
+    // NEW_ADVENTURER title: not a "first login", so no opening cutscene (as the test framework does)
+    uint8 titles[sizeof(CCharEntity::m_TitleList)]{};
+    addBit(206, titles, sizeof(titles));
+    ok = ok && db::preparedStmt("UPDATE chars SET titles = ? WHERE charid = ?", titles, charId) != nullptr;
+    return ok;
+}
+
+void registerCreatedBot(uint32 accId, uint32 charId, const std::string& name, uint16 zone)
+{
+    auto b         = std::make_unique<Bot>();
+    b->charId      = charId;
+    b->accId       = accId;
+    b->name        = name;
+    b->lastZone    = zone;
+    g_bots[charId] = std::move(b);
+}
+
+// Check every table changed by character creation, including the char_insert trigger.
+// A legacy nontransactional table would leave a partial character after rollback.
+auto squadStorageReady() -> bool
+{
+    const auto tables = db::preparedStmt("SELECT COUNT(*) AS n FROM information_schema.tables "
+                                         "WHERE table_schema = DATABASE() AND engine = 'InnoDB' AND table_name IN "
+                                         "('accounts', 'chars', 'char_look', 'char_stats', 'char_exp', 'char_jobs', 'char_points', "
+                                         "'char_unlocks', 'char_profile', 'char_storage', 'char_flags', 'char_inventory', "
+                                         "'char_equip', 'char_history', 'char_pet', 'squad_mate', 'squad_body')");
+    return tables && tables->next() && tables->get<uint32>("n") == 17;
+}
+
+// A first call creates one character and its ownership link in the same transaction.
+// A refusal never recycles a bot, even one that looks incomplete. Lua can try another
+// name on a collision. Only a committed character is visible to the bot scheduler.
+auto createSquadBot(const std::string& name, uint8 race, uint8 face, uint8 job, uint8 nation, uint16 zone, float x, float y, float z, const sol::table& row) -> std::tuple<uint32, std::string, std::string>
+{
+    const auto owner = squadbody::number(row, "owner");
+    const auto mate  = squadbody::number(row, "mate");
+    if (!validName(name) || owner == 0 || mate == 0 || name != squadbody::text(row, "name"))
+    {
+        return { 0, "invalid squad character or owner", "" };
+    }
+
+    if (db::getDatabase().isInTransaction() || ::lua["SquadBodyEngine"].get_type() != sol::type::function ||
+        ::lua["GetSquadBodies"].get_type() != sol::type::function || ::lua["SaveSquadBodies"].get_type() != sol::type::function ||
+        !squadStorageReady())
+    {
+        return { 0, "squad ownership storage is unavailable", "" };
+    }
+
+    uint32      accId    = 0;
+    uint32      charId   = 0;
+    bool        inserted = false;
+    std::string refused;
+    std::string recovery;
+    const auto  create = [&]()
+    {
+        // Every first caller must hold this card's lock before checking for a body.
+        // A second attempt after a restart or a stale read cannot mint another one.
+        const auto card = db::preparedStmt("SELECT m.id FROM squad_mate m JOIN chars c ON c.charid = m.charid "
+                                           "WHERE m.id = ? AND m.charid = ? AND m.name = ? AND c.charname = ? "
+                                           "AND c.accid > 0 AND c.accid < ? FOR UPDATE",
+                                           mate,
+                                           owner,
+                                           squadbody::text(row, "mn"),
+                                           squadbody::text(row, "on"),
+                                           BotAccBase);
+        if (!card || !card->next())
+        {
+            refused = "the squadmate or its owner could not be confirmed";
+            return;
+        }
+
+        const auto linked = db::preparedStmt("SELECT body_charid FROM squad_body WHERE owner_charid = ? AND mate_id = ? FOR UPDATE", owner, mate);
+        if (!linked)
+        {
+            refused = "the ownership link could not be checked";
+            return;
+        }
+        if (linked->rowsCount() != 0)
+        {
+            refused  = "this squadmate already has a character. Try again";
+            recovery = "reload";
+            return;
+        }
+
+        const auto taken = db::preparedStmt("SELECT accid FROM chars WHERE charname = ? AND accid <> 0 LIMIT 1 FOR UPDATE", name);
+        if (!taken)
+        {
+            refused = "the character name could not be checked";
+            return;
+        }
+        if (taken->rowsCount() != 0)
+        {
+            refused = "that name is taken";
+            return;
+        }
+
+        accId  = nextId(IdSpace::Account, BotAccBase, 0xFFFFFFFF, true);
+        charId = nextId(IdSpace::Character, BotCharBase, BotCharEnd, true);
+        if (!db::preparedStmt("UPDATE chars SET charname = CONCAT('_', charid) WHERE charname = ? AND accid = 0", name) ||
+            !db::preparedStmt("INSERT INTO accounts (id, login, password) VALUES (?, ?, ?)", accId, fmt::format("bot_{}", accId), "!bot-account-no-login!") ||
+            !insertBotCharacter(accId, charId, name, race, face, job, nation, zone, x, y, z))
+        {
+            throw std::runtime_error("bots: could not create the squad character");
+        }
+
+        squadbody::insert(charId, row);
+        inserted = true;
+    };
+    const auto committed = db::transaction(create);
+
+    if (!committed && !db::preparedStmt("ROLLBACK"))
+    {
+        // A witness from an open transaction could be our own uncommitted write.
+        return { 0, "ownership could not be verified. Restart the map server", "uncertain" };
+    }
+
+    if (!inserted)
+    {
+        if (!refused.empty())
+        {
+            return { 0, refused, recovery };
+        }
+        return { 0, "could not save the character and its ownership", "" };
+    }
+
+    if (!committed)
+    {
+        // COMMIT may have succeeded even if its reply was lost. Only a fresh
+        // read of the exact pair can distinguish this from a rollback.
+        const auto witness = db::preparedStmt("SELECT c.charid FROM chars c JOIN squad_body b ON b.body_charid = c.charid "
+                                              "WHERE c.charid = ? AND c.accid = ? AND c.charname = ? AND b.owner_charid = ? AND b.mate_id = ?",
+                                              charId,
+                                              accId,
+                                              name,
+                                              owner,
+                                              mate);
+        if (!witness)
+        {
+            return { 0, "ownership could not be verified. Restart the map server", "uncertain" };
+        }
+        if (!witness->next())
+        {
+            return { 0, "could not save the character and its ownership", "" };
+        }
+    }
+
+    registerCreatedBot(accId, charId, name, zone);
+    return { charId, "created", "" };
 }
 
 } // namespace
@@ -2447,28 +2741,7 @@ class BotsModule : public CPPModule
                                    return { 0, "could not create the account" };
                                }
 
-                               // the same rows the login server writes for a new character (login_helpers.cpp saveCharacter)
-                               bool ok = db::preparedStmt("INSERT INTO chars(charid,accid,charname,pos_zone,nation,pos_x,pos_y,pos_z,playtime) VALUES(?,?,?,?,?,?,?,?,60)",
-                                                          charId, accId, name, zone, nation, x, y, z) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_look(charid,face,race,size) VALUES(?,?,?,?)", charId, face, race, 0) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_stats(charid,mjob) VALUES(?,?)", charId, job) != nullptr;
-                               // (database triggers may already have made some of these rows: same "ON DUPLICATE KEY" as the login server)
-                               ok = ok && db::preparedStmt("INSERT INTO char_exp(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_jobs(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_points(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_unlocks(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_profile(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_storage(charid) VALUES(?) ON DUPLICATE KEY UPDATE charid = charid", charId) != nullptr;
-
-                               ok = ok && db::preparedStmt("INSERT INTO char_flags(charid) VALUES(?) ON DUPLICATE KEY UPDATE disconnecting = disconnecting", charId) != nullptr;
-                               ok = ok && db::preparedStmt("DELETE FROM char_inventory WHERE charid = ?", charId) != nullptr;
-                               ok = ok && db::preparedStmt("INSERT INTO char_inventory(charid) VALUES(?)", charId) != nullptr;
-
-                               // NEW_ADVENTURER title: not a "first login", so no opening cutscene (as the test framework does)
-                               uint8 titles[sizeof(CCharEntity::m_TitleList)]{};
-                               addBit(206, titles, sizeof(titles));
-                               ok = ok && db::preparedStmt("UPDATE chars SET titles = ? WHERE charid = ?", titles, charId) != nullptr;
-                               if (!ok)
+                               if (!insertBotCharacter(accId, charId, name, race, face, job, nation, zone, x, y, z))
                                {
                                    // take the half-made bot away again (the triggers remove its rows)
                                    db::preparedStmt("DELETE FROM accounts WHERE id = ?", accId);
@@ -2476,14 +2749,11 @@ class BotsModule : public CPPModule
                                    return { 0, "could not create the character (see the map server log)" };
                                }
 
-                               auto b      = std::make_unique<Bot>();
-                               b->charId   = charId;
-                               b->accId    = accId;
-                               b->name     = name;
-                               b->lastZone = zone;
-                               g_bots[charId] = std::move(b);
+                               registerCreatedBot(accId, charId, name, zone);
                                return { charId, "created" };
                            });
+
+        ::lua.set_function("BotCreateSquad", createSquadBot);
 
         ::lua.set_function("BotLogin",
                            [](uint32 charId) -> std::tuple<bool, std::string>
@@ -4644,6 +4914,31 @@ class BotsModule : public CPPModule
                                return true;
                            });
 
+#ifdef XITROVE_TEST_HOOKS
+        // (2026-12-21, xi_test only) rareLotFor on a test character, the ids in `players` counting as the pool's players and
+        // every other member as a bot player. -> true when mateId lotted
+        ::lua.set_function("BotsTestRareLot", [](uint32 mateId, uint8 slot, sol::table players) -> bool
+                           {
+                               CCharEntity* PMate = zoneutils::GetChar(mateId);
+                               if (PMate == nullptr || PMate->PTreasurePool == nullptr || slot >= TREASUREPOOL_SIZE)
+                               {
+                                   return false;
+                               }
+
+                               std::set<uint32> ids;
+                               for (const auto& [_, v] : players)
+                               {
+                                   ids.insert(v.as<uint32>());
+                               }
+
+                               return rareLotFor(PMate, PMate->PTreasurePool, PMate->PTreasurePool->getItems()[slot].ID, slot,
+                                                 [&ids](const CCharEntity* member)
+                                                 {
+                                                     return ids.contains(member->id);
+                                                 });
+                           });
+#endif
+
         // (2026-12-10, recruits) the exp a bot character has on a job, or -1. squad_recruits.lua writes an enlisted squad
         // mate's exp back to its squad row with it (Lua has no other way to read a character's exp).
         ::lua.set_function("BotJobExp", [](uint32 charId, uint8 job) -> int32
@@ -5031,6 +5326,12 @@ class BotsModule : public CPPModule
                 {
                     if (item.ID != 0 && !pool->hasPassedItem(PBot, item.SlotID) && !pool->hasLottedItem(PBot, item.SlotID))
                     {
+                        // XI: Forever Offline (2026-12-21, the owner: an Emperor Hairpin for a mate was lost) with squad
+                        // bags, a squad mate's body lots on a Rare that no player of the pool can take (they hold one)
+                        if (mateLotsRare(PBot, pool, item.ID, item.SlotID))
+                        {
+                            continue;
+                        }
                         pool->passItem(PBot, item.SlotID);
                     }
                 }

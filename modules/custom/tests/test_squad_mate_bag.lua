@@ -627,8 +627,15 @@ check(#done.sold == 1 and full.gil - gilBefore == 50 and eve:getFreeSlotsCount()
 -- every way a recruit is forgotten without a next pass clears its drop switch (squad_recruits.lua noShareOff)
 do
     local src = readAll(ROOT .. '/modules/custom/lua/squad_recruits.lua')
-    local n = select(2, src:gsub('noShareOff%(', ''))
-    check(n >= 5, 'noShareOff: defined and used in freeBot, the away release, the release command and a removed spare (' .. n .. ')')
+    for _, name in ipairs({ 'local function freeBot(', 'local function step(', 'R.release = function(' }) do
+        local start = assert(src:find(name, 1, true), name)
+        local stop = assert(src:find('\nend\n', start, true))
+        check(src:sub(start, stop):find('noShareOff(id)', 1, true), name .. ' clears the drop switch')
+    end
+    -- BotCreateSquad must not evict another character to make room for this one.
+    local start = assert(src:find('R.enlist = function(', 1, true))
+    local enlist = src:sub(start, assert(src:find('\nend\n', start, true)))
+    check(enlist:find('BotCreateSquad', 1, true) and not enlist:find('st[gone]', 1, true), 'new enlistment preserves spare characters')
     check(src:find("pcall(R.kit.bagOut, bot, (e.owner or 0) ~= 0 and GetPlayerByID(e.owner) or nil, true)", 1, true) ~= nil,
         'freeBot passes "a release" to K.bagOut')
 end
