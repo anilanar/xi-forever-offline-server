@@ -1136,6 +1136,7 @@ void CGambitsContainer::RemoveAllGambits()
     m_timerOfCast.reset();
     m_AreaGuard.Clear();
     m_sataFollowUp    = false; // (XI: Forever Offline: a new set of rules starts without a pending weapon skill)
+    m_sataAwaitWs     = false;
     m_sataHeldOpening = {};
     m_sataReqAbility  = 0; // (final batch: no request of the old rules is completed by the new ones)
     m_sataReqClean    = false;
@@ -1307,6 +1308,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // (B3b: none of this out of combat: the support pass below runs only the support rules)
     // (2026-12-08) the normal attacks paused for a paired Sneak/Trick Attack come back once its weapon skill is no longer
     // pending, and in any case after sata::AttackPauseMs
+    // (2026-12-21, Discord Jaymz "SATA WS") a weapon skill asked for counts as pending until its state is seen, or the effect is gone
+    if (m_sataAwaitWs &&
+        sata::WeaponSkillAwaitOver(true, POwner->PAI->IsCurrentState<CWeaponSkillState>(),
+                                   POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack })))
+    {
+        m_sataAwaitWs = false;
+    }
     ResumeAttacksAfterSata(tick);
     ApplyHolds(); // (alliances) "hold melee" and kiting: no normal attacks, without disengaging
 
@@ -1342,7 +1350,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 {
                     WithdrawSataAfterWeaponSkill(POwner->GetBattleTarget()); // (R: only if the effect is not on)
                     m_sataFollowUp = false;
-                    ResumeAttacksAfterSata(tick); // (the weapon skill state is entered: the next swing comes after it)
+                    // (2026-12-21, Discord Jaymz "SATA WS") asked for is not started: a character's request can be reported as
+                    // used before its state is entered, and a swing came in between. The pause ends once the state is seen
+                    // (top of Tick), the effect is gone, or after sata::AttackPauseMs.
+                    m_sataAwaitWs = true;
+                    ResumeAttacksAfterSata(tick);
                     m_lastAction   = tick + static_cast<std::chrono::milliseconds>(xirand::GetRandomNumber(2000, 3000));
                     co_return;
                 }
@@ -1448,6 +1460,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     const bool restRules = wakeOnly && POwner->GetLocalVar("SQUAD_REST_RULES") != 0;
     const bool hpRules   = HpRulesAreSupport(POwner); // (2026-12-17) its HP cures are support rules
 
+    // (2026-12-21, Discord Jaymz "/ra gambit steps on ws gambit") a paired Sneak / Trick Attack waits for its weapon skill: only the
+    // weapon skill rows and the support rules may act (sata::OtherRulesWait). Read again for every rule: the rules go on after one
+    // acted, and the ability used by a rule above on this same pass (its effect not on yet: it lands with the ability's state)
+    // let a ranged attack row start with it (Armbrust, 2.6 s: "they fired at essentially the same time").
+    const bool sataEffectOn = POwner->StatusEffectContainer->HasStatusEffect({ xi::StatusEffect::SneakAttack, xi::StatusEffect::TrickAttack });
+
     // Didn't WS/MS, go for other Gambits
     for (auto& gambit : gambits)
     {
@@ -1512,6 +1530,16 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         if (OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules))
         {
             gambit.Note(note::Reason::OutOfPlace, tick);
+            continue;
+        }
+
+        // (2026-12-21) Sneak / Trick Attack waits for its weapon skill: nothing else comes in between (a ranged attack row did)
+        if (!supportOnly &&
+            sata::OtherRulesWait(m_sataFollowUp || m_sataAwaitWs, m_sataFollowUp || sataEffectOn, IsSupportGambit(gambit, hpRules),
+                                 // (a weapon skill row only once the effect is on: before that the follow-up above starts it)
+                                 sataEffectOn && !gambit.actions.empty() && gambit.actions.front().reaction == G_REACTION::WS))
+        {
+            gambit.Note(note::Reason::Turn, tick);
             continue;
         }
 
@@ -6296,12 +6324,13 @@ void CGambitsContainer::PauseAttacksForSata(const timer::time_point tick)
 
 void CGambitsContainer::ResumeAttacksAfterSata(const timer::time_point tick)
 {
-    if (!sata::AttackPauseOver(m_sataPaused, m_sataFollowUp, tick > m_sataPauseUntil))
+    if (!sata::AttackPauseOver(m_sataPaused, m_sataFollowUp || m_sataAwaitWs, tick > m_sataPauseUntil))
     {
         return;
     }
 
-    m_sataPaused = false;
+    m_sataPaused  = false;
+    m_sataAwaitWs = false; // (2026-12-21: past the limit, nothing is waited for any more)
     if (auto* PController = POwner->PAI->GetController(); PController != nullptr)
     {
         PController->SetAutoAttackEnabled(m_sataPausedWas);

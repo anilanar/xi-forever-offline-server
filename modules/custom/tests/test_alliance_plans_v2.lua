@@ -432,14 +432,12 @@ xi.settings.main.SQUAD_ALLIANCES = 1
 xi.recruits = nil
 check(xi.squad.plansOn(player) == false and xi.squad.plansOn(nil) == false, 'plansOn: without squad_recruits.lua, or without a player: off')
 xi.recruits = { newBodies = function() return body.mode == 'new' end }
--- (2026-12-17) the line names the way that works in this world: the launcher's Squadmates, or each character's own choice
-local worldMode = 'classic'
-xi.recruits.worldBodies = function() return worldMode end
-check(xi.squad.plansClassic() == 'Plans need New squadmates: set Squadmates to New in the launcher (Rules > Squad), then PLAY.' and #xi.squad.plansClassic() <= 140,
-    'the launcher decides: the line names the launcher: ' .. xi.squad.plansClassic())
-worldMode = nil
-check(xi.squad.plansClassic() == 'Plans need New squadmates: send your squad home, then type !recruit body new.' and #xi.squad.plansClassic() <= 140,
-    'each character decides (SQUAD_BODIES 0): the line names !recruit body: ' .. xi.squad.plansClassic())
+-- No stale command or launcher option when an old server does not support plans.
+local hint = 'Squadmates V2 is unavailable. Update your launcher and server together, then PLAY.'
+xi.recruits.worldBodies = function() return 'classic' end
+check(xi.squad.plansClassic() == hint and #hint <= 140, 'legacy setting: ' .. xi.squad.plansClassic())
+xi.recruits.worldBodies = nil
+check(xi.squad.plansClassic() == hint, 'missing setting: ' .. xi.squad.plansClassic())
 
 -- (2026-12-17) the cap3 line with every word on, bodies1 (the launcher's Squadmates) too: printToPlayer goes on in a second line past
 -- 148 bytes, and the menu would read half a word

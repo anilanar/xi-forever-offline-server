@@ -77,6 +77,11 @@ xi = {
     settings = { main = {}, map = {} }, objType = { PC = 1, TRUST = 4 }, zoneMisc = {}, zone = {},
     v2 = { member = { perk = function() return false end }, pace = {} },
 }
+function GetServerVariable(key)
+    return key == xi.recruits.IMPORTED_VAR and 1 or 0
+end
+
+dofile(SERVER .. '/modules/custom/tests/squad_body_fixture.lua')
 assert(loadfile(string.format('%s/modules/custom/lua/squad_recruits.lua', SERVER)))()
 local R = xi.recruits
 R.newBodies = function() return true end
@@ -99,15 +104,11 @@ end
 
 local code = string.format([[
 local function say(player, text) player:printToPlayer(text) end
-local function isSummoned() return false end
-local function callMate(player, mate, opts)
-%s
-end
 %s
 %s
 %s
-xi.squad.callTimerLeft = cooldownLeft
-return callWithCooldown, callMate]], (squad:match('local function callMate%(player, mate, opts%)\n(.-\n    end\n)')), cut('local function callCooldownSec()'), cut('local function cooldownLeft('), cut('local function callWithCooldown('))
+%s
+return callWithCooldown, callMate]], cut('xi.squad.convertSupplyCounters = function('), cut('local function callMate('), cut('local function callWithCooldown('), cut('xi.squad.callTimerLeft = function('))
 local call, bringBack = assert(loadstring(code))()
 
 local function lastSaid(text)
@@ -142,6 +143,8 @@ clock = clock + 201
 call(you, rows[1])
 check(state[BODY].out == 1 and left(MATE) == 300, 'the timer is over: called, and it starts anew')
 clock = clock + 10
+-- A successful quiet call leaves chat unchanged. Ignore messages from earlier calls.
+said = {}
 call(you, rows[1])
 check(not lastSaid('not ready'), 'calling one that is out already says nothing about the timer')
 
@@ -159,6 +162,57 @@ you.getZone = function() return { getTypeMask = function() return 1 end } end
 call(you, rows[1])
 check(state[BODY].out == 1, 'in a town: it comes at once (test_call_death_timer.lua has the rest)')
 you.getZone = nil
+
+-- Level 3. The server moves older medicine and juice counters into the squad bag before
+-- filling the V2 character's inventory. Refused counters remain available on a later call.
+xi.squad.bags = require('modules/custom/lua/squad_bags')
+xi.squad.meds = require('modules/custom/lua/squad_meds')
+xi.squad.juice = require('modules/custom/lua/squad_juice')
+xi.settings.main.XITROVE_ENABLED = true
+R.kit = { levelThree = xi.squad.bags.worldOn }
+local medicine, juice = xi.squad.meds.varName(MATE, 4151), xi.squad.juice.varName(MATE, 4422)
+local other = xi.squad.meds.varName(MATE2, 4151)
+vars[medicine], vars[juice], vars[other] = 3, 2, 7
+local bag, carried = {}, {}
+local available, full = false, true
+function XiTroveBagsAvailable()
+    return available
+end
+
+function XiTroveBagAdd(owner, id, item, qty, why, key)
+    check(owner == you and id == MATE and why == 'migrate' and qty == vars[key], 'use this card and the existing counter transaction')
+    if full and key == medicine then
+        return { ok = false, code = 'full' }
+    end
+
+    bag[item] = (bag[item] or 0) + qty
+    vars[key] = 0
+    return { ok = true }
+end
+
+function XiTroveRecruitFill(owner, id, card)
+    check(owner == you and id == BODY and card == MATE, 'fill the intended V2 character')
+    for item, qty in pairs(bag) do
+        carried[item] = (carried[item] or 0) + qty
+    end
+
+    bag = {}
+    return { ok = true, moved = 0 }
+end
+
+R.fillBag(you, BODY, state[BODY])
+check(vars[medicine] == 3 and vars[juice] == 2, 'below level 3 the counters stay in place')
+xi.settings.main.XITROVE_SQUAD_BAGS = true
+R.fillBag(you, BODY, state[BODY])
+check(vars[medicine] == 3 and vars[juice] == 2, 'unavailable bags leave counters intact')
+available = true
+R.fillBag(you, BODY, state[BODY])
+check(vars[medicine] == 3 and vars[juice] == 0 and carried[4422] == 2, 'a full stack stays in the counter while the other arrives immediately')
+full = false
+R.fillBag(you, BODY, state[BODY])
+check(vars[medicine] == 0 and carried[4151] == 3, 'next call retries the previously refused counter')
+R.fillBag(you, BODY, state[BODY])
+check(vars[other] == 7 and carried[4151] == 3 and carried[4422] == 2, 'no duplicate or cross-card transfer')
 
 clean()
 realPrint(string.format('squad_call_timer_new: %d passed, %d failed', passed, failed))

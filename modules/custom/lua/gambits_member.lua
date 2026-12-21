@@ -1114,10 +1114,8 @@ function M.mateBodies(player)
     return out
 end
 
--- (parity P2/P3) "Apply now" (!squad reapply <slot> | all) for a card played by a mate-body: a trust is sent off and
--- called again with its new settings and Rule Set; a mate-body builds its rules again at once instead (GAMBIT_REBUILD, as
--- for an invited bot), so an edited Rule Set reaches it too. One slot: handled here (true). All: every mate-body, then
--- the trusts as before (false). -> handled, how many were rebuilt
+-- Apply a slot or all V2 cards immediately. Once handled, stop here so the legacy
+-- per-Trust handler cannot disrupt the party or report that nobody is out.
 function M.reapplyBodies(player, arg)
     local all = arg == nil or arg == '' or string.lower(tostring(arg)) == 'all'
     local slot = tonumber(arg or '')
@@ -1163,7 +1161,7 @@ function M.reapplyBodies(player, arg)
 
     player:printToPlayer(string.format('[Squad] %s take%s %s new settings now.', table.concat(names, ', '), #names == 1 and 's' or '',
         #names == 1 and 'its' or 'their'), xi.msg.channel.SYSTEM_3)
-    return not all, #names
+    return true, #names
 end
 
 return M

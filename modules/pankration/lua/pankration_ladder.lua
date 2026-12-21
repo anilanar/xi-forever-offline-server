@@ -18,7 +18,7 @@
 --   The Diablo champion: Champion rank 1 can challenge the champion in the Diablo cage. Beat them and you hold the
 --   title, paid each week, until whoever reaches Champion rank 1 next beats you.
 --   While you're away: every LADDER_STEP_SECONDS, on each ladder a bot challenges the trainer just above it, and the
---   steps you were offline for are caught up (at most LADDER_CATCH_UP) when the server next runs one. A bot may
+--   steps you were offline for are caught up (at most LADDER_CATCH_UP) once you're back, one ladder a second. A bot may
 --   challenge you too: your monster defends on its own, as strong as when you last booked a challenge, and you drop at
 --   most one rank (or lose the title) a day this way. The registrar and !pitladder say what changed since you last
 --   looked.
@@ -43,7 +43,7 @@ xi = xi or {}
 xi.pankration = xi.pankration or {}
 
 xi.pankration.LADDER_STEP_SECONDS = 600 -- a bot challenge on each ladder this often
-xi.pankration.LADDER_CATCH_UP     = 144 -- most missed steps run at once (a day of them)
+xi.pankration.LADDER_CATCH_UP     = 144 -- most missed steps caught up (a day of them)
 xi.pankration.LADDER_REACH        = 2   -- ranks above you that you can challenge
 xi.pankration.LADDER_OVER_TOP     = 3   -- the best rank for a monster above the ladder's top level
 xi.pankration.LADDER_LADDER_SLOTS = 6   -- a ladder monster's feral skills: its innate one and up to 5 more
@@ -367,6 +367,12 @@ xi.pankration.saveLadderMonster = function(index, botId, mon)
 
     xi.pankration.ladderCache[index] = xi.pankration.ladderCache[index] or {}
     xi.pankration.ladderCache[index][botId] = mon
+end
+
+-- Only its wins and losses: the rest of a monster doesn't change in a match.
+xi.pankration.saveLadderRecord = function(index, botId, mon)
+    local vars = monsterVars(index)
+    SetCharVar(botId, vars.RECORD, xi.pankration.packBotMonster(mon, vars, xi.pankration.LADDER_LADDER_SLOTS)[vars.RECORD])
 end
 
 -- The level a monster fights at on this rank: the ladder's top level at rank 1, its bottom one at the last rank.
@@ -1376,7 +1382,7 @@ local function recordBot(index, botId, won)
         mon.losses = mon.losses + 1
     end
 
-    xi.pankration.saveLadderMonster(index, botId, mon)
+    xi.pankration.saveLadderRecord(index, botId, mon)
 end
 
 -- The title changes hands: the new holder leaves the Champion ladder, and the old one takes their place on it.
@@ -1801,6 +1807,45 @@ end
 -----------------------------------
 xi.pankration.ladderFilled = xi.pankration.ladderFilled or 0
 
+-- One piece of a challenge step: a single ladder, the special one or the champion. A step is only its own size this
+-- way, and the time is kept after each one. All the missed steps used to run in one tick, with the time kept at the end:
+-- after a day away that held a slow PC for more than 15 seconds, the server's watchdog stopped it, and it started over
+-- at every login (Ziggy VonWolfsbane, Dec 21).
+xi.pankration.ladderPart = 0
+
+local function runStepPart(t)
+    local last = GetServerVariable(stepVar) or 0
+    if last == 0 then
+        SetServerVariable(stepVar, t)
+        return
+    end
+
+    local length = xi.pankration.LADDER_STEP_SECONDS
+    if t - last < length then
+        return
+    end
+
+    -- Kept before the piece runs, so a fault in one can't hold up the others.
+    local at      = math.max(last, t - xi.pankration.LADDER_CATCH_UP * length) + length
+    local ladders = #xi.pankration.ladders
+    local part    = xi.pankration.ladderPart + 1
+    xi.pankration.ladderPart = part
+    if part >= ladders + 2 then
+        xi.pankration.ladderPart = 0
+        SetServerVariable(stepVar, at)
+    end
+
+    if part <= ladders then
+        xi.pankration.ladderStep(part, at)
+    elseif part == ladders + 1 then
+        if xi.pankration.specialLadder then
+            xi.pankration.ladderStep(xi.pankration.SPECIAL, at)
+        end
+    else
+        xi.pankration.championStep(at)
+    end
+end
+
 xi.pankration.ladderTick = function()
     local t = now()
 
@@ -1811,27 +1856,11 @@ xi.pankration.ladderTick = function()
         xi.pankration.fillLadders()
     end
 
-    -- Challenges, with the ones missed while the server was off caught up.
-    local last = GetServerVariable(stepVar) or 0
-    if last == 0 then
-        SetServerVariable(stepVar, t)
-    elseif t - last >= xi.pankration.LADDER_STEP_SECONDS then
-        local steps = math.min(math.floor((t - last) / xi.pankration.LADDER_STEP_SECONDS), xi.pankration.LADDER_CATCH_UP)
-        local first = t - (steps - 1) * xi.pankration.LADDER_STEP_SECONDS
-        for step = 0, steps - 1 do
-            local at = first + step * xi.pankration.LADDER_STEP_SECONDS
-            for index = 1, #xi.pankration.ladders do
-                xi.pankration.ladderStep(index, at)
-            end
-
-            if xi.pankration.specialLadder then
-                xi.pankration.ladderStep(xi.pankration.SPECIAL, at)
-            end
-
-            xi.pankration.championStep(at)
-        end
-
-        SetServerVariable(stepVar, t)
+    -- Challenges, with the ones missed while the server was off caught up: one piece a second. Kept apart, so a fault
+    -- there can't stop the weekly reset.
+    local okStep, stepErr = pcall(runStepPart, t)
+    if not okStep then
+        print(string.format('[Pankration] ladder step: %s', tostring(stepErr)))
     end
 
     -- The weekly reset.

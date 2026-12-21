@@ -80,13 +80,13 @@ function GetSquad(charid)
 end
 function SetSquadJob() end
 local made = {}
-local realNames, createFails = {}, nil -- (names real players' characters have; a BotCreate that fails for another reason)
+local realNames, createFails = {}, nil -- (names real players' characters have; a BotCreateSquad that fails for another reason)
 BotNameTaken = function(name)
     if realNames[string.lower(name)] then return true end
     for _, b in pairs(bots) do if string.lower(b.name) == string.lower(name) then return true end end
     return false
 end
-BotCreate = function(name)
+BotCreateSquad = function(name)
     if createFails then return 0, createFails end
     for _, b in pairs(bots) do if string.lower(b.name) == string.lower(name) then return 0, 'that name is taken' end end
     local id = 16000900 + #made + 1
@@ -120,6 +120,7 @@ end
 
 put(STORY, string.format('%d\tAyame\tgot to level 10\n%d\tOther\tjoined a linkshell\n%d\tAyame\tbecame a Warrior\n', T0 + 1, T0 + 2, T0 + 3))
 xi = { recruits = { STATE_PATH = STATE, RENAMES_PATH = RENAMES }, squad = { MAX_SLOTS = 18 }, settings = { main = { SQUAD_BODIES = 2 } } }
+dofile(SERVER .. '/modules/custom/tests/squad_body_fixture.lua')
 dofile(SERVER .. '/modules/custom/lua/squad_recruits.lua')
 local R = xi.recruits
 local BORN = require('modules/custom/lua/bots_born')
@@ -377,7 +378,7 @@ mates[60] = { charid = 70, slot = 1, name = 'Joachim', race = 1, face = 1, mjob 
 friendBots[16000040] = { 'Fifth' }
 friendRows[#friendRows + 1] = { acc = 7, bot = 16000040, name = 'Joachim', pending = 0 }
 createFails = 'the zone is full'
-check(R.enlist(p5, '1') == false and bots[16000040].name == 'Joachim', 'BotCreate failed: the bot has its name back')
+check(R.enlist(p5, '1') == false and bots[16000040].name == 'Joachim', 'BotCreateSquad failed: the bot has its name back')
 check(friendRows[#friendRows].name == 'Joachim' and GetCharVar(16000040, BORN.VARS[1]) == 0 and GetCharVar(16000040, R.RENAMED_VAR) == 0, '... its friend row, no birth name pinned, not marked renamed')
 check(has(slurp(STORY) or '', '\tJoachim\tbecame a Paladin') and #STORYM.of('Joachim') == 1, '... its story')
 local rec = slurp(RENAMES) or ''

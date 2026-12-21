@@ -305,7 +305,7 @@ F.find = function(controller, word)
     end
 
     if home ~= nil then
-        return nil, string.format('%s is a New squadmate and stays home in a Classic squad. For New squadmates: %s.', home, xi.squad.howNew())
+        return nil, string.format('%s stays home because V2 is unavailable. Please %s.', home, xi.squad.howNew())
     end
 
     for id, row in pairs(BotList()) do
@@ -716,7 +716,7 @@ F.refuseClassic = function(player, mate)
         return true
     end
 
-    tell(player, { string.format('%s is a Classic squadmate and cannot join an alliance. For New squadmates: %s.', name, xi.squad.howNew()) })
+    tell(player, { string.format('%s cannot join an alliance until V2 is available. Please %s.', name, xi.squad.howNew()) })
     return true
 end
 
@@ -1059,7 +1059,7 @@ local function summon(controller, who)
         if not comesNew and comesAsNew(controller) then
             return false, string.format('%s cannot get its character now (no bot players run in this world).', who.show)
         elseif not comesNew then
-            return false, string.format('%s is a Classic squadmate. For New squadmates: %s.', who.show, xi.squad.howNew())
+            return false, string.format('%s needs V2. Please %s.', who.show, xi.squad.howNew())
         end
 
         xi.squad.command(controller, 'call', tostring(who.mate.slot))
@@ -2232,7 +2232,7 @@ F.fillByJob = function(controller, sure)
     if problem ~= nil then
         -- (2026-12-17) in a Classic squad the New ones that stay home are the reason: how to get them
         local hint = classic > 0 and not comesAsNew(controller)
-        return { problem, hint and string.format('Classic squadmates cannot join an alliance. For New squadmates: %s.', xi.squad.howNew()) or nil }, false
+        return { problem, hint and string.format('V2 is unavailable. Please %s.', xi.squad.howNew()) or nil }, false
     end
 
     -- who stands in the player's party goes first in its line-up, then who was placed
@@ -2338,7 +2338,7 @@ F.fillByJob = function(controller, sure)
         lines[#lines + 1] = string.format('Left at home: %d %s that cannot get a character now (no bot players run in this world).', classic,
             classic == 1 and 'squadmate' or 'squadmates')
     elseif classic > 0 then
-        lines[#lines + 1] = string.format('Left at home: %d Classic %s. For New squadmates: %s.', classic,
+        lines[#lines + 1] = string.format('Left at home: %d %s. V2 is unavailable. Please %s.', classic,
             classic == 1 and 'squadmate' or 'squadmates', xi.squad.howNew())
     end
 
@@ -2530,7 +2530,7 @@ F.WHY =
     ['full']                = 'your alliance has three parties already',
     ['dead']                = 'its leader is down (it joins once it is up)',
     ['synced']              = 'its leader is Level Synced',
-    ['trusts']              = 'a Trust or a Classic squadmate is out',
+    ['trusts']              = 'a Trust is out',
 }
 
 -- party 2 or 3 into the player's alliance. -> true when it is in
@@ -3694,8 +3694,7 @@ F.start = function(controller, restoring)
     elseif inGame and invited == nil then
         return { 'You are in an alliance already.' }, false
     elseif #controller:getPartyWithTrusts() > #controller:getParty() then
-        return { 'A Trust or a Classic squadmate is out: an alliance takes New squadmates and bots. Dismiss it first.',
-            not comesAsNew(controller) and string.format('For New squadmates: %s.', xi.squad.howNew()) or nil }, false
+        return { 'A Trust is out. Dismiss it before forming an alliance.' }, false
     elseif controller:hasStatusEffect(xi.effect.LEVEL_SYNC) then
         return { 'Alliance fights run without Level Sync: end it first.' }, false
     elseif F.poolBusy(controller) then

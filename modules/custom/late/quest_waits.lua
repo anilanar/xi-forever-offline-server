@@ -22,6 +22,8 @@
 --     short = an hour. The list and how it is done are at HOUR_WAIT_FILES below.
 --   * Requiem of Sin (2026-12-05, Phenomffxi): era = the next conquest tally for a new letter; short = about an hour
 --     (checked at log in and at each zone change).
+--   * Cosmo-Cleanse (2026-12-21, Sethy): era = 71 hours between two Limbus entries (as Phoenix); short = 1 hour, the
+--     same as Rhapsody in Mauve gives. Sagheera and the alliance entry ask xi.questWaits.cosmoCleanseHours().
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -36,6 +38,18 @@ local function shortWaits()
     end
 
     return true -- (no file yet: the default)
+end
+
+-- (2026-12-21, Sethy) Cosmo-Cleanse: hours between two cleanses with short waits on, nil with them off (then the
+-- caller keeps main.COSMO_CLEANSE_WAIT_HOURS). The wait is counted from the last cleanse's time, so the switch applies
+-- at once either way.
+xi.questWaits = xi.questWaits or {}
+xi.questWaits.cosmoCleanseHours = function()
+    if shortWaits() then
+        return 1
+    end
+
+    return nil
 end
 
 -- seconds until the next Vana'diel day starts (a Vana'diel hour = 144 s, a minute = 2.4 s)

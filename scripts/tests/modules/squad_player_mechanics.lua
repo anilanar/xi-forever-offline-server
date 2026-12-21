@@ -598,6 +598,8 @@ describe('Squad player mechanics', function()
             local squadEffect = mate:hasStatusEffect(xi.effect.BERSERK)
 
             local owner = spawnPlayer({ job = xi.job.SMN, level = 75 })
+            -- (2026-12-21) regular Trusts are off in XI: Forever Offline; this test needs one, so it turns casting on for itself
+            xi.test.world:setSetting('main.ENABLE_TRUST_CASTING', 1)
             owner:addSpell(xi.magic.spell.NAJI)
             owner.actions:useSpell(owner, xi.magic.spell.NAJI)
             xi.test.world:tickEntity(owner)

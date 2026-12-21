@@ -43,6 +43,7 @@
 --   chan                                chan|1 or 0   (2026-12-16) 1: requests may come as the add-on channel packet (ops.chan)
 --   putm / takem / statm / voidm         (2026-12-16, 0.6.2) several stacks in one request: see "several stacks" below
 --   rec / have / synth                  (2026-12-19, 0.8.0) crafting out of storage: see xitrove_synth.lua
+--   names <itemId> ...                  nm|itemId|category|name   (2026-12-21) names the game files lack: ops.names
 --   <scope> is the scope of the last "info" answer. The C++ module compares it with the value it computes itself and
 --   refuses the request with err|epoch when they differ (another world timeline, another place, another character):
 --   the addon then asks "info" again and repeats nothing by itself.
@@ -468,6 +469,92 @@ ops.chan = function(player, w, answer)
     local channel = type(xi) == 'table' and xi.addonChannel or nil -- (as squad.lua reads it)
     local version = type(channel) == 'table' and tonumber(channel.version) or nil
     answer.add('chan', version == 1 and 1 or 0)
+end
+
+-- (2026-12-21, Jaymz on Discord: "Trove - blank custom items") names <itemId> ...: what the server calls items the
+-- addon's game files do not name. The addon names items through Ashita, which reads the game's item files; where those
+-- lack XI: Forever Offline's own items (Ferrywake, Carbuncle's Crescent, the Forever Whistle) it gets the game's empty
+-- "." and asks here, for those ids only.     nm|itemId|category|name   (one line an id, in the order asked)
+-- category is the addon's filter word (weapon armor usable scroll crystal material furnishing other); an id this
+-- server does not know is nm|itemId|other|- . Read only, from the item templates; any character may ask.
+-- An addon from before this never asks; an older server answers err|badreq, and the addon then asks nothing more.
+X.MAX_NAMES = 12 -- ids in one request (5 digits and a space each: the line stays well under MAX_LINE)
+X.NAME_MAX  = 60 -- characters of a name
+
+local ITEM_TYPE = { USABLE = 0x02, ARMOR = 0x08, WEAPON = 0x10, FURNISHING = 0x40, FLOWERPOT = 0x100 } -- xi.itemType
+local FLAG_SCROLL = 0x0080 -- item_basic.flags, the same bit the game's own item data uses
+
+-- the client's crystal type: the eight crystals, their clusters and the HQ crystals
+local function crystalId(id)
+    return (id >= 4096 and id <= 4111) or (id >= 4238 and id <= 4245)
+end
+
+-- "carbuncles_crescent" -> "Carbuncles Crescent" (the server keeps names in that form; the apostrophe is not there)
+local function displayName(raw)
+    local text = string.gsub(tostring(raw or ''), '_', ' ')
+    text = string.gsub(text, '(%a)([%w]*)', function(first, rest) return string.upper(first) .. rest end)
+    text = string.gsub(string.gsub(text, '^%s+', ''), '%s+$', '')
+    text = string.gsub(text, '[|%c]', ' ')
+    if #text > X.NAME_MAX then
+        text = string.sub(text, 1, X.NAME_MAX)
+    end
+
+    return text ~= '' and text or '-'
+end
+
+local function itemInfo(id)
+    local lookup = rawget(_G, 'GetItemByID')
+    local ok, item = pcall(function() return lookup and lookup(id) or nil end)
+    if not ok or item == nil then
+        return 'other', '-'
+    end
+
+    local function is(kind)
+        local okType, yes = pcall(function() return item:isType(kind) end)
+        return okType and yes == true
+    end
+
+    local okFlag, flags = pcall(function() return tonumber(item:getFlag()) end)
+    flags = okFlag and flags or 0
+    local scroll = math.floor((flags or 0) / FLAG_SCROLL) % 2 == 1
+    local category = 'material'
+    if is(ITEM_TYPE.WEAPON) then
+        category = 'weapon'
+    elseif is(ITEM_TYPE.ARMOR) then
+        category = 'armor'
+    elseif is(ITEM_TYPE.FURNISHING) or is(ITEM_TYPE.FLOWERPOT) then
+        category = 'furnishing'
+    elseif crystalId(id) then
+        category = 'crystal'
+    elseif is(ITEM_TYPE.USABLE) then
+        category = scroll and 'scroll' or 'usable'
+    elseif scroll then
+        category = 'scroll'
+    end
+
+    local okName, raw = pcall(function() return item:getName() end)
+    return category, displayName(okName and raw or nil)
+end
+
+ops.names = function(player, w, answer)
+    if #w < 4 or #w > 3 + X.MAX_NAMES then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local ids = {}
+    for i = 4, #w do
+        local id = number(w[i], 1, 65534)
+        if id == nil then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        ids[#ids + 1] = id
+    end
+
+    for _, id in ipairs(ids) do
+        local category, name = itemInfo(id)
+        answer.add('nm', id, category, name)
+    end
 end
 
 local function transferred(answer, op, id, r)

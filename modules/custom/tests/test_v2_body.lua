@@ -2,8 +2,7 @@
 -- control and perks asked by name, perks laid over in memory. The real v2/member.lua, v2/body.lua,
 -- squad_recruits.lua and squad_recruit_kit.lua are loaded with stand-ins for the map server: the squad tables in
 -- memory, an owner with char vars and a bot body with jobs, levels, exp and skills.
--- Ends with the design's test for step 3 (section 10): twenty switches Classic <-> New, with a fight in Classic now
--- and then, and exp, a fall and a Raise in New, lose nothing.
+-- Twenty calls through stale settings must preserve experience, including deaths and raises.
 --   luajit test_v2_body.lua <server root>
 local SERVER = assert(arg[1], 'usage: test_v2_body.lua <server root>')
 local passed, failed = 0, 0
@@ -521,51 +520,44 @@ check(dbWrites.levelCap == 1 and dbWrites.skill > 0, 'an older map server (no v2
 V2BodyEngine = function() return 1 end
 serverVars[R.SKILLS_VAR] = nil
 
--- ------------------------------------------------------------ 6. twenty switches lose nothing (design 10, step 3)
--- Each round: switch (everyone home), then a stay. Classic: a fight pays the Trust into the same row (squad.lua).
--- New: the body is built from the row, earns a kill, falls now and then and is raised. Every gain and loss is kept in
--- a ledger; at the end the row must be the ledger, the settings untouched and nothing copied under the character id.
+-- 6. Twenty V2 calls preserve the saved record. Include old XP and exercise a stale addon on every call.
 local function total(level, exp) return level * NEEDED + exp end
 local ledger = total(jobs[7][5].level, jobs[7][5].exp)
 owner.vars['SQUAD_RS_7_5'] = 4
 owner.vars['SQUAD_POS_7'] = 3
 local settingsBefore = {}
 for k, v in pairs(owner.vars) do settingsBefore[k] = v end
-settingsBefore[R.BODY_VAR] = nil
+owner.vars[R.BODY_VAR] = 1
+settingsBefore[R.BODY_VAR] = 1
 e.out = 0
-local switched = 0
 for round = 1, 20 do
     local want = (round % 2 == 1) and 'classic' or 'new'
-    if R.setBodyMode(owner, want) then switched = switched + 1 end
-    if want == 'classic' then
-        if round % 3 == 1 then -- a fight in Classic now and then: the Trust's exp into the row
-            AddSquadExp(7, 5, 400, 75)
-            ledger = ledger + 400
-        end
-    else
-        e.out = 1
-        body.jobs[5] = { level = 20, exp = 0 } -- (whatever the character held: the row decides)
-        R.rebuild(body)
-        check(body.jobs[5].level == jobs[7][5].level, 'round ' .. round .. ': the body is built at the record\'s level')
-        calc(body, mob, {})
-        ledger = ledger + 300
-        if round % 4 == 0 then -- a fall, then a Raise that gives back half
-            local j = jobs[7][5]
-            local lost = math.min(120, j.exp)
-            body.dead, body.vars.expLost = true, 120
-            body.jobs[5] = { level = j.level, exp = 500 }
-            local rr = { fell = { zone = 100, x = 0, z = 0 } }
-            R.chargeFall(body, e, rr)
-            body.dead, body.vars.expLost = false, 0
-            body.jobs[5] = { level = j.level, exp = 560 }
-            R.returnFall(body, e, rr.fell.charge)
-            ledger = ledger - lost + math.min(60, lost)
-        end
-        e.out = 0
+    check(not R.setBodyMode(owner, want) and R.newBodies(owner), 'legacy command cannot change V2 in round ' .. round)
+    if round % 6 == 1 then
+        AddSquadExp(7, 5, 400, 75)
+        ledger = ledger + 400
     end
+    e.out = 1
+    body.jobs[5] = { level = 20, exp = 0 } -- (whatever the character held: the row decides)
+    R.rebuild(body)
+    check(body.jobs[5].level == jobs[7][5].level, 'round ' .. round .. ': the body is built at the record\'s level')
+    calc(body, mob, {})
+    ledger = ledger + 300
+    if round % 4 == 0 then -- a fall, then a Raise that gives back half
+        local j = jobs[7][5]
+        local lost = math.min(120, j.exp)
+        body.dead, body.vars.expLost = true, 120
+        body.jobs[5] = { level = j.level, exp = 500 }
+        local rr = { fell = { zone = 100, x = 0, z = 0 } }
+        R.chargeFall(body, e, rr)
+        body.dead, body.vars.expLost = false, 0
+        body.jobs[5] = { level = j.level, exp = 560 }
+        R.returnFall(body, e, rr.fell.charge)
+        ledger = ledger - lost + math.min(60, lost)
+    end
+    e.out = 0
 end
-check(switched == 20, 'twenty switches, everyone home each time (' .. switched .. ')')
-check(total(jobs[7][5].level, jobs[7][5].exp) == ledger, 'the record is the ledger after twenty switches: ' ..
+check(total(jobs[7][5].level, jobs[7][5].exp) == ledger, 'the record is the ledger after twenty V2 calls: ' ..
     total(jobs[7][5].level, jobs[7][5].exp) .. ' = ' .. ledger)
 check(jobs[7][3].level == 15 and jobs[7][3].exp == 0, 'the support job\'s row is untouched')
 local same = true

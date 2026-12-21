@@ -862,6 +862,12 @@ void CalculateMobStats(CMobEntity* PMob, bool recover)
             PMob->health.maxhp    = (int32)(PMob->health.maxhp * hpMultiplierMob);
         }
 
+        // A reduced HP multiplier can round a fixed HP total to zero, killing Temenos crates on spawn.
+        if (PMob->HPmodifier > 0 && PMob->health.maxhp == 0)
+        {
+            PMob->health.maxhp = 1;
+        }
+
         // MP Calculations
         bool hasMp = false;
 

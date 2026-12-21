@@ -417,7 +417,7 @@ C.sync = function(player)
         end
 
         note(player, string.format('New squad looks (%d): %s.', #fresh, table.concat(names, ', ')))
-        note(player, usesNewBodies(player) and 'Saved for Classic squadmates only. New squadmates cannot wear Cipher looks.' or
+        note(player, usesNewBodies(player) and 'Saved to your collection. V2 squadmates cannot wear Cipher looks.' or
             'Any squad mate can wear them. See !squad cipher.')
     end
 
@@ -460,7 +460,7 @@ C.award = function(player, look, why, tell, unlocks)
                 player:messageSpecial(ID.text.ITEM_OBTAINED, look.item)
             end)
             if usesNewBodies(player) then
-                tell(player, string.format('%s!%s New squadmates cannot wear it. !squad give %d uses it to save the look for Classic squadmates.',
+                tell(player, string.format('%s!%s V2 squadmates cannot wear it. !squad give %d consumes it to save the look in your collection.',
                     itemName(look), reason, look.item))
             else
                 tell(player, string.format('%s!%s Trade it to a Classic squadmate or use !squad give %d to unlock the look.',
@@ -476,7 +476,7 @@ C.award = function(player, look, why, tell, unlocks)
     end
 
     unlock(player:getID(), look.item)
-    tell(player, string.format('%s!%s Your bags are full, so it went straight to your squad. Only Classic squadmates can wear this look.',
+    tell(player, string.format('%s!%s Your bags are full. Saved to your collection. V2 squadmates cannot wear Cipher looks.',
         itemName(look), reason))
     return 'squad'
 end
@@ -711,7 +711,7 @@ C.give = function(player, itemId)
     elseif result == 'given' then
         say(player, string.format('You give the %s to your squad.', itemName(look)))
         if usesNewBodies(player) then
-            say(player, string.format('The %s look is saved for Classic squadmates. New squadmates cannot wear Cipher looks.', look.name))
+            say(player, string.format('The %s look is saved to your collection. V2 squadmates cannot wear Cipher looks.', look.name))
         else
             say(player, unlockedLine(look))
         end

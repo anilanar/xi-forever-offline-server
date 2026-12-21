@@ -39,7 +39,7 @@ BotRename = function(id, name)
     return true, 'renamed'
 end
 local nextId = 16000900
-BotCreate = function(name)
+BotCreateSquad = function(name)
     if BotNameTaken(name) then return 0, 'that name is taken' end
     nextId = nextId + 1
     bots[nextId] = { name = name }
@@ -130,8 +130,9 @@ xi = { recruits = { STATE_PATH = STATE, RENAMES_PATH = RENAMES }, settings = { m
     module = { registerCommand = function() end } }
 local ON, PLANS = true, true
 xi.squad = { MAX_SLOTS = 18, alliancesOn = function() return ON end, plansOn = function() return PLANS end, howNew = function() return 'how' end,
-    plansClassic = function() return 'Plans need New squadmates: how.' end }
+    plansClassic = function() return 'Squadmates V2 is unavailable.' end }
 local function load(rel) return assert(loadfile(ROOT .. '/modules/custom/' .. rel))() end
+load('tests/squad_body_fixture.lua')
 load('lua/squad_recruits.lua')
 load('v2/words.lua')
 for _, file in ipairs({ 'alliance', 'alliance_form', 'alliance_calls', 'alliance_plans', 'alliance_members' }) do load(string.format('lua/%s.lua', file)) end
@@ -401,7 +402,7 @@ local function logIn(zoning)
     for _, t in ipairs(you.timers) do t.fn(you) end
     local n = 0
     for _, line in ipairs(you.told) do
-        n = n + (line == 'Alliances are on, but plans need New squadmates: how.' and 1 or 0)
+        n = n + (line == 'Squadmates V2 is unavailable.' and 1 or 0)
     end
     return n
 end

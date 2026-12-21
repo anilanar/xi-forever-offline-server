@@ -4040,7 +4040,7 @@ function C.check(player, text, tactic)
     elseif name == 'sleepadds' then
         return C.SLEEP_GONE -- (2026-12-16: never a call, with plans or without)
     elseif C.PLANS_ONLY[name] and not plansOn(player) then
-        return string.format('%s is a call of plans (New squadmates and alliances on)', join(toks, ' '))
+        return string.format('%s requires Alliances and plans', join(toks, ' '))
     elseif C.NOT_IN_TACTIC[name] ~= nil then
         return C.NOT_IN_TACTIC[name]
     elseif name == 'kite' and not A.KITING then

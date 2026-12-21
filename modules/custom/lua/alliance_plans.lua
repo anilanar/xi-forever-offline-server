@@ -5359,13 +5359,13 @@ commands.default = function(player, words)
     end
 
     local list = plans.cleanDefaults(plan.defaultCalls)
-    local merged, now = nil, nil
+    local now = nil
     local why = nil
     local numbers = plans.rowNumbers(list)
     if op == 'reset' then
         list = plans.cleanDefaults({})
     elseif op ~= 'show' then
-        why, merged = editCalls(list, op, words, 3, plans.DEFAULT_CALLS, #plans.BASE, function(call, n)
+        why = editCalls(list, op, words, 3, plans.DEFAULT_CALLS, #plans.BASE, function(call, n)
             return plans.defaultProblem(player, call, n, numbers)
         end, numbers)
     end
@@ -5376,6 +5376,21 @@ commands.default = function(player, words)
 
     if why ~= nil then
         plans.no(player, 'default', '-', words[3] or '-', string.format('Not kept: %s.', why))
+        return
+    end
+
+    -- (2026-12-21, the owner: every Add an order and every change in the Defaults said the whole list in chat, 20 lines and more:
+    -- "Jag förstår inte varför vi behöver ett meddelande där alls") an edit says nothing in chat: the menu shows the rows and
+    -- In force. Only what could not be put in force on a member is said; a refusal still is (plans.no above). The list itself:
+    -- !squad plan default
+    if op ~= 'show' then
+        local problems = now ~= nil and string.match(now, ' | (.+)%.$') or nil
+        if problems ~= nil then
+            tell(player, string.sub(string.format('Kept, but not in force on every member: %s.', problems), 1, plans.LINE))
+        end
+
+        plans.sayDefaults(player, plan)
+        plans.ok(player, 'default', #plan.defaultCalls)
         return
     end
 
@@ -5393,22 +5408,8 @@ commands.default = function(player, words)
     end
 
     tell(player, plans.NOTHING_ELSE)
-    if merged ~= nil then
-        tell(player, string.format('%s.', merged))
-    end
-
-    if now ~= nil then
-        tell(player, string.sub(now, 1, plans.LINE))
-    end
-
-    if op == 'show' then
-        tell(player, 'Change them: !squad plan default add <call> | set <n> <call> | remove|up|down <n> | clear | reset (a new plan\'s rows).')
-        tell(player, plans.HAND_ORDERS)
-        return
-    end
-
-    plans.sayDefaults(player, plan)
-    plans.ok(player, 'default', #plan.defaultCalls)
+    tell(player, 'Change them: !squad plan default add <call> | set <n> <call> | remove|up|down <n> | clear | reset (a new plan\'s rows).')
+    tell(player, plans.HAND_ORDERS)
 end
 
 -- (2026-12-16, plans: the release's !squad engage | defend | fighton | follow | idlerest, alliance_calls.lua C.command) the row of
@@ -7742,7 +7743,7 @@ plans.classicNote = function(player)
     end
 
     player:timer(8000, function(p)
-        tell(p, string.format('Alliances are on, but plans need New squadmates: %s.', xi.squad.howNew()))
+        tell(p, xi.squad.plansClassic())
     end)
 end
 

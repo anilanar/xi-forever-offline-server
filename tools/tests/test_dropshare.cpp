@@ -58,8 +58,14 @@ int main()
     const std::vector<std::uint16_t> mixed = { 70, 20, 10 }; // only the 10 is under 15 %
     check(near(share(mixed, 10.0, 2), 100.0 / 190.0) && near(share(mixed, 10.0, 1), 20.0 / 190.0), "only the item under 15 % is boosted");
 
-    const std::vector<std::uint16_t> edge = { 85, 15 }; // exactly 15 %: not under it
-    check(near(share(edge, 10.0, 1), 0.15), "an item at exactly 15 % keeps its weight");
+    // (2026-12-21, Discord Goozmania) Juu Duzu: Light Soleas 85 / Hunter's Longbow 15. Exactly 15 % is rare too.
+    const std::vector<std::uint16_t> edge = { 85, 15 };
+    check(near(share(edge, 1.0, 1), 0.15), "Juu Duzu at 1x: Longbow 15 %");
+    check(near(share(edge, 7.5, 1), 112.5 / 197.5), "Juu Duzu at 7.5x: Longbow 57 %");
+    const std::vector<std::uint16_t> edgeBig = { 850, 150 }; // the same split in per-mille weights
+    check(near(share(edgeBig, 10.0, 1), 1500.0 / 2350.0), "an item at exactly 15 % of a 1000 slot is boosted");
+    const std::vector<std::uint16_t> justOver = { 84, 16 }; // 16 %: still not rare
+    check(near(share(justOver, 10.0, 1), 0.16), "an item at 16 % keeps its weight");
     check(near(share(fafnir, 0.5, 1), 2.5 / 97.5), "below 1 the rare item still gets rarer");
 
     check(dropshare::pick({}, 2.0, 0.3) == -1 && dropshare::pick({ 0, 0 }, 2.0, 0.3) == -1, "nothing to pick");

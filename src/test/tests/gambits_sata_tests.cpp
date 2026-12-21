@@ -674,6 +674,42 @@ TEST_CASE("AttackPauseOver: the swings come back with the weapon skill, and alwa
     CHECK(AttackPauseMs >= 2 * (AnimationMs + gambits::sata::WsLatencyMs) + TickMs);
 }
 
+// ---------------------------------------------------------------- (2026-12-21, Discord Jaymz "SATA WS": SA > TA > auto > WS)
+TEST_CASE("WeaponSkillAwaitOver: asked for is not started; the wait ends when it starts or the effect is gone", "[gambits][sata]")
+{
+    using gambits::sata::WeaponSkillAwaitOver;
+    CHECK_FALSE(WeaponSkillAwaitOver(false, true, false)); // nothing was asked for
+    CHECK_FALSE(WeaponSkillAwaitOver(true, false, true));  // asked for, not started, the effect still on: keep waiting
+    CHECK(WeaponSkillAwaitOver(true, true, true));         // its state is the current one
+    CHECK(WeaponSkillAwaitOver(true, false, false));       // the effect is gone (used or worn off): nothing left to keep
+}
+
+TEST_CASE("AttackPauseOver with the wait: the swings stay off from the request until the weapon skill starts", "[gambits][sata]")
+{
+    using gambits::sata::AttackPauseOver;
+    using gambits::sata::WeaponSkillAwaitOver;
+    // the engine's ticks after the weapon skill was asked for (the follow-up is over, the wait is on)
+    bool waiting = true;
+    // tick 1: the request is reported as used, the state is not there yet
+    waiting = waiting && !WeaponSkillAwaitOver(waiting, false, true);
+    CHECK_FALSE(AttackPauseOver(true, waiting, false)); // before 2026-12-21 the pause ended here and a swing came
+    // tick 2: the weapon skill state is the current one
+    waiting = waiting && !WeaponSkillAwaitOver(waiting, true, true);
+    CHECK(AttackPauseOver(true, waiting, false));
+    // a request that never starts: the limit still ends the pause
+    CHECK(AttackPauseOver(true, true, true));
+}
+
+TEST_CASE("OtherRulesWait: while SA/TA waits for its weapon skill, only weapon skill and support rules act", "[gambits][sata]")
+{
+    using gambits::sata::OtherRulesWait;
+    CHECK(OtherRulesWait(true, true, false, false));        // a ranged attack row (Discord Jaymz "/ra gambit steps on ws gambit")
+    CHECK_FALSE(OtherRulesWait(true, true, false, true));   // the weapon skill row itself
+    CHECK_FALSE(OtherRulesWait(true, true, true, false));   // a cure or another support rule
+    CHECK_FALSE(OtherRulesWait(false, true, false, false)); // nothing pending: every rule as before
+    CHECK_FALSE(OtherRulesWait(true, false, false, false)); // the effect is gone: every rule as before
+}
+
 // ---------------------------------------------------------------- (2026-12-14, Discord Jaymz) weapon skills by rules
 TEST_CASE("RuleCloseWaits: the close waits for the ability its rule asked for, while there is time", "[gambits][sata]")
 {

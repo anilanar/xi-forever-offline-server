@@ -811,6 +811,7 @@ private:
     // (2026-12-08) the other of the two was tried for this weapon skill; the normal attacks are paused (what they were
     // before, and the latest moment they come back)
     bool              m_sataStackTried{ false };
+    bool              m_sataAwaitWs{ false }; // (2026-12-21) its weapon skill was asked for and has not been seen starting yet
     bool              m_sataPaused{ false };
     bool              m_sataPausedWas{ true };
     timer::time_point m_sataPauseUntil{};

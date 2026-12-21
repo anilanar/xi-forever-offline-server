@@ -62,7 +62,7 @@ BotLogout = function(id) online[id] = nil end
 BotLogin = function(id) logins[#logins + 1] = id; return true end -- (stays offline in the stand-in: the pass is what is tested)
 BotJoinParty = function() return true end
 BotPlace = function() return true end
-BotCreate = function() return 0, 'not in this test' end
+BotCreateSquad = function() return 0, 'not in this test' end
 GetCharVar = function(id, k) return (vars[id] or {})[k] or 0 end
 SetCharVar = function(id, k, v) vars[id] = vars[id] or {}; vars[id][k] = (v ~= 0) and v or nil end
 local serverVars = {}
@@ -121,6 +121,7 @@ end
 
 xi = { recruits = { STATE_PATH = STATE, RENAMES_PATH = RENAMES }, squad = { MAX_SLOTS = 18 }, settings = { main = { SQUAD_BODIES = 2 } } }
 xi.v2 = { pace = { beside = function() return 1, 0, 1 end } } -- (custom/v2/pace.lua: a free place beside its owner)
+dofile(SERVER .. '/modules/custom/tests/squad_body_fixture.lua')
 dofile(SERVER .. '/modules/custom/lua/squad_recruits.lua')
 local R = xi.recruits
 local BORN = require('modules/custom/lua/bots_born')
@@ -181,8 +182,8 @@ pass()
 check(bots[16000101].name == 'Mira' and st[16000101].name == 'Mira', 'free: Miraa is Mira again: ' .. tostring(bots[16000101].name))
 check(logins[#logins] == 16000101, '... renamed just before its log in')
 check(toldText(p) == '[Recruit] Mira has its own name again (it was Miraa).', 'told: ' .. toldText(p))
-local saved = slurp(STATE) or ''
-check(has(saved, 'Mira') and not has(saved, 'Miraa'), '... and the state file has the new name')
+local saved = GetSquadBodies()[16000101]
+check(saved and saved.name == 'Mira', '... and the saved ownership row has the new name')
 local tried = #triedIds
 pass()
 check(#p.told == 1 and #triedIds == tried, 'a second pass does nothing and says nothing')
@@ -299,23 +300,25 @@ st[16000109].out = 1
 pass()
 check(bots[16000109].name == 'Kuyin', 'called again: Kuyin before its log in')
 
--- 7. Squadmates on Classic or 0: nothing (as v0.4.29)
+-- 7. Old launcher settings no longer block V2 name recovery.
 mates[10] = { charid = 22, slot = 10, name = 'Tenzen' }
 character(16000110, 'Tenzena', 22, 10, 'Tenzen')
 before = #triedIds
 clear(p)
 for _, setting in ipairs({ 1, 0 }) do
     xi.settings.main.SQUAD_BODIES = setting
-    st[16000110].out = 1 -- (called; on Classic it stays home at its next look)
+    st[16000110].out = 1
     pass()
+    check(bots[16000110].name == 'Tenzen', 'name recovery under setting ' .. setting)
 end
-check(bots[16000110].name == 'Tenzena' and #triedIds == before and #p.told == 0, 'Classic and 0: nothing renamed, nothing said')
+local tries = 0
+for i = before + 1, #triedIds do
+    if triedIds[i] == 16000110 then tries = tries + 1 end
+end
+check(tries == 1, 'the name is recovered once: ' .. tries)
 R.conversionCheck(p)
-check(has(toldText(p), 'Tenzen: has its character already.'), 'Classic and 0: the check says what v0.4.29 said: ' .. toldText(p))
+check(has(toldText(p), 'Tenzen: has its character already.'), 'the preview sees the recovered name: ' .. toldText(p))
 xi.settings.main.SQUAD_BODIES = 2
-st[16000110].out = 1
-pass()
-check(bots[16000110].name == 'Tenzen', 'back on New, called: Tenzen at its next log in')
 
 -- 8. a squad mate renamed on purpose to "Mikaa" whose character is "Mikaa": its own name, nothing to put right
 mates[11] = { charid = 22, slot = 11, name = 'Mikaa' }

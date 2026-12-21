@@ -726,7 +726,7 @@ function entry.cosmoFor(player, member)
 
     -- its own wait since its last Limbus entry, and the price, as Sagheera reckons them for a player
     local mauve = member:hasKeyItem(xi.keyItem.RHAPSODY_IN_MAUVE)
-    local wait  = mauve and 3600 or math.floor((xi.settings.main.COSMO_CLEANSE_WAIT_HOURS or 20) * 3600)
+    local wait  = mauve and 3600 or math.floor(((xi.questWaits and xi.questWaits.cosmoCleanseHours and xi.questWaits.cosmoCleanseHours()) or xi.settings.main.COSMO_CLEANSE_WAIT_HOURS or 20) * 3600)
     local last  = member:getCharVar('Cosmo_Cleanse_TIME')
     local left  = last ~= 0 and last + wait - GetSystemTime() or 0
     if left > 0 then

@@ -612,14 +612,42 @@ check(serverVars['[PitLadder]LastStep'] == start and serverVars['[PitLadder]Week
 local steps = 0
 local baseStep = xi.pankration.ladderStep
 xi.pankration.ladderStep = function(index) if index <= 4 then steps = steps + 1 end; return false end
-now = start + 5 * xi.pankration.LADDER_STEP_SECONDS + 30
+local STEP = xi.pankration.LADDER_STEP_SECONDS
+now = start + 5 * STEP + 30
 xi.pankration.ladderTick()
-check(steps == 20 and serverVars['[PitLadder]LastStep'] == now, 'steps missed while away are caught up (5 per ladder)')
+check(steps == 1 and serverVars['[PitLadder]LastStep'] == start, 'one ladder a tick: a day away never holds up the server')
+for _ = 2, 6 do xi.pankration.ladderTick() end
+check(steps == 4 and serverVars['[PitLadder]LastStep'] == start + STEP, 'the time is kept after each step (four ladders, the special one, the champion)')
+-- (the server stops here: the next start goes on, it doesn't begin again)
+for _ = 1, 3 do xi.pankration.ladderTick() end
+xi.pankration.ladderPart = 0
+for _ = 1, 100 do xi.pankration.ladderTick() end
+check(steps == 20 + 3 and serverVars['[PitLadder]LastStep'] == start + 5 * STEP, 'steps missed while away are caught up (5 per ladder), and a stop halfway only plays that step again')
 steps = 0
 now = now + 365 * 86400
-xi.pankration.ladderTick()
+for _ = 1, 6 * xi.pankration.LADDER_CATCH_UP + 50 do xi.pankration.ladderTick() end
 check(steps == 4 * xi.pankration.LADDER_CATCH_UP, 'at most a day of them')
+-- A ladder that fails is passed over: the others go on and the weekly reset still runs.
+xi.pankration.ladderStep = function(index) if index == 1 then error('a fault') end; steps = steps + 1; return false end
+steps = 0
+local realPrint = print
+print = function() end
+now = now + STEP
+serverVars['[PitLadder]Week'] = nil
+for _ = 1, 6 do xi.pankration.ladderTick() end
+print = realPrint
+check(steps >= 3 and serverVars['[PitLadder]LastStep'] == now and serverVars['[PitLadder]Week'] == xi.pankration.weekOf(now), 'a fault on one ladder stops neither the others nor the week')
 xi.pankration.ladderStep = baseStep
+
+-- A match writes one variable for each monster, not the whole monster.
+local recordRow = ranks(2)
+varWrites = 0
+nextRandom = { 6, 1, 100 }
+local winsBefore = xi.pankration.ladderMonster(2, recordRow[5]).wins
+xi.pankration.ladderStep(2, now)
+check(varWrites == 2, 'a match between two bots writes only their two records (' .. varWrites .. ')')
+xi.pankration.ladderCache = {}
+check(xi.pankration.ladderMonster(2, recordRow[5]).wins == winsBefore + 1, 'and the win is read back from its variables')
 
 -- Weekly standings: you're Novice rank 3; online you're paid at once, offline when you next look.
 serverVars['[PitLadder]Week'] = xi.pankration.weekOf(now) - 1

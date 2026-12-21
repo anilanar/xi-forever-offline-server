@@ -45,11 +45,15 @@ entity.onMobFight = function(mob, target)
 
     local drewIn = false
     for _, member in ipairs(allianceTarget:getAlliance()) do
-        local randomPos = drawInPositions[math.randomInt(1, #drawInPositions)]
-        randomPos.rot = member:getRotPos()
+        -- The alliance can include players who are zoning or have already warped away.
+        local zone = member:getZone()
+        if zone and zone:getID() == mob:getZoneID() then
+            local randomPos = drawInPositions[math.randomInt(1, #drawInPositions)]
+            randomPos.rot = member:getRotPos()
 
-        if utils.drawIn(member, { conditions = { member:getZPos() < 290 }, position = randomPos }) then
-            drewIn = true
+            if utils.drawIn(member, { conditions = { member:getZPos() < 290 }, position = randomPos }) then
+                drewIn = true
+            end
         end
     end
 

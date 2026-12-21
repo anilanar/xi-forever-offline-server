@@ -179,8 +179,8 @@ if type(M.reapplyBodies) == 'function' then
     handled = M.reapplyBodies(player, '3')
     check(handled == false, 'P2: a trust slot goes on to the trust re-call (not handled here)')
     handled, n = M.reapplyBodies(player, nil)
-    check(handled == false and n == 2 and body.vars.GAMBIT_REBUILD == 2 and otherBody.vars.GAMBIT_REBUILD == 1,
-        'P2: Apply now for all rebuilds every mate-body, then the trusts go on as before')
+    check(handled == true and n == 2 and body.vars.GAMBIT_REBUILD == 2 and otherBody.vars.GAMBIT_REBUILD == 1,
+        'P2: Apply all rebuilds every V2 card without a second pass through Trust handling')
     check(bot.vars.GAMBIT_REBUILD == nil, 'P2: an invited bot (no card) is not a mate-body')
     check(M.reapplyBodies(player, '99') == false and M.reapplyBodies(player, '9') == false, 'P2: "me" and an empty slot: not handled')
     check(xi.squad.botAway(player, '1', 'reapply') == true and body.vars.GAMBIT_REBUILD == 3, 'P2: squad.lua\'s hook takes the mate-body slot')

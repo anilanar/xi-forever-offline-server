@@ -518,7 +518,7 @@ xi.v2 = xi.v2 or {}
 xi.v2.pace = { beside = function(bot, leader) local pos = leader:getPos() return pos.x + 1, pos.y, pos.z + 1 end }
 xi.squad = rawget(xi, 'squad') or {}
 xi.squad.alliancesOn = function() return true end -- (2026-12-14: alliances switched on, squad.lua's switch)
-xi.squad.howNew = function() return 'set Squadmates to New in the launcher (Rules > Squad), then PLAY' end
+xi.squad.howNew = function() return 'update your launcher and server together, then PLAY' end
 xi.squad.plansClassic = function() return 'Plans need New squadmates.' end
 dofile(root .. '/modules/custom/lua/alliance.lua')
 local A = xi.alliance
@@ -694,7 +694,7 @@ check(told(me):find('Items wait in the treasure pool', 1, true) ~= nil and F.run
 me.pool = {}
 me.trusts = 1
 F.command(me, { 'form' })
-check(told(me):find('Classic squadmate is out', 1, true) ~= nil and F.runs[me.id] == nil, 'form is refused while a Trust is out')
+check(told(me):find('A Trust is out', 1, true) ~= nil and F.runs[me.id] == nil, 'form is refused while a Trust is out')
 me.trusts = 0
 me.effects[xi.effect.LEVEL_SYNC] = true
 F.command(me, { 'form' })
@@ -734,7 +734,7 @@ local controller = A.controllerOf(yotri)
 check(controller ~= nil and controller:getID() == me.id, 'a bot in party 3 follows the player in party 1')
 check(F.keepsLead(mira, me) == true and F.keepsLead(dax, me) == true, 'the leader of party 2 does not hand the lead to the player')
 check(F.staysDown(dax, me) == true, 'in the alliance a fallen member does not go home by itself')
-check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('Classic squadmate and cannot join an alliance. For New squadmates: set Squadmates to New', 1, true) ~= nil,
+check(F.refuseClassic(me, { name = 'Old' }) == true and told(me):find('cannot join an alliance until V2 is available. Please update your launcher and server together', 1, true) ~= nil,
     'a Classic squadmate is refused while the alliance stands, and how to get New ones is said')
 -- (2026-12-17, server run) a Classic squad's New characters stay home: not found by name, not offered to the line-up
 do
@@ -743,7 +743,7 @@ do
     recruits[id] = { owner = pid, name = 'Homebody', mn = 'Homebody', mate = 0 }
     xi.recruits.newBodies = function() return false end
     local who, why = F.find(me, 'homebody')
-    check(who == nil and why == 'Homebody is a New squadmate and stays home in a Classic squad. For New squadmates: ' .. xi.squad.howNew() .. '.', 'Classic: the New character is not found, and how to get New ones is said: ' .. tostring(why))
+    check(who == nil and why == 'Homebody stays home because V2 is unavailable. Please ' .. xi.squad.howNew() .. '.', 'Classic: the New character is not found, and how to get New ones is said: ' .. tostring(why))
     check(F.staysHome(me, id) and not F.staysHome(me, oriel.id), 'one that is here with the player is here')
     xi.recruits.newBodies = function() return true end
     who = F.find(me, 'homebody')
@@ -1910,7 +1910,7 @@ do
     check(listed:find('Rblm', 1, true) == nil and listed:find('Rwhmb', 1, true) == nil, 'Classic: the New characters at home are not offered: ' .. listed)
     F.command(rally, { 'fill' })
     local classicFill = told(rally)
-    check(classicFill:find('Rblm', 1, true) == nil and classicFill:find('For New squadmates: set Squadmates to New in the launcher', 1, true) ~= nil and homeOut() == 0,
+    check(classicFill:find('Rblm', 1, true) == nil and classicFill:find('V2 is unavailable. Please update your launcher and server together', 1, true) ~= nil and homeOut() == 0,
         'Classic: fill leaves them home and says how to get New squadmates: ' .. classicFill)
     A.records[rally.id], F.filled[rally.id] = nil, nil
     xi.recruits.newBodies, xi.recruits.comesNew = was, comesWas
@@ -1927,7 +1927,7 @@ check(offer:find('pt1, tanks and melee (6): Rally, Rpld PLD, Rwhm WHM, Rrdm RDM,
 check(offer:find('pt2, mages (5): Rwhmb WHM, Rbrd BRD, Rblm BLM, Matea BLM, Rnin NIN', 1, true) ~= nil, 'and party 2: its healer, its Bard, the mages, then who was left')
 check(offer:find('tanks: Rpld (main). sleepers: Rrdm, Rbrd, Rblm, Matea, Rwhm, Rwhmb. stunners: Rblm, Matea.', 1, true) ~= nil,
     'and the roles it will have with nothing set (a member that is not out: by its job and level)')
-check(offer:find('Left at home: 1 Classic squadmate. For New squadmates: set Squadmates to New in the launcher', 1, true) ~= nil and offer:find('Change it: !squad alliance move <name> pt2', 1, true) ~= nil and
+check(offer:find('Left at home: 1 squadmate. V2 is unavailable. Please update your launcher and server together', 1, true) ~= nil and offer:find('Change it: !squad alliance move <name> pt2', 1, true) ~= nil and
     offer:find('form calls exactly this line-up', 1, true) ~= nil, 'and who was left out and why, how to change it, and that form calls exactly this')
 check(F.fillState(rally) == 'f', 'the line-up is as the fill left it')
 F.command(rally, { 'fill' })
