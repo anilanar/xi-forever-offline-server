@@ -1,8 +1,26 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.5.3** (commit `ee74f3e`, the version the launcher installed; merged 2026-12-20)
+This branch is upstream XI: Forever Offline server **v0.5.5** (commit `a00df4c`, the version the launcher installed; merged 2026-12-21)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## v0.5.5 merge (2026-12-21): no conflicts, all of Anil's changes kept
+
+Upstream v0.5.4 (`9c0c385`) and v0.5.5 (`a00df4c`) merged. No file is changed by both sides, so every Anil file is
+as it was. The launcher overwrote 17 of them on the PC (`.gitignore`, `bots.lua`, `bots_craft/dialogue/gear/growth/
+live_keep/senses/sleep.lua`, `bots_hunt.lua` and its parts `camps/fight/parties/pull/think`, `crowds_chat.lua`,
+`squad_rulesets.lua`); they were copied back from this branch (old PC copies in `backups\server-update-v0.5.5`).
+
+- Squads V2 only: upstream retired Classic (Trust) squads and now creates a mate's V2 character and its ownership row
+  together on the first call. Anil's mates already are V2 characters (16002000-16002004, rows in `squad_body`), so
+  nothing changes for them; `squad_rulesets_data.lua` and the gambit sets are untouched.
+  `settings/default/main.lua` now has `ENABLE_TRUST_CASTING = 0` (regular Trusts off); the PC's own
+  `settings/main.lua` is launcher-written and still says 1.
+- `addons/trackid/data` regenerated: mob IDs had moved in 9 zones with the v0.5.3 zone data (v0.5.5 changes no zone
+  data). Copy the folder to `Ashita\addons\trackid\data` (done on the PC 2026-12-21). `bots_nm_data.lua` still
+  matches the zone data (same NMs and IDs).
+- Known: `tests/test_v2_boundaries.lua` flags `bots_coach.lua` for naming `xi.squad.lineTaken` (bot code should ask
+  `xi.v2.party`). It did before this merge too; left as it is.
 
 ## v0.5.3 merge (2026-12-20): upstream's new bot hunting, Anil's extras on top
 
@@ -119,7 +137,7 @@ branch, so the script has to run again after each launcher update.
 
 ## After an upstream server update
 
-1. Update the server with the launcher as usual (it overwrites `bots_hunt.lua`, `bots_craft.lua`, `squad_rulesets.lua`).
+1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, listed above).
 2. Bring this branch up to date with upstream:
    ```
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
