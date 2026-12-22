@@ -95,6 +95,20 @@ function T.busy(id)
     return offers[id] ~= nil or deals[id] ~= nil or botJobs[id] ~= nil
 end
 
+-- (2026-12-21, Minx: "why are our own squadmates now charging for teleports?") a squadmate or recruit has an owner:
+-- it is somebody's party member, not a white mage for hire, so it never answers a teleport shout
+local function owned(id)
+    local R = rawget(xi, 'recruits')
+    if type(R) == 'table' and type(R.ownerOf) == 'function' then
+        local ok, owner = pcall(R.ownerOf, id)
+        if ok and owner ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
 local function idle(bot)
     if not bot or bot:isDead() or bot:isEngaged() or bot:getPartySize() > 1 then
         return false
@@ -199,7 +213,7 @@ end
 local function startCustomer(zoneId)
     local candidates = {}
     for id, row in pairs(BotList()) do
-        if row.online and row.zone == zoneId then
+        if row.online and row.zone == zoneId and not owned(id) then
             local b = botEntity(id)
             -- (a white mage who can teleport herself doesn't shout for one)
             if b and idle(b) and b:getZoneID() == zoneId and not (b:getMainJob() == WHM and b:getMainLvl() >= 36) then
@@ -308,7 +322,7 @@ end
 local function whiteMages(d, zoneId)
     local same, other = {}, {}
     for id, row in pairs(BotList()) do
-        if row.online then
+        if row.online and not owned(id) then
             local b = botEntity(id)
             if b and b:getMainJob() == WHM and b:getMainLvl() >= d.lvl and idle(b) and botKnows(b, d) then
                 if b:getZoneID() == zoneId then

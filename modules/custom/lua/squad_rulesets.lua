@@ -148,7 +148,7 @@ R.PET_JUG_NAMES = { 'COURIER_CARRIE', 'HARE_FAMILIAR', 'SHEEP_FAMILIAR', 'CRAB_F
                     'LIZARD_FAMILIAR', 'MAYFLY_FAMILIAR', 'EFT_FAMILIAR', 'BEETLE_FAMILIAR', 'ANTLION_FAMILIAR', 'MITE_FAMILIAR', 'KEENEARED_STEFFI',
                     'LULLABY_MELODIA', 'FLOWERPOT_BEN', 'SABER_SIRAVARDE', 'SHELLBUSTER_OROB', 'COLDBLOOD_COMO', 'VORACIOUS_AUDREY', 'AMBUSHER_ALLIE',
                     'PANZER_GALAHAD', 'LIFEDRINKER_LARS', 'CHOPSUEY_CHUCKY', 'AMIGO_SABOTENDER' } -- (pets_data.lua D.jugList, the same order)
-R.PET_AVATAR_NAMES = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR' } -- (squad_summoner.lua S.AVATARS)
+R.PET_AVATAR_NAMES = { 'CARBUNCLE', 'IFRIT', 'TITAN', 'LEVIATHAN', 'GARUDA', 'SHIVA', 'RAMUH', 'FENRIR', 'DIABOLOS' } -- (squad_summoner.lua S.ORDER)
 R.PET_MANEUVER_NAMES = { 'FIRE', 'ICE', 'WIND', 'EARTH', 'THUNDER', 'WATER', 'LIGHT', 'DARK' }           -- (squad_puppet.lua PU.ELEMENTS)
 R.PET_AVATAR_BASE = 100
 R.PET_WHICH_STEP = 16
@@ -2739,6 +2739,8 @@ function R.unusableReason(rule, m)
         local need = math.max(entry[3] or 1, (S and S.LEVEL and S.LEVEL[entry[1]]) or 1)
         if m.level < need then
             return string.format('%s needs level %d', name, need)
+        elseif S and S.merited and entry.merit and not S.merited(name, nil, m.owner, m.owner) then
+            return string.format('%s needs its merit', name)
         end
     elseif kind == 'pet' then
         -- (Gambits-only plan, phase 2c) its main job has that pet command, and the map server runs pet rows

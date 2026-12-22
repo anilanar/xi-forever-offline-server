@@ -172,6 +172,15 @@ for kind, sets in pairs({ party = data.sets, alliance = data.alliance }) do
         check(not acts(dispel, { enemy = { dispellable = true, immune = { DISPEL = true } } }), string.format('%s: ... not on an immune one', kind))
     end
 
+    for family, status in pairs({ SLOW = 'SLOW', PARALYZE = 'PARALYSIS' }) do
+        local _, spell = place(sets.RDM, 'family', family)
+        local label = string.format('%s: Red Mage %s', kind, family)
+        check(acts(spell, { enemy = {} }), label .. ' on a susceptible enemy')
+        check(not acts(spell, { enemy = { immune = { [family] = true } } }), label .. ' skips an immune enemy')
+        check(not acts(spell, { enemy = { status = { [status] = true } } }), label .. ' skips an active effect')
+        check(acts(spell, { enemy = { immune = { SILENCE = true } } }), label .. ' ignores unrelated immunity')
+    end
+
     local barrageAt, barrage = place(sets.RNG, 'ja', 'BARRAGE')
     check(barrageAt ~= nil, string.format('%s: the Ranger has a Barrage row', kind))
     if barrageAt then

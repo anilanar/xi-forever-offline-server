@@ -140,6 +140,49 @@ do
     package.loaded['modules/custom/lua/core_spell_data'] = nil
 end
 
+section('Profile sheet: a called Corsair learns its rolls from dice')
+do
+    local oldJob, oldParty, oldLogic = xi.job, package.loaded['modules/custom/lua/bots_party'], SQ_LOGIC
+    local COR, ja = 17, xi.jobAbility
+    xi.job = { COR = COR, WAR = WAR }
+    package.loaded['modules/custom/lua/core_spell_data'] = dofile(LUA .. '/core_spell_data.lua')
+    local on = true
+    package.loaded['modules/custom/lua/bots_party'] = {
+        scrollsOn = function(bot) return bot == nil and on end,
+        rolls = function() return {
+            { ability = ja.NINJA_ROLL, die = 5489, lvl = 8 },
+            { ability = ja.CHAOS_ROLL, die = 5484, lvl = 14 },
+        } end,
+    }
+    local c = character(BODY_ID, 'Mira')
+    local main, sub, level = COR, WAR, 10
+    function c:getMainJob() return main end
+    function c:getSubJob() return sub end
+    function c:getSubLvl() return level end
+    local learned = { [ja.NINJA_ROLL] = true }
+    function c:hasLearnedAbility(id) return learned[id] == true end
+    local function sheet() return run(world({ c }), 'sheet', '1') end
+    local t = sheet()
+    check(has(t, 'squadsheet:ability|ninja_roll|8') and not has(t, 'lockedroll|ninja_roll|'), 'learned roll is available')
+    check(has(t, 'squadsheet:ability|phantom_roll|5') and has(t, 'squadsheet:ability|double_up|5'), 'ordinary abilities need no die')
+    check(has(t, 'squadsheet:lockedroll|chaos_roll|14|dark_knight_die') and not has(t, 'ability|chaos_roll|'), 'missing roll shows its die only')
+    learned[ja.CHAOS_ROLL] = true
+    t = sheet()
+    check(has(t, 'ability|chaos_roll|14') and not has(t, 'lockedroll|chaos_roll|'), 'after learning, the next sheet lists the roll once')
+    learned[ja.CHAOS_ROLL] = nil
+    main, sub = WAR, COR
+    check(not has(sheet(), '|chaos_roll|'), 'a roll above the support level is absent')
+    level = 14
+    check(has(sheet(), 'lockedroll|chaos_roll|14|dark_knight_die'), 'support job at the required level needs the same die')
+    SQ_LOGIC = { mayUse = function(_, id) return id ~= ja.CHAOS_ROLL end }
+    check(not has(sheet(), '|chaos_roll|'), 'a blocked roll appears in neither list')
+    SQ_LOGIC = oldLogic
+    on = false
+    check(has(sheet(), 'ability|chaos_roll|14'), 'automatic rolls are available with the world switch off')
+    xi.job, package.loaded['modules/custom/lua/bots_party'] = oldJob, oldParty
+    package.loaded['modules/custom/lua/core_spell_data'] = nil
+end
+
 section('Camp puller (bug 4): a mate\'s body is listed once, and !squad pull <slot> works')
 do
     local p = world({ character(BODY_ID, 'Mira'), character(OTHER_BOT, 'Zed') })

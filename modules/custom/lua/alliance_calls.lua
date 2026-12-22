@@ -3704,6 +3704,27 @@ CALL.release = function(ctx)
     -- (round 7) "release all yes" in a formed alliance: every fallen member of the player's own goes to its Home Point and
     -- comes back to the player (alliance_form.lua F.releaseFallen), for when raising them one by one is hopeless
     local everyone = (args[1] == 'all' and #args <= 2) or (ctx.who ~= nil and #ctx.who == 1 and ctx.who[1].all == true)
+    -- (2026-12-21, Discord tealeah) with nobody of them down, "release" is for the avatars of the living Summoners it reaches
+    if formed and not yes and args[#args] ~= 'yes' and (everyone or ctx.who ~= nil) then
+        local okP, pets = pcall(require, 'modules/custom/lua/bots_pets')
+        local list, down = everyone and ctx.all or reach(ctx, 'all'), false
+        for _, member in ipairs(list) do
+            down = down or member:isDead()
+        end
+
+        local freed = {}
+        for _, member in ipairs((not down and okP and type(pets) == 'table' and type(pets.orderRelease) == 'function') and list or {}) do
+            local okR, gone = pcall(pets.orderRelease, member, nil)
+            if okR and gone == true then
+                freed[#freed + 1] = member
+            end
+        end
+
+        if #freed > 0 then
+            return reply(ctx, freed, 'ok, no avatar for a minute')
+        end
+    end
+
     if formed and everyone and type(A.form) == 'table' and type(A.form.releaseFallen) == 'function' then
         local sure = args[#args] == 'yes'
         local dead, inside = 0, 0

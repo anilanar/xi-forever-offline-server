@@ -105,6 +105,7 @@ local function bot(opts)
         spawned[#spawned + 1] = name
         self.pet = { name = name or tostring(petId), hpp = 100, target = nil }
         function self.pet:getName() return self.name end
+        function self.pet:getID() return 900 end
         function self.pet:isAlive() return self.hpp > 0 end
         function self.pet:getHPP() return self.hpp end
         function self.pet:getMaxHP() return 1000 end
@@ -193,26 +194,8 @@ do
     Pets.idle(b4, { smnFightAt = clock - 30 })
     check(b4.pet == nil, 'A: ... released with MP under half')
 
-    -- (v0.4.22, D10) resting with an avatar out: it stays up above the line of its "Between pulls" choice
-    check(Pets.keepsAvatarUp(b4) == false, 'A rest: no avatar out: it may sit as before')
-    b4:spawnPet(xi.petId.GARUDA)
-    b4.mp = math.floor(b4.maxMp * 0.6)
-    check(Pets.keepsAvatarUp(b4) == true, 'A rest: "when MP is low" with 60 % MP: stays up, avatar kept')
-    b4.mp = math.floor(b4.maxMp * 0.4)
-    check(Pets.keepsAvatarUp(b4) == false, 'A rest: ... under 50 %: it sits (and lets the avatar go)')
-    owner.cv[S.settingsVar(CARD)] = S.packSettings({ between = 0 })
-    b4.mp = math.floor(b4.maxMp * 0.3)
-    check(Pets.keepsAvatarUp(b4) == true, 'A rest: "keep it" with 30 % MP: stays up')
-    b4.mp = math.floor(b4.maxMp * 0.2)
-    check(Pets.keepsAvatarUp(b4) == false, 'A rest: ... under 25 %: it sits')
-    owner.cv[S.settingsVar(CARD)] = S.packSettings({ between = 1 })
-    b4.mp = b4.maxMp - 1
-    check(Pets.keepsAvatarUp(b4) == false, 'A rest: "release" with any MP missing: it sits, as before')
-    owner.cv[S.settingsVar(CARD)] = S.packSettings({ between = 2 })
-    b4.vars.SQUAD_PET_RULES = 3
-    b4.mp = math.floor(b4.maxMp * 0.3)
-    check(Pets.keepsAvatarUp(b4) == true, 'A rest: pets by rules: the 25 % line, whatever Between pulls says')
-    b4.vars.SQUAD_PET_RULES = nil
+    -- (2026-12-21) no resting line of a Summoner's own any more: test_bots_rest_first.lua
+    check(Pets.keepsAvatarUp == nil, 'A rest: "Rest between fights" alone decides')
     b4.pet = nil
     owner.cv[S.settingsVar(CARD)] = nil
     owner.cv[S.choiceVar(CARD)] = nil

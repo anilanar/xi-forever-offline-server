@@ -187,6 +187,12 @@ local function checkCosmeticFor(player, npc)
     end
 end
 
+-- (2026-12-21) the launcher's RULES > Comforts "Blue caskets hold everyday items" (main.BLUE_CASKET_ITEMS, off = the era)
+local function blueEveryday()
+    local main = xi.settings and xi.settings.main
+    return main ~= nil and (tonumber(main.BLUE_CASKET_ITEMS) or 0) == 1
+end
+
 local function tweakNewCaskets(player, zone, since)
     for _, npc in ipairs(zone:queryEntitiesByName('Treasure_Casket')) do
         if
@@ -211,8 +217,12 @@ local function tweakNewCaskets(player, zone, since)
                 -- and armour for a Randomized character too: they are already a random pick at the monster's level.
                 -- Only blue caskets swap their items for the area's (randomized() below).
                 fillChest(npc, rollItems(poolFor(loot.brown, level), BROWN_COUNTS), rollGil(level, BROWN_GIL))
-            else
+            elseif blueEveryday() then
                 fillChest(npc, randomized(player, rollItems(poolFor(loot.blue, level), BLUE_COUNTS)), rollGil(level, BLUE_GIL))
+            else
+                -- (2026-12-21, Xombie; Hurami: yes) "Blue caskets hold everyday items" off = the era: the game's own
+                -- temporary items of the area stay in it; only the gil is added
+                npc:setLocalVar('[caskets]GIL', rollGil(level, BLUE_GIL))
             end
         end
     end

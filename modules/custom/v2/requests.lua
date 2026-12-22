@@ -43,11 +43,19 @@ end
 
 -- a monster by its id, also in an instance (GetMobByID finds none there without it)
 function Q.mob(bot, id)
+    -- A Sleep order can name a charmed PC. Let the request runner look that ID up in the party again.
+    -- GetMobByID in an instance only uses the low 12 bits and could otherwise find an unrelated monster.
+    local member = GetPlayerByID(id)
+    if member ~= nil and member:getObjType() == xi.objType.PC then
+        return nil
+    end
+
     local ok, instance = pcall(function()
         return bot:getInstance()
     end)
 
-    return GetMobByID(id, ok and instance or nil)
+    local mob = GetMobByID(id, ok and instance or nil)
+    return mob ~= nil and mob:getID() == id and mob or nil
 end
 
 -- its own rules wait from now on

@@ -1526,10 +1526,33 @@ local function syncRecord(bot, owner, e, cache, why)
     end
 
     if not mate then
-        -- its squad mate was deleted: there is no record any more, so it is a plain recruit from here on
-        e.mate, e.snap = 0, ''
-        if owner and (e.rec or 0) ~= 1 then -- (a recruited bot player is freed at the next pass: step)
-            tell(owner, string.format('%s has no squad mate any more (it was deleted): it stays your recruit.', e.name))
+        if (e.rec or 0) == 1 then
+            -- a recruited bot player whose card was deleted: freed at the next pass (step)
+            e.mate, e.snap = 0, ''
+            return true
+        end
+
+        -- (2026-12-21, Discord redhairss "Squadmates deleted in the launcher come back in game"; Hurami: fix it) its squad
+        -- mate was deleted (the launcher's Delete, !squad delete): the character is set aside as !recruit release does,
+        -- never called again and given no new card. Before, it stayed a recruit and the next pass gave it a card again,
+        -- so the deleted mate came back. e.mate stays: R.leftOver sees the missing row and frees the name (#185).
+        e.off, e.out = 1, 0
+        if bot and why ~= 'leave' then
+            pcall(unborrow, bot, e)
+            local okL, leader = pcall(function() return bot:getPartyLeader() end)
+            local okE, engaged = pcall(function() return bot:isEngaged() end)
+            if okL and leader ~= nil and not (okE and engaged) and type(BotLeaveParty) == 'function' then
+                run[bot:getID()] = { leftAt = os.time() }
+                pcall(BotLeaveParty, bot:getID())
+            end
+        end
+
+        if bot and R.kit and R.kit.leave then
+            pcall(R.kit.leave, bot:getID(), bot, nil, e) -- (issued gear and supplies back; no owner: there is no card for its settings)
+        end
+
+        if owner then
+            tell(owner, string.format('%s\'s card was deleted, so it has left your squad for good.', e.name))
         end
 
         return true
@@ -2643,6 +2666,7 @@ local function step(id, e, list, t, cache)
     end
 
     if together then
+        r.loginRank = nil
         if (e.mate or 0) ~= 0 and e.built == 1 then
             chatOwners[e.owner] = true
         end
@@ -2842,6 +2866,33 @@ local function zoneWatch()
 end
 R.zoneWatch = zoneWatch -- (tests)
 
+-- A login can bring several mates back on the same pass. Keep each owner's returning cards in
+-- Call All order, leaving everyone else's place alone. A late arrival never holds up another mate.
+R.passIds = function(st, active)
+    local ids, groups = {}, {}
+    for id, e in pairs(st) do
+        ids[#ids + 1] = id
+        local r = active[id]
+        if r and r.loginRank and e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+            local group = groups[e.owner] or { positions = {}, members = {} }
+            groups[e.owner] = group
+            group.positions[#group.positions + 1] = #ids
+            group.members[#group.members + 1] = id
+        end
+    end
+
+    for _, group in pairs(groups) do
+        table.sort(group.members, function(a, b)
+            return active[a].loginRank < active[b].loginRank
+        end)
+        for i, id in ipairs(group.members) do
+            ids[group.positions[i]] = id
+        end
+    end
+
+    return ids
+end
+
 -- once a second from bots_life.lua (L.tick); it does something every R.TICK_EVERY seconds
 R.tick = function(t)
     t = t or os.time()
@@ -2873,11 +2924,7 @@ R.tick = function(t)
     local c0 = perf and os.clock() or 0
     local list, dirty, cache = BotList(), false, {}
     local c1 = perf and os.clock() or 0
-    local ids = {}
-    for id in pairs(st) do
-        ids[#ids + 1] = id
-    end
-
+    local ids = R.passIds(st, run)
     for _, id in ipairs(ids) do
         local e = st[id]
         if e ~= nil then
@@ -3636,18 +3683,63 @@ local function nameChoices(name, list, st, now)
     return out, free
 end
 
+-- (2026-12-21, Discord Rambo Commando: a squad mate deleted and made again with the same name was called with an "a")
+-- was this player's character deleted? Its row stays under a name no player can have: _<id> (the launcher's delete, and
+-- the login server when the name is used again) or Del<id><name> (free_names.py, a new Randomized character). -> true
+-- only on that proof: one deleted in the game keeps its own name until somebody takes it, and is not known here before
+local function ownerDeleted(ownerId, ownerName)
+    if type(GetPlayerIDByName) ~= 'function' or (tonumber(ownerId) or 0) == 0 then
+        return false
+    end
+
+    for _, name in ipairs({ string.format('_%d', ownerId), string.format('Del%d%s', ownerId, tostring(ownerName or '')):sub(1, 15) }) do
+        local ok, id = pcall(GetPlayerIDByName, name)
+        if ok and id == ownerId then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Is this a character left over from a squad mate that is no more: its card was deleted, or its owner was? It is never
+-- called again, and kept its name from the next squad mate of that name. ownerId: the player whose squad mate wants the
+-- name. Never a visitor's (it is found again by its name at the next visit), a recruited bot player's (it is freed when
+-- its card goes) or one of another player who is still there. A squad that could not be read, or reads as empty, says nothing.
+R.leftOver = function(e, ownerId)
+    if (e.owner or 0) == 0 or (e.g or 0) == 1 or (e.rec or 0) == 1 then
+        return false
+    end
+
+    if e.owner ~= ownerId then
+        return ownerDeleted(e.owner, e.on)
+    end
+
+    local squad = squadOf(ownerId)
+    if not squad or next(squad) == nil then
+        return false
+    end
+
+    return mateRow(ownerId, e.mate, { [ownerId] = squad }) == nil
+end
+
 -- (2026-12-16, the owner: "their squadmates' names should take precedence") who holds a name a squad mate's character
 -- wants, among the bot characters -> nil (free) | 'yours' (a character of this player's own squad) | 'squadmate' (another
 -- player's squad mate) | 'recruit' (a bot player someone recruited) | 'friend' (a bot friend of a player) | 'bot' (a bot
 -- player of the world), 'yourfriend' (a bot friend of this player), 'yourpartner' (dating, engaged or married to this
--- player), the friends' names third for a friend. A bot player
--- of the world and a bot friend give way (R.giveWay); the others keep the name and the squad mate's character takes it
+-- player), the friends' names third for a friend, 'leftover' (R.leftOver: what a deleted squad mate left). A bot player
+-- of the world, a bot friend and a leftover give way (R.giveWay); the others keep the name and the squad mate's character takes it
 -- with a letter added (nameChoices). A character that is not a bot (a real player) is found only when it is made.
 R.nameHolder = function(name, list, st, ownerId, ownerName, owner)
     local key = string.lower(tostring(name or ''))
     for id, row in pairs(list or {}) do
         if string.lower(tostring(row.name or '')) == key then
             local e = st[id]
+            local left = e ~= nil and R.leftOver(e, ownerId)
+            if left then
+                e = nil -- (nobody's squad mate any more; it can still be this player's partner or a friend, below)
+            end
+
             if e and e.owner ~= 0 and e.owner == ownerId then
                 return 'yours', id
             elseif e and e.owner ~= 0 and (e.mate or 0) ~= 0 then
@@ -3680,7 +3772,7 @@ R.nameHolder = function(name, list, st, ownerId, ownerName, owner)
                 end
             end
 
-            return 'bot', id
+            return left and 'leftover' or 'bot', id
         end
     end
 
@@ -3690,18 +3782,18 @@ end
 R.HOLDER_WORDS = {
     yours = 'another character of your own squad', squadmate = 'another player\'s squad mate', recruit = 'a recruited bot player',
     friend = 'another player\'s bot friend', yourfriend = 'your bot friend', bot = 'a bot player of this world',
-    yourpartner = 'your partner',
+    yourpartner = 'your partner', leftover = 'the character of a deleted squad mate',
 }
 R.PARTNER_STAGE = 3 -- (wedding_romance.lua R.STAGE.DATING: dating, engaged or married)
 
 -- (2026-12-16, the owner: "their squadmates' names should take precedence so their squadmates shouldn't be permanently
 -- altered"; for a friend, his decision after the first build: "if someone has a bot friend with the same name as their
 -- squadmate it needs to be deconflicted in as elegant of a way as possible") a bot friend and a romance partner give way on
--- purpose, as a bot player of the world does. Only a bot without a squad owner can give its name to
--- a squad mate's new character: it is renamed by the letter rule, and stays the same character (bots_born.lua keeps the
+-- purpose, as a bot player of the world does. Only a bot without a squad owner, or one whose squad mate or owner was
+-- deleted (R.leftOver), can give its name to a squad mate's new character: it is renamed by the letter rule, and stays the same character (bots_born.lua keeps the
 -- name its nature comes from; its story and its chat memory move along; BotRename carries the friend list rows that show
 -- its name, in the same step). Its friends and partners are told (R.friendNotice). Every other holder keeps the name.
-R.GIVES_WAY = { bot = true, yourfriend = true, friend = true, yourpartner = true }
+R.GIVES_WAY = { bot = true, yourfriend = true, friend = true, yourpartner = true, leftover = true }
 R.RENAMED_VAR = '[Bot]RenamedAt' -- (on the bot: when it was last renamed; its friends hear of it at their next log in)
 R.TOLD_VAR = '[BotF]Told' -- (on a player, + the bot's id: the rename of that friend or partner it was told of; its time)
 R.SEQ_VAR = '[Recruit]Renames' -- (server variable: how many bot players gave their name away in this world; 0 = never,
@@ -4061,6 +4153,8 @@ R.conversionCheck = function(player, quiet)
                         elseif holder == 'friend' then
                             notes[#notes + 1] = string.format('%s keeps its name; the bot player %s, a friend of %s, becomes %s (its friends are told)', wanted, botName,
                                 table.concat(friends or {}, ', '), botAs)
+                        elseif holder == 'leftover' then
+                            notes[#notes + 1] = string.format('%s keeps its name; the character of the deleted squad mate becomes %s', wanted, botAs)
                         else
                             notes[#notes + 1] = string.format('%s keeps its name; the bot player %s becomes %s', wanted, botName, botAs)
                         end
@@ -4240,6 +4334,8 @@ R.nameBack = function(id, e, owner, r, cache)
         tell(owner, string.format('%s has its own name again (it was %s). Your %s %s goes by %s now (same %s, same memories).',
             wanted, old, words[holder], gaveFrom, gaveTo, words[holder]))
         owner:setCharVar(string.format('%s%d', R.TOLD_VAR, holderId), tonumber(GetCharVar(holderId, R.RENAMED_VAR)) or os.time())
+    elseif holder == 'leftover' then
+        tell(owner, string.format('%s has its own name again (it was %s). The character of the deleted squad mate goes by %s now.', wanted, old, gaveTo))
     else
         tell(owner, string.format('%s has its own name again (it was %s). The bot player %s goes by %s now.', wanted, old, gaveFrom, gaveTo))
     end
@@ -4480,6 +4576,8 @@ R.tellGaveWay = function(player, kind, wanted, from, to, botId)
         if botId then
             player:setCharVar(string.format('%s%d', R.TOLD_VAR, botId), tonumber(GetCharVar(botId, R.RENAMED_VAR)) or os.time())
         end
+    elseif kind == 'leftover' then
+        tell(player, string.format('%s keeps its name: the character of the deleted squad mate is called %s now.', wanted, to))
     else
         tell(player, string.format('%s keeps its name: the bot player %s is called %s now.', wanted, from, to))
     end
@@ -4669,6 +4767,8 @@ R.bodiesNotice = function(player)
             tell(player, string.format('Your squad mate %s keeps its name. Your friend %s will go by %s once %s gets its character (same friend, same memories).', c.mate, c.bot, c.botAs, c.mate))
         elseif c.bot and c.holder == 'yourpartner' then
             tell(player, string.format('Your squad mate %s keeps its name. Your partner %s will go by %s once %s gets its character (same partner, same memories).', c.mate, c.bot, c.botAs, c.mate))
+        elseif c.bot and c.holder == 'leftover' then
+            tell(player, string.format('%s keeps its name: the character of the deleted squad mate will be called %s when %s gets its character.', c.mate, c.botAs, c.mate))
         elseif c.bot then
             tell(player, string.format('%s keeps its name: the bot player %s will be called %s when %s gets its character.', c.mate, c.bot, c.botAs, c.mate))
         else
@@ -4733,6 +4833,37 @@ R.stayHome = function(player)
     return 0
 end
 
+-- Resolve the saved card order once per login. Body IDs and card slots are independent.
+R.loginOrder = function(player)
+    local owner, returning = player:getID(), {}
+    for id, e in pairs(load()) do
+        if e.owner == owner then
+            if run[id] then
+                run[id].loginRank = nil
+            end
+
+            if e.out == 1 and e.off ~= 1 and (e.mate or 0) ~= 0 then
+                returning[e.mate] = id
+            end
+        end
+    end
+
+    if next(returning) and xi.squad and xi.squad.orderedSquad and type(GetSquad) == 'function' then
+        local ok, cards = pcall(GetSquad, owner)
+        if not ok or type(cards) ~= 'table' then
+            return
+        end
+
+        for rank, card in ipairs(xi.squad.orderedSquad(player, cards)) do
+            local id = returning[card.id]
+            if id then
+                run[id] = run[id] or {}
+                run[id].loginRank = rank
+            end
+        end
+    end
+end
+
 m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     local result = super(player, firstLogin, zoning)
     local renames = type(GetServerVariable) == 'function' and (tonumber(GetServerVariable(R.SEQ_VAR)) or 0) or 0
@@ -4740,6 +4871,7 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         return result
     end
 
+    R.loginOrder(player)
     player:timer(6000, function(playerArg)
         pcall(R.bodiesNotice, playerArg)
 

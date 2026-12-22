@@ -402,8 +402,16 @@ resetSlots(6)
 -- More of the game for part 3: server variables, bots that can be sent somewhere, the four cages' NPCs.
 -----------------------------------
 local serverVars = {}
-GetServerVariable = function(name) return serverVars[name] or 0 end
-SetServerVariable = function(name, value) serverVars[name] = value end
+local reads, writes = 0, 0
+GetServerVariable = function(name)
+    reads = reads + 1
+    return serverVars[name] or 0
+end
+
+SetServerVariable = function(name, value)
+    writes = writes + 1
+    serverVars[name] = value
+end
 
 local moveBot = newBot
 newBot = function(id, name, zoneId, online_)
@@ -471,7 +479,14 @@ local reread = xi.pankration.ladderMonster(4, champ)
 check(reread and reread.poolId == champMon.poolId and #reread.feralSkills == 5 and reread.feralSkills[5].skillId == champMon.feralSkills[5].skillId, 'a ladder monster is kept in the bot\'s character variables')
 check(GetCharVar(champ, BV.MONSTER) == 0, 'and not in place of the bot\'s own Pit monster')
 local before = ranks(1)[3]
+reads, writes = 0, 0
 xi.pankration.fillLadders()
+local slots = 1 -- the champion
+for _, ladder in ipairs(L) do
+    slots = slots + ladder.ranks + 1
+end
+
+check(reads == slots and writes == 0, string.format('full ladders read once and left alone (%d reads, %d writes)', reads, writes))
 check(ranks(1)[3] == before, 'filling again changes nothing')
 local goneBot = ranks(1)[4]
 roster[goneBot] = nil
@@ -644,10 +659,26 @@ local recordRow = ranks(2)
 varWrites = 0
 nextRandom = { 6, 1, 100 }
 local winsBefore = xi.pankration.ladderMonster(2, recordRow[5]).wins
+reads, writes = 0, 0
 xi.pankration.ladderStep(2, now)
+check(reads == L[2].ranks + 1 and writes == 0, string.format('a loss reads one ladder once (%d reads, %d writes)', reads, writes))
 check(varWrites == 2, 'a match between two bots writes only their two records (' .. varWrites .. ')')
 xi.pankration.ladderCache = {}
 check(xi.pankration.ladderMonster(2, recordRow[5]).wins == winsBefore + 1, 'and the win is read back from its variables')
+
+nextRandom = { 6, 1, 1 }
+reads, writes = 0, 0
+check(xi.pankration.ladderStep(2, now), 'the challenger wins the rematch')
+check(reads == L[2].ranks + 1 and writes == 2, string.format('a win only writes the swapped ranks (%d reads, %d writes)', reads, writes))
+check(ranks(2)[5] == recordRow[6] and ranks(2)[6] == recordRow[5], 'both new ranks persist')
+
+-- Leave a hole before the next pair. Their packed positions differ from the stored slots.
+serverVars['[PitLadder]veteran:1'] = 0
+nextRandom = { 5, 1, 1 }
+check(xi.pankration.ladderStep(2, now), 'a challenge on a ladder with a gap')
+check(serverVars['[PitLadder]veteran:1'] == recordRow[2] and serverVars['[PitLadder]veteran:15'] == 0, 'saving closes the gap and clears the old tail')
+check(ranks(2)[4] == recordRow[5] and ranks(2)[5] == recordRow[6], 'the right trainers swap while the gap closes')
+xi.pankration.saveLadderRanks(2, recordRow)
 
 -- Weekly standings: you're Novice rank 3; online you're paid at once, offline when you next look.
 serverVars['[PitLadder]Week'] = xi.pankration.weekOf(now) - 1

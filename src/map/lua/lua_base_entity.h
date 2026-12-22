@@ -54,6 +54,7 @@
 enum class POSMODE : uint8;
 class CBaseEntity;
 class CCharEntity;
+class ConflictEntry;
 class CLuaBattlefield;
 class CLuaInstance;
 class CLuaItem;
@@ -67,6 +68,8 @@ class CLuaBaseEntity
 protected:
     CBaseEntity* m_PBaseEntity;
     uint64       m_Serial;
+
+    void scheduleRespawn(uint32 seconds, bool scale) const;
 
 public:
     CLuaBaseEntity(CBaseEntity*);
@@ -135,6 +138,7 @@ public:
 
     void updateEvent(sol::variadic_args va);
     void updateEventString(sol::variadic_args va); // (string, string, string, string, uint32, ...)
+    void prepareEventForZone();                    // Route the next event's handlers to the zone script
     auto getEventTarget() -> CBaseEntity*;
     auto isInEvent() -> bool;     // Returns true if the player is in an event
     void release();               // Stops event
@@ -649,6 +653,11 @@ public:
     auto getConfrontationEffect() -> uint16;
     auto copyConfrontationEffect(uint16 targetID) -> uint16; // copy confrontation effect, param = targetEntity:getTargID()
 
+    // Conflict (Ballista)
+    auto useTempItem(uint16 itemId) const -> bool;   // use an item held in temporary storage
+    auto isInConflict() const -> bool;               // fighting for a nation in a Conflict match
+    auto getConflictEntry() const -> ConflictEntry*; // this player's entry in a match, or nullptr
+
     // Battlefields
     auto getBattlefield() const -> CBattlefield*;
     auto getRegisteredBattlefield() const -> CBattlefield*;                                                                                      // returns CBattlefield* or nullptr if not available
@@ -923,6 +932,7 @@ public:
     void setSpawn(float x, float y, float z, const sol::object& rot);
     auto getRespawnTime() const -> uint32;
     void setRespawnTime(uint32 seconds) const;
+    void restoreRespawnTime(uint32 seconds) const;
     auto getSpawnSlotMobs() -> sol::table;
 
     void instantiateMob(uint32 groupID);
