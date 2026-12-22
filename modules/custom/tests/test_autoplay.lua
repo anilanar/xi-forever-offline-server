@@ -293,10 +293,15 @@ do
     world(OPEN, 4, 4)
     send('autoplay', 'levels 3 8'); send('autoplay', 'range 30'); send('autoplay', 'minutes 1')
     check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_HIGH == 8 and W.vars.AUTOPLAY_RANGE == 30 and saw('Range 30, levels 3 to 8, 1 minutes'), 'settings')
-    for _, line in ipairs({ 'levels 8 3', 'range 999', 'range', 'minutes 0', 'dance' }) do send('autoplay', line) end
-    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_RANGE == 30 and saw('levels off'), 'wrong settings change nothing')
+    for _, line in ipairs({ 'levels 8 3', 'range 999', 'range', 'minutes', 'minutes 601', 'minutes x', 'dance' }) do send('autoplay', line) end
+    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_RANGE == 30 and W.vars.AUTOPLAY_MINUTES == 1 and saw('minutes 0-600'), 'wrong settings change nothing')
     send('autoplay', 'levels off')
     check(saw('levels 1 to 10'), 'levels off')
+    for _, word in ipairs({ 'off', '0' }) do
+        W.vars.AUTOPLAY_MINUTES, W.said = 5, {}
+        send('autoplay', 'minutes ' .. word)
+        check(W.vars.AUTOPLAY_MINUTES == 0 and saw('no time limit'), 'minutes ' .. word)
+    end
     W.zoneName = 'Nowhere'
     send('autoplay', 'on')
     check(not drives[2] and saw('no walking map'), 'no map, no start')
@@ -317,7 +322,7 @@ do
     monster(6, 4, 'Notorious').nm = true
     monster(9, 8)
     send('autoplay', 'on')
-    check(drives[2] and saw('On for 120 minutes'), 'on')
+    check(drives[2] and saw('On until you end it') and not saw('minutes'), 'on, without a time limit')
     run(4)
     check(W.mode == true, 'the client is told that the server moves it')
     check(run(40, function() return mob.hp <= 0 end), 'it goes to the monster and kills it')
@@ -733,6 +738,7 @@ do
     check(run(3, function() return not drives[2] end) and not player.listener, 'letgo while it lies there')
 
     player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_MINUTES = 120
     send('autoplay', 'on')
     run(4)
     fall(player, 4, 4)
@@ -797,8 +803,37 @@ do
     check(not drives[2] and not player.listener and saw('you changed the area'), 'another area')
 
     begun()
+    clock = clock + 100000
+    run(20)
+    check(drives[2] and W.mode, 'no time limit when none is set')
+    W.said = {}
+    send('autoplay', '')
+    check(saw('On, waiting at the camp') and saw('no time limit'), 'and it says so')
+    -- set while it runs: from now on
+    W.said = {}
+    send('autoplay', 'minutes 10')
+    check(saw('On for another 10 minutes, '), 'a limit set while it runs counts from then')
+    clock = clock + 590
+    run(5)
+    check(drives[2] and not drives[2].leaving, 'not before')
+    send('autoplay', 'minutes 1')
+    clock = clock + 50
+    run(5)
+    check(drives[2] and not drives[2].leaving, 'a new one counts from then again')
+    send('autoplay', 'range 7')
+    clock = clock + 10
+    check(run(6, function() return not drives[2] end) and saw('the time is up'), 'the time limit, another setting does not move it')
+
+    world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_MINUTES = 30
+    send('autoplay', 'on')
+    run(4)
+    check(saw('On for 30 minutes'), 'a limit from before')
+    send('autoplay', 'minutes off')
     clock = clock + 7200
-    check(run(6, function() return not drives[2] end) and saw('the time is up'), 'the time limit')
+    run(10)
+    check(drives[2] and not drives[2].leaving, 'and it can be taken away while it runs')
+    send('letgo'); run(15)
 
     begun()
     xi.autoplay.tick, W.keep = function() error('100% broken') end, xi.autoplay.tick

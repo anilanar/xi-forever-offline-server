@@ -146,8 +146,8 @@ Auto-play (2026-12-22, coordinator issue 241)
   It is meant for when nobody is at the PC: low health never ends it, it rests between fights (below 70 HP or, for jobs
   that live on MP, 40 MP of 100; at a squad camp as the mates do, `!squad camp rest`), and after a death it waits for a
   raise, which it never takes by itself, walks back to the camp, rests until it is no longer weak and goes on. The levels
-  are at the top of the file. It ends on a change of area, when the game does not follow, after its time limit
-  (`!autoplay minutes`), after an error, and with `!letgo`.
+  are at the top of the file. It ends on a change of area, when the game does not follow, after an error, and
+  with `!letgo`. It has no time limit unless one is set (`!autoplay minutes 120`, from then on; `minutes off` takes it away).
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
 - `modules/custom/lua/autoplay_packets.lua` (new): the two messages (0x037, 0x00D) that tell the client "the server moves
   you". They are made by hand, so after a server update run `tests/test_autoplay_packets.lua`: it compares them with the
