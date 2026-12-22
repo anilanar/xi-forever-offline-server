@@ -14,8 +14,8 @@ local DEATH_SECS = 66 * 60 -- what the server sends for a living character (GetT
 local VANA_EPOCH = 1009810800
 local ICONS      = 32
 
-local float = ffi.new('float[1]')
-local bytes = ffi.cast('uint8_t*', float)
+-- (a union: with two pointers of different types, compiled code may read the bytes before the number is written)
+local float = ffi.new('union { float value; uint8_t bytes[4]; }')
 
 local function packet(id, size)
     local b = {}
@@ -36,9 +36,9 @@ local function put(b, at, value, count)
 end
 
 local function putFloat(b, at, value)
-    float[0] = value
+    float.value = value
     for i = 0, 3 do
-        b[at + 1 + i] = bytes[i]
+        b[at + 1 + i] = float.bytes[i]
     end
 end
 

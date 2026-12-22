@@ -132,9 +132,10 @@ local function ent(kind, id, name, x, z)
     return setmetatable({ type = kind, id = id, name = name, zone = 100, hp = 100, p = { x = x, y = 0, z = z, rot = 0 } }, E)
 end
 
+local four = ffi.new('union { float value; uint8_t bytes[4]; }')
 local function float(b, at)
-    local v = ffi.new('uint8_t[4]', { b[at + 1], b[at + 2], b[at + 3], b[at + 4] })
-    return ffi.cast('float*', v)[0]
+    for i = 0, 3 do four.bytes[i] = b[at + 1 + i] end
+    return four.value
 end
 
 local function world(rows, x, z)

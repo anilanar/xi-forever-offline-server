@@ -75,6 +75,12 @@ local floor, sqrt, abs, min, max, huge = math.floor, math.sqrt, math.abs, math.m
 -----------------------------------
 -- reading
 -----------------------------------
+-- The two headers are copied here first: a pointer into a string that nothing else holds is not safe from the garbage collector
+local head      = ffi.new('uint8_t[?]', math.max(SET_SIZE, 8 + TILE_SIZE))
+local setHead   = ffi.cast('const autoplay_nav_set*', head)
+local tileSizes = ffi.cast('const int32_t*', head)
+local tileHead  = ffi.cast('const autoplay_nav_header*', head + 8)
+
 function Nav.open(path)
     local file, why = io.open(path, 'rb')
     if not file then
@@ -82,21 +88,24 @@ function Nav.open(path)
     end
 
     local bytes = file:read(SET_SIZE)
-    local set   = bytes and #bytes == SET_SIZE and ffi.cast('const autoplay_nav_set*', bytes)
-    if not set or set.magic ~= SET_MAGIC or set.version ~= SET_VERSION then
+    if bytes and #bytes == SET_SIZE then
+        ffi.copy(head, bytes, SET_SIZE)
+    end
+
+    if not bytes or #bytes < SET_SIZE or setHead.magic ~= SET_MAGIC or setHead.version ~= SET_VERSION then
         file:close()
         return nil, 'not a walking map'
     end
 
     return setmetatable({
         file   = file,
-        count  = set.numTiles,
+        count  = setHead.numTiles,
         known  = 0,        -- tiles in the list so far
         at     = SET_SIZE, -- where the next one starts
-        x0     = set.orig[0],
-        z0     = set.orig[2],
-        width  = set.tileWidth,
-        height = set.tileHeight,
+        x0     = setHead.orig[0],
+        z0     = setHead.orig[2],
+        width  = setHead.tileWidth,
+        height = setHead.tileHeight,
         places = {},       -- [tile key] = { at, size }
         tiles  = {},       -- [tile key] = the tile read, or false: there is none
         list   = {},       -- the tiles read, by number
@@ -120,14 +129,14 @@ function Map:index(tiles)
             return true, 'the walking map ends too early'
         end
 
-        local size   = ffi.cast('const int32_t*', bytes)[1]
-        local header = ffi.cast('const autoplay_nav_header*', ffi.cast('const char*', bytes) + 8)
-        if header.magic ~= TILE_MAGIC or header.version ~= TILE_VERSION or size < TILE_SIZE then
+        ffi.copy(head, bytes, 8 + TILE_SIZE)
+        local size = tileSizes[1]
+        if tileHead.magic ~= TILE_MAGIC or tileHead.version ~= TILE_VERSION or size < TILE_SIZE then
             self.count = self.known
             return true, 'a tile of the walking map has another format'
         end
 
-        self.places[header.y * 65536 + header.x] = { at = self.at + 8, size = size }
+        self.places[tileHead.y * 65536 + tileHead.x] = { at = self.at + 8, size = size }
         self.at    = self.at + 8 + size
         self.known = self.known + 1
     end
