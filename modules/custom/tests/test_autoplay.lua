@@ -1,8 +1,9 @@
 -- Auto-play (late/zz_autoplay.lua) in a small stand-in world, with the real path finder on drawn maps:
---   luajit test_autoplay.lua <server root>
+--   luajit test_autoplay.lua <server root> [<folder with the .nav files>]        (with it, also at a real zone line)
 -- The stand-in client does what the real one did (measured in issue 241): it runs straight to the told place, in each tick a
 -- quarter of the way and 2 yalms at most, and turns when told. Zone ticks are 0.4 seconds. No server, no database.
 local root = arg and arg[1] or '.'
+local real = arg and arg[2]
 local passed, failed = 0, 0
 local log, realPrint = {}, print
 local function check(ok, label)
@@ -22,10 +23,17 @@ package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/autoplay_nav'] = function()
     local Nav  = dofile(root .. '/modules/custom/lua/autoplay_nav.lua')
     local open = Nav.open
-    Nav.open   = function(path) if path == 'navmeshes/Field.nav' then return open(file) end return nil, 'none' end
+    Nav.open   = function(path)
+        if path == 'navmeshes/Field.nav' then return open(file) end
+        if real and path == 'navmeshes/Yuhtunga_Jungle.nav' then return open(real .. '/Yuhtunga_Jungle.nav') end
+        return nil, 'none'
+    end
     return Nav
 end
 package.preload['modules/custom/lua/autoplay_packets'] = function() return dofile(root .. '/modules/custom/lua/autoplay_packets.lua') end
+
+local EXITS = dofile(root .. '/modules/custom/lua/autoplay_exits.lua') -- (zone 100 is the drawn one, W.exits)
+package.preload['modules/custom/lua/autoplay_exits'] = function() return EXITS end
 
 local overrides, commands = {}, {}
 local function override(_, name, func)
@@ -181,6 +189,15 @@ local function toward(e, to, size, stop)
     return s
 end
 
+-- is this place in the area where the client leaves the zone? { name, x, y, z, turn, size x, size y, size z }
+local function inExit(p)
+    for _, e in ipairs(EXITS[W.player.zone] or {}) do
+        local dx, dz, c, s = p.x - e[2], p.z - e[4], math.cos(e[5]), math.sin(e[5])
+        if math.abs(dx * c - dz * s) <= e[6] / 2 and math.abs(dx * s + dz * c) <= e[8] / 2 and math.abs(p.y - e[3]) <= e[7] / 2 then return true end
+    end
+    return false
+end
+
 -- one tick of the zone, then the client
 local function tick()
     clock = clock + 0.4
@@ -217,8 +234,12 @@ local function tick()
     -- a tick behind
     local told = W.course[#W.course - 1]
     if W.mode and told and not W.deaf then
-        local was = player.p.x
+        local was = player:getPos()
         toward(player, told, math.min(2, 0.27 * far(player.p, told)))
+        for i = 0, 10 do
+            local p = { x = was.x + (player.p.x - was.x) * i / 10, y = 0, z = was.z + (player.p.z - was.z) * i / 10 }
+            if inExit(p) then W.zoned = W.zoned or string.format('%.1f %.1f', p.x, p.z) end
+        end
         player.p.rot = told.rot
         if W.walls then assert(W.walls(player.p), string.format('it ran into a wall at %.1f %.1f', player.p.x, player.p.z)) end
     end
@@ -941,6 +962,244 @@ do
     check(run(40, function() return saw('No way to Wild Rabbit') end), 'no way to the monster: it says so')
     run(20)
     check(drives[2] and not drives[2].target and far(player.p, drives[2].camp) < 0.4, 'and stays at the camp')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- zone lines: whatever happens, it never walks into the area where the client leaves the zone
+-----------------------------------
+local LANE = { '............', '............', '............' }
+-- a lane of 96 x 24 yalms; the exit crosses it at x 47 to 49
+local function lane(col, box)
+    local player = world(LANE, col, 2)
+    EXITS[100]   = { box or { 'zt00', 48, 0, -12, 0, 2, 6, 24 } }
+    W.vars.AUTOPLAY_RANGE = 60
+    return player
+end
+local function mateAt(col)
+    local spot = F.at(col, 2)
+    W.party[2] = ent(1, 16002000, 'Mate', spot.x, spot.z)
+    return W.party[2]
+end
+local function over() send('letgo'); run(15); EXITS[100] = nil end
+
+do -- (seen in the game: a mage stands past the zone line, a monster goes for the mage, Owl runs after it and is in Kazham)
+    local player, mate = lane(3), mateAt(8)
+    local mob          = monster(4, 2)
+    mob.tough, mob.sticky = true, true
+    send('autoplay', 'on')
+    run(30, function() return (mob.hits or 0) > 3 end)
+    mob.target = mate
+    run(150)
+    check(not W.zoned, 'a monster runs to a mate behind the zone line: he stays here, not at ' .. tostring(W.zoned))
+    check((mob.hits or 0) > 3 and drives[2] and far(player.p, drives[2].camp) < 0.4 and not player:isEngaged(), 'and waits at the camp with the weapon away')
+    check(#W.said == 3, 'one line in the chat about it: ' .. #W.said .. ' ' .. tostring(W.said[#W.said]))
+    run(300)
+    local x = player.p.x
+    check(#W.said == 3 and not W.zoned, 'and no more of them after two minutes')
+    mob.hits = 0
+    local second = monster(4, 2)
+    second.target = mate
+    second.chases = false
+    check(run(40, function() return second.hp <= 0 end), 'meanwhile it fights what is on this side')
+    mob.target = player
+    check(run(60, function() return mob.hits > 3 end) and not W.zoned, 'and the first one as soon as it comes back')
+    over()
+end
+
+do -- it stands in the area, or right behind it
+    local player, mate = lane(3), mateAt(8)
+    local mob          = monster(4, 2)
+    mob.tough, mob.sticky, mob.chases, mob.target = true, true, false, mate
+    mob.p.x = 47.5
+    send('autoplay', 'on')
+    check(run(60, function() return (mob.hits or 0) > 5 end) and not W.zoned, 'a monster in the area is fought from here when the weapon reaches it')
+    run(60)
+    check(mob.hits > 50 and not W.zoned and #W.said == 2, 'and he stands still there, hits: ' .. tostring(mob.hits))
+    for x = 48, 62 do
+        mob.p.x = x
+        run(8)
+    end
+    check(not W.zoned and #W.said == 3, 'it walks on: he does not follow')
+    mob.p.x, mob.hits = 40, 0
+    check(run(40, function() return mob.hits > 5 end), 'it is back: he fights on')
+    over()
+end
+
+do -- he waits beside the exit, and one comes to him through it
+    local player = lane(3)
+    player.p.x   = 45.4
+    local mob    = monster(8, 2)
+    send('autoplay', 'on')
+    run(20)
+    mob.tough, mob.chases, mob.target = true, false, player
+    mob.p.x = 47.6
+    check(run(20, function() return (mob.hits or 0) > 3 end) and not W.zoned, 'one that comes to him through the exit is fought at once')
+    over()
+
+    -- a rest is not broken off for a monster that walks around on the other side
+    player       = lane(3)
+    local mate   = mateAt(9)
+    mob          = monster(8, 2)
+    mob.target, mob.sticky, mob.chases = mate, true, false
+    W.vars.AUTOPLAY_RANGE = 90
+    player.hp    = 30
+    local way, broken = 0.5, 0
+    W.each = function()
+        mob.p.x = mob.p.x + way
+        if mob.p.x > 90 then way = -0.5 elseif mob.p.x < 54 then way = 0.5 end
+        if W.effects[33] then W.was = true elseif W.was then W.was, broken = false, broken + 1 end
+    end
+    send('autoplay', 'on')
+    run(300)
+    check(broken <= 3 and player.hp >= 70 and not W.zoned, 'he rests while it walks around over there, broken off: ' .. broken)
+    over()
+end
+
+do -- a monster runs through the exit while he is right behind it, and to and fro there
+    local player, mate = lane(3), mateAt(8)
+    local mob          = monster(4, 2)
+    mob.tough, mob.sticky, mob.chases = true, true, false
+    send('autoplay', 'on')
+    run(30, function() return (mob.hits or 0) > 2 end)
+    mob.target = mate
+    local way = 2
+    W.each = function()
+        mob.p.x = mob.p.x + way
+        if mob.p.x > 60 then way = -2 elseif mob.p.x < 30 then way = 2 end
+    end
+    mob.hits = 0
+    run(400)
+    check(not W.zoned, 'to and fro through the exit: never after it, not at ' .. tostring(W.zoned))
+    check(mob.hits > 5 and #W.said == 3, 'and hit when it passes: ' .. mob.hits)
+    over()
+end
+
+do -- your attack order, and a free monster behind the exit
+    local player = lane(3)
+    local mob    = monster(8, 2)
+    send('autoplay', 'on')
+    run(200)
+    check(not W.zoned and mob.hp == 100 and #W.said <= 3 and not player:isEngaged(), 'a free monster behind the exit is left alone')
+    W.locals.SQUAD_ATTACK_TARGET, W.locals.SQUAD_ATTACK_ZONE = mob.id % 4096, 100
+    W.player.getEntity = function(_, targid) return targid == mob:getTargID() and mob or nil end
+    run(400)
+    check(not W.zoned and #W.said <= 3 and far(player.p, drives[2].camp) < 0.4, 'an attack order on it does not lead through the exit either, lines: ' .. #W.said)
+    over()
+end
+
+for _, x in ipairs({ 46.9, 46.2, 45, 49.1, 50 }) do -- switched on right beside it, on either side
+    local player = lane(3)
+    player.p.x   = x
+    local inside = x < 48 and 1 or -1
+    local mob, other = monster(3, 2), monster(9, 2)
+    mob.p.x, other.p.x = 48 - 14 * inside, 48 + 14 * inside
+    mob.each = nil
+    send('autoplay', 'on')
+    run(20)
+    check(not W.zoned and drives[2], string.format('switched on at %.1f', x))
+    check(run(60, function() return mob.hp <= 0 end) and other.hp == 100, 'it kills the monster on its side')
+    run(60)
+    check(not W.zoned and far(player.p, { x = x, z = -12 }) < 2.5 and not drives[2].way, 'is back beside the exit and stands: ' .. player.p.x)
+    check(#W.said == 2 or #W.said == 3, 'lines: ' .. #W.said)
+    -- a monster stands in him, between him and the camp side: the step back would lead into the exit
+    mob = monster(3, 2)
+    mob.tough, mob.chases, mob.target = true, false, player
+    mob.p.x = player.p.x - 0.2 * inside
+    run(60)
+    check(not W.zoned and mob.hits and mob.hits > 5, 'the step back from a monster does not lead into it: ' .. tostring(W.zoned))
+    over()
+end
+
+do -- where there is a way around the area, it is taken
+    local player = world(OPEN, 3, 2)
+    EXITS[100]   = { { 'zt00', 40, 0, -10, 0, 2, 6, 24 } }
+    W.vars.AUTOPLAY_RANGE = 60
+    local mob = monster(8, 2)
+    send('autoplay', 'on')
+    check(run(100, function() return mob.hp <= 0 end) and not W.zoned, 'around the end of the area to a monster behind it')
+    check(run(100, function() return far(player.p, drives[2].camp) < 0.4 end) and not W.zoned, 'and back')
+    over()
+end
+
+do -- anything goes: exits at any angle, monsters that run about and change their minds, he begins anywhere
+    math.randomseed(11)
+    local over_it, fought, lines, stood = nil, 0, 0, 0
+    for round = 1, 60 do
+        local player = world(OPEN, math.random(2, 9), math.random(2, 7))
+        EXITS[100]   = {}
+        for i = 1, math.random(1, 3) do
+            EXITS[100][i] = { 'zt0' .. i, math.random(10, 70), 0, -math.random(10, 54), math.random() * 6.28, 2, 6, math.random(10, 40) }
+        end
+        if not inExit(player.p) then
+            W.vars.AUTOPLAY_RANGE = 60
+            local mate = mateAt(math.random(2, 9))
+            for i = 1, 3 do
+                local mob = monster(math.random(2, 9), math.random(2, 7))
+                mob.tough, mob.sticky = i < 3, true
+                mob.target = ({ mate, player })[math.random(3)]
+            end
+            W.each = function()
+                for _, mob in ipairs(W.mobs) do
+                    if math.random(50) == 1 then mob.target = math.random(2) == 1 and mate or player end
+                end
+                if math.random(60) == 1 then mate.p = F.at(math.random(2, 9), math.random(2, 7)) end
+            end
+            send('autoplay', 'on')
+            run(200)
+            over_it = over_it or W.zoned and string.format('round %d at %s', round, W.zoned)
+            local told = 0
+            for _, line in ipairs(W.said) do told = told + (line:find('past a zone line', 1, true) and 1 or 0) end
+            lines   = math.max(lines, told, #W.said - 3) -- (two at the start, and the camp may have to move once)
+            stood   = stood + (drives[2] and 1 or 0)
+            for _, mob in ipairs(W.mobs) do fought = fought + (mob.hits or 0) end
+            over()
+        end
+    end
+    check(not over_it, 'sixty wild rounds: never into an exit, not in ' .. tostring(over_it))
+    check(fought > 1000 and stood > 40, string.format('and it fought: %d hits, %d rounds to the end', fought, stood))
+    check(lines <= 1, 'at most one line about the exits: ' .. lines)
+end
+
+do -- a zone without data: as before
+    lane(3)
+    EXITS[100] = nil
+    local mob  = monster(8, 2)
+    send('autoplay', 'on')
+    check(run(60, function() return mob.hp <= 0 end), 'without zone line data it plays as before')
+    over()
+end
+
+if real then -- Yuhtunga Jungle, the zone line to Kazham, where Owl went over it
+    for _, spot in ipairs({ { -242, 540 }, { -240, 533.5 }, { -242, 532 }, { -244, 550 } }) do
+        local player = world(OPEN, 1, 1)
+        W.zoneName, player.zone = 'Yuhtunga_Jungle', 123
+        player.p     = { x = -239, y = -0.2, z = 519, rot = 0 }
+        local mate   = ent(1, 16002000, 'Mate', spot[1], spot[2])
+        mate.zone    = 123
+        W.party[2]   = mate
+        W.vars.AUTOPLAY_RANGE = 40
+        local mob    = monster(1, 1)
+        mob.p        = { x = -239, y = -0.2, z = 523, rot = 0 }
+        mob.tough, mob.sticky = true, true
+        send('autoplay', 'on')
+        run(40, function() return (mob.hits or 0) > 3 end)
+        check((mob.hits or 0) > 3, 'Yuhtunga Jungle: it fights')
+        mob.target = mate
+        run(150)
+        check(not W.zoned, string.format('a monster goes to a mate at %d %d: he does not leave for Kazham, not at %s', spot[1], spot[2], tostring(W.zoned)))
+        check(#W.said <= 3, 'without many words: ' .. #W.said)
+        mob.target, mob.hits = player, 0
+        check(run(60, function() return mob.hits > 3 end) and not W.zoned, 'it comes back: he fights it')
+        send('letgo'); run(15)
+    end
+    -- arriving from Kazham, and on at once
+    local player = world(OPEN, 1, 1)
+    W.zoneName, player.zone, player.p = 'Yuhtunga_Jungle', 123, { x = -241.2, y = -0.1, z = 528.07, rot = 64 }
+    local mob    = monster(1, 1)
+    mob.p        = { x = -239, y = -0.2, z = 515, rot = 0 }
+    send('autoplay', 'on')
+    check(run(60, function() return mob.hp <= 0 end) and run(60, function() return far(player.p, { x = -241.2, z = 528.07 }) < 0.5 end) and not W.zoned, 'switched on where one arrives from Kazham')
     send('letgo'); run(15)
 end
 

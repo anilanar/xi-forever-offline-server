@@ -149,7 +149,12 @@ Auto-play (2026-12-22, coordinator issue 241)
   raise, which it never takes by itself, walks back to the camp, rests until it is no longer weak and goes on. The levels
   are at the top of the file. It ends on a change of area, when the game does not follow, after an error, and
   with `!letgo`. It has no time limit unless one is set (`!autoplay minutes 120`, from then on; `minutes off` takes it away).
+  It never walks over a zone line, and keeps 1.5 yalms away from the area where the game changes the zone. When a
+  monster goes to somebody past a zone line, it does not follow: it fights what is on this side or waits at the camp.
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
+- `modules/custom/lua/autoplay_exits.lua` (new, 2026-12-23): where those areas are. The server only knows their middle, so
+  `modules/custom/tools/gen_autoplay_exits.py` reads them from the game's own zone files. Run it again when a release
+  changes the zone lines. Without this file auto-play works as before and may cross a zone line.
 - `modules/custom/lua/autoplay_packets.lua` (new): the two messages (0x037, 0x00D) that tell the client "the server moves
   you". They are made by hand, so after a server update run `tests/test_autoplay_packets.lua`: it compares them with the
   layouts in `src/map/packets/char_status.cpp` and `char_update.cpp`.

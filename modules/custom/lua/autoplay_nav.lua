@@ -12,6 +12,7 @@
 --   local search = map:search(from, to)
 --   while not search:step(150) do ... next tick ... end
 --   search.path                            -- { {x, y, z}, ... } without the start, or nil. search.partial: ends short of it
+--   map:keepOut(list)                      -- areas that no line, step or way enters. search.barred: ends short because of one
 --
 -- Places go in and out as the game has them. Inside, y and z are turned around, as Detour wants them.
 -----------------------------------
@@ -61,6 +62,9 @@ local BERTH                    = 1.5           -- yalms a way keeps from walls w
 local BODY                     = 0.6           -- half the width that must be free beside a straight line
 local HOLE                     = 3             -- yalms of a hole in the net that a step crosses
 local MOST_NODES               = 4096          -- ends a search that finds nothing
+local KEEP_OUT                 = 1.5           -- yalms around an area that must not be entered
+local OTHER_FLOOR              = 4             -- so many yalms above or below such an area, it does not count
+local DETOUR                   = 40            -- yalms that a way around such areas may be longer
 
 local Nav = { BERTH = BERTH }
 
@@ -509,8 +513,97 @@ function Map:ray(tile, p, x, z, tx, tz)
     return false, x, heightAt(tile, p, x, z), z
 end
 
+-----------------------------------
+-- areas that must not be entered (the zone lines)
+-----------------------------------
+-- list: { { name, x, y, z of the middle, turn in radians, size along x, y, z before the turn }, ... }, as in autoplay_exits.lua
+function Map:keepOut(list)
+    self.areas = {}
+    for i, box in ipairs(list or {}) do
+        self.areas[i] =
+        {
+            x = box[2], y = box[3], z = box[4], cos = math.cos(box[5]), sin = math.sin(box[5]),
+            wide = box[6] / 2, tall = box[7] / 2 + OTHER_FLOOR, deep = box[8] / 2,
+        }
+    end
+end
+
+-- the part of a line (from t1 to t2) that is nearer than half to the middle, on one axis
+local function within(at, way, half, t1, t2)
+    if abs(way) < 1e-9 then
+        return abs(at) < half and t1 or 2, t2
+    end
+
+    local a, b = (-half - at) / way, (half - at) / way
+    return max(t1, min(a, b)), min(t2, max(a, b))
+end
+
+-- how far along the straight line from one place to another (0 to 1) it comes too near to one of the areas. nil: it does not.
+-- Whoever stands too near already may go anywhere but nearer
+function Map:barred(from, to)
+    local first  = nil
+    local ex, ez = to.x - from.x, to.z - from.z
+    local long   = sqrt(ex * ex + ez * ez)
+    for _, area in ipairs(self.areas or {}) do
+        local dx, dz = from.x - area.x, from.z - area.z
+        local u, v   = dx * area.cos - dz * area.sin, dx * area.sin + dz * area.cos
+        local away   = max(abs(u) - area.wide, abs(v) - area.deep)
+        if away < long + KEEP_OUT then
+            local room   = min(KEEP_OUT, away) - 0.002
+            local wide   = area.wide + room
+            local deep   = area.deep + room
+            local t1, t2 = within(u, ex * area.cos - ez * area.sin, wide, 0, 1)
+            t1, t2       = within(v, ex * area.sin + ez * area.cos, deep, t1, t2)
+            if
+                wide > 0 and
+                deep > 0 and
+                t1 <= t2 and
+                t1 < (first or 2) and
+                abs(from.y + (to.y - from.y) * t1 - area.y) <= area.tall
+            then
+                first = t1
+            end
+        end
+    end
+
+    return first
+end
+
+-- is this place in one of the areas, or too near to it?
+function Map:atArea(p)
+    for _, area in ipairs(self.areas or {}) do
+        local dx, dz = p.x - area.x, p.z - area.z
+        if
+            abs(dx * area.cos - dz * area.sin) < area.wide + KEEP_OUT and
+            abs(dx * area.sin + dz * area.cos) < area.deep + KEEP_OUT and
+            abs(p.y - area.y) <= area.tall
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- does this way, from there on, keep out of all areas?
+function Map:open(from, way)
+    for _, point in ipairs(way) do
+        if self:barred(from, point) then
+            return false
+        end
+
+        from = point
+    end
+
+    return true
+end
+
 -- can one walk from here to there in a straight line, with room for a body on both sides?
 function Map:clear(from, to, side)
+    if self:barred(from, to) then
+        return false
+    end
+
     local x, z, tx, tz = from.x, -from.z, to.x, -to.z
     local long         = sqrt((tx - x) ^ 2 + (tz - z) ^ 2)
     local sx, sz       = 0, 0
@@ -540,6 +633,10 @@ function Map:step(from, to, most)
     local long   = sqrt(dx * dx + dz * dz)
     local part   = long > most and most / long or 1
     local gx, gz = from.x + dx * part, from.z + dz * part
+    if self:barred(from, { x = gx, y = from.y + (to.y - from.y) * part, z = gz }) then
+        return from, false
+    end
+
     local tile, p, x, _, z = self:nearest(from.x, -from.y, -from.z, 0.5, 5)
     if tile then
         local ok, _, y = self:ray(tile, p, x, z, gx, -gz)
@@ -611,9 +708,10 @@ local function pop(heap)
     return top
 end
 
--- a new search. most (optional): give up on ways longer than this many yalms
-function Map:search(from, to, most)
-    local search = setmetatable({ map = self, nodes = {}, heap = {}, seen = 0, most = most or huge }, Search)
+-- a new search. most (optional): give up on ways longer than this many yalms. around: it looks for a way around the areas that
+-- must not be entered (Search:step begins that by itself when the short way leads through one)
+function Map:search(from, to, most, around)
+    local search = setmetatable({ map = self, nodes = {}, heap = {}, seen = 0, most = most or huge, from = from, to = to, around = around }, Search)
     local st, sp, sx, sy, sz = self:nearest(from.x, -from.y, -from.z, 2.5, 5)
     local gt, gp, gx, gy, gz = self:nearest(to.x, -to.y, -to.z, 2.5, 5)
     if not st or not gt then
@@ -632,12 +730,89 @@ function Map:search(from, to, most)
     return search
 end
 
--- goes on over so many polygons. True when it is over: then .path is the way, or nil with .why
+-- goes on over so many polygons. True when it is over: then .path is the way, or nil with .why. With .partial it ends short of
+-- the goal, and with .barred too that is because of an area that must not be entered
 function Search:step(polygons)
-    if self.done then
+    if self.detour then
+        return self:goAround(polygons)
+    elseif self.done then
         return true
+    elseif not self:spread(polygons) then
+        return false
     end
 
+    return self.around or not self:cut()
+end
+
+-- the way that was found ends where it comes to an area. True when it did come to one: then it looks for another way first
+function Search:cut()
+    local at = self.from
+    for i, point in ipairs(self.path or {}) do
+        local part = self.map:barred(at, point)
+        if part then
+            part          = max(0, part - 0.05 / max(0.05, sqrt((point.x - at.x) ^ 2 + (point.z - at.z) ^ 2)))
+            local x, y, z = at.x + (point.x - at.x) * part, at.y + (point.y - at.y) * part, at.z + (point.z - at.z) * part
+            local ground  = self.map:ground({ x = x, y = y, z = z }, 0.5)
+            local short   = {}
+            for n = 1, i - 1 do
+                short[n] = self.path[n]
+            end
+
+            short[i]    = { x = x, y = ground and ground.y or y, z = z }
+            self.detour = self.map:search(self.from, self.to, min(self.most, self.long + DETOUR), true)
+            self.path   = short
+            return true
+        end
+
+        at = point
+    end
+
+    return false
+end
+
+function Search:goAround(polygons)
+    if not self.detour:step(polygons) then
+        return false
+    end
+
+    if
+        self.detour.path and
+        not self.detour.partial and
+        self.map:open(self.from, self.detour.path) -- (not when start and goal are on one polygon with an area between them)
+    then
+        self.path, self.long, self.partial = self.detour.path, self.detour.long, nil
+    else
+        self.partial, self.barred = true, true
+    end
+
+    self.detour = nil
+    return true
+end
+
+-- where the way goes over this edge (0 to 1 along it): best where the straight line to the goal does. Around the areas it may
+-- have to be somewhere else, and nil: nowhere
+function Search:over(node, link, best, rim)
+    if not self.around then
+        return best
+    end
+
+    local map, found = self.map, nil
+    local here       = { x = node.x, y = -node.y, z = -node.z }
+    local last       = link.tile == self.gt and link.poly == self.gp and self.to
+    for i = 0, 9 do
+        local t = i == 0 and best or rim + (1 - 2 * rim) * (i - 1) / 8
+        if not found or abs(t - best) < abs(found - best) then
+            local there = { x = link.ax + (link.bx - link.ax) * t, y = -(link.ay + (link.by - link.ay) * t), z = -(link.az + (link.bz - link.az) * t) }
+            if not map:barred(here, there) and not (last and map:barred(there, last)) then
+                found = t
+            end
+        end
+    end
+
+    return found
+end
+
+function Search:spread(polygons)
     local stop         = self.seen + polygons
     local map, heap    = self.map, self.heap
     local nodes        = self.nodes
@@ -671,10 +846,14 @@ function Search:step(polygons)
                     end
 
                     local rim = min(0.5, BERTH / max(0.01, sqrt(ex * ex + ez * ez)))
-                    t         = max(rim, min(1 - rim, t))
-                    local x, y, z = link.ax + ex * t, link.ay + (link.by - link.ay) * t, link.az + ez * t
-                    local cost    = node.cost + sqrt((x - node.x) ^ 2 + (y - node.y) ^ 2 + (z - node.z) ^ 2)
-                    if not there or cost < there.cost then
+                    t         = self:over(node, link, max(rim, min(1 - rim, t)), rim)
+                    local x, y, z, cost
+                    if t then
+                        x, y, z = link.ax + ex * t, link.ay + (link.by - link.ay) * t, link.az + ez * t
+                        cost    = node.cost + sqrt((x - node.x) ^ 2 + (y - node.y) ^ 2 + (z - node.z) ^ 2)
+                    end
+
+                    if t and (not there or cost < there.cost) then
                         local left  = sqrt((gx - x) ^ 2 + (gy - y) ^ 2 + (gz - z) ^ 2)
                         local fresh = { tile = link.tile, poly = link.poly, x = x, y = y, z = z, cost = cost, left = left, total = cost + left, back = node, link = link }
                         if there then
@@ -839,7 +1018,42 @@ function Search:pull(last)
         end
     end
 
+    if self.around then
+        clean, long = self:straighten(edges, clean, long)
+    end
+
     self.path, self.long = clean, long
+end
+
+-- the shortest line may cut through an area that the search went around: then from edge to edge as the search went, without the
+-- points that are not needed
+function Search:straighten(edges, short, long)
+    local map, at = self.map, self.from
+    if map:open(at, short) then
+        return short, long
+    end
+
+    local points, way = {}, {}
+    for i, node in ipairs(edges) do
+        points[i] = { x = node.x, y = -node.y, z = -node.z }
+    end
+
+    points[#points + 1] = { x = self.gx, y = -self.gy, z = -self.gz }
+    at, long            = self.from, 0
+    local i             = 1
+    while i <= #points do
+        local far = i
+        while far < #points and map:clear(at, points[far + 1]) do
+            far = far + 1
+        end
+
+        long            = long + sqrt((points[far].x - at.x) ^ 2 + (points[far].z - at.z) ^ 2)
+        at              = points[far]
+        way[#way + 1]   = at
+        i               = far + 1
+    end
+
+    return way, long
 end
 
 return Nav
