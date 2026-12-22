@@ -25,8 +25,30 @@ permissions:
   statuses: write
 
 jobs:
+  # Pull requests that only change scripts skip the builds, and so the tests (see tools/ci/phoenix/needs_build.py).
+  # The builds only skip on a clear "false": manual runs and a failure in this job build everything.
+  Changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.rule.outputs.build }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Test the rule
+        run: python3 ./tools/ci/phoenix/test_needs_build.py
+
+      - name: Check whether to build
+        id: rule
+        if: github.event_name == 'pull_request'
+        run: python3 ./tools/ci/phoenix/needs_build.py >> "$GITHUB_OUTPUT"
+
   # One job per build: a job that needs a matrix job waits for every leg of it.
   Build_Windows:
+    needs: Changes
+    if: ${{ !cancelled() && needs.Changes.outputs.build != 'false' }}
     name: Build
     uses: ./.github/workflows/runner_build.yml
     with:
@@ -37,6 +59,8 @@ jobs:
       upload_artifact: true
 
   Build_Linux:
+    needs: Changes
+    if: ${{ !cancelled() && needs.Changes.outputs.build != 'false' }}
     name: Build
     uses: ./.github/workflows/runner_build.yml
     with:
@@ -49,6 +73,8 @@ jobs:
 
   # Compile check only: artifact names don't include the compiler, so uploading would clash with the gcc build.
   Build_Clang:
+    needs: Changes
+    if: ${{ !cancelled() && needs.Changes.outputs.build != 'false' }}
     name: Build
     uses: ./.github/workflows/runner_build.yml
     with:

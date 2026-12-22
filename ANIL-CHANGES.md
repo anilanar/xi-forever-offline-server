@@ -156,6 +156,15 @@ aggro mobs; in Valkurm that frees the 8 oasis-area Snipper / Thread Leech pairs)
 (goblin / ghoul, Snipper / Bogy, elementals) and lottery-NM slots (any member with a chance or cooldown) stay. Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. Data files are not in this
 branch, so the script has to run again after each launcher update.
 
+### No server build on GitHub for script-only changes (2026-12-22)
+
+`.github/workflows/phoenix_checks.yml` has a new first job, `Changes`, and the three Build jobs wait for it. A pull request
+that only changes `.lua` and `.md` files under `modules/custom/` or `addons/`, or this file, starts no Build or Test job;
+`Module Lua` and `Module data` still run. Anything else, every manual run and any doubt builds and tests everything.
+The rule is `tools/ci/phoenix/needs_build.py`, with its tests in `test_needs_build.py`. If an upstream merge conflicts in the
+workflow, take upstream's version and put back the `Changes` job and the `needs` and `if` lines on the Build jobs.
+GitHub no longer loads the scripts in a real server for such a change, so our own tests and a game run have to cover that.
+
 ## After an upstream server update
 
 1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5 and v0.5.6, listed above).
