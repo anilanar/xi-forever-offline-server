@@ -11,7 +11,7 @@ import unittest
 SCRIPT = pathlib.Path(__file__).with_name("needs_build.py")
 
 BUILD = "build=true"
-SKIP = "build=false"
+SKIP = "broken on purpose"
 
 
 class NeedsBuild(unittest.TestCase):
