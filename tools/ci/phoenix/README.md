@@ -15,6 +15,7 @@ If an LSB merge conflicts inside one, take upstream's version and re-apply the l
 - `xi_test_skips.md` lists the upstream tests CI skips, with the reason for each and the Phoenix test that replaces it.
 - `setup_tests.py` removes `modules/init.txt` entries for modules missing from the checkout and sets the era settings for the rest of the job.
 - `check_module_lua.py` runs the Lua language server on `modules/`, loading `scripts/` only for its definitions.
+- `needs_build.py` tells `phoenix_checks.yml` whether a pull request needs the server builds and their tests. Script-only ones don't. `test_needs_build.py` tests it.
 - `module_test_coverage.py` checks that every era and phoenix module file `init.txt` enables has a test.
 - `module_test_exemptions.md` lists the module files that do nothing under CI's settings, so have no test.
 
