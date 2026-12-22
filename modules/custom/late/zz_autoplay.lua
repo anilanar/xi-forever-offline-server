@@ -29,8 +29,8 @@ local Packets = require('modules/custom/lua/autoplay_packets')
 -----------------------------------
 local m = Module:new('zz_autoplay')
 
--- Who may use it: character id and name. Nobody else can switch it on. (Owl waits for Anil's own yes.)
-local ALLOWED = { [2] = 'Xctltest' }
+-- Who may use it: character id and name. Nobody else can switch it on. (Owl: Anil's own yes, 2026-12-22)
+local ALLOWED = { [1] = 'Owl', [2] = 'Xctltest' }
 
 local RANGE, MINUTES = 20, 120 -- the settings when nothing else is set
 local REST_HPP       = 70      -- sits down between fights below this, and goes for no new monster of its own

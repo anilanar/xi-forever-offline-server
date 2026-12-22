@@ -263,17 +263,27 @@ local OPEN = { '..........', '..........', '..........', '..........', '........
 -- who may use it
 -----------------------------------
 do
-    local owl = world(OPEN, 4, 4)
-    owl.id, owl.name = 1, 'Owl'
+    local other = world(OPEN, 4, 4)
+    other.id, other.name = 3, 'Stranger'
     for _, line in ipairs({ 'on', 'off', '', 'range 10' }) do send('autoplay', line) end
     send('letgo')
-    check(#W.said == 5 and saw('Not switched on for this character') and not drives[1] and not owl.listener and not W.vars.AUTOPLAY_RANGE, 'Owl is refused, every command')
-    owl.id = 2
+    check(#W.said == 5 and saw('Not switched on for this character') and not drives[3] and not other.listener and not W.vars.AUTOPLAY_RANGE, 'a stranger is refused, every command')
+    for _, wrong in ipairs({ { 1, 'Xctltest' }, { 2, 'Owl' }, { 3, 'Owl' }, { 1, 'owl' } }) do
+        other.id, other.name = wrong[1], wrong[2]
+        send('autoplay', 'on')
+        check(not next(drives), string.format('refused: id %d as %s', wrong[1], wrong[2]))
+    end
+
+    -- Owl may (Anil, 2026-12-22): the whole way, on and off
+    other.id, other.name = 1, 'Owl'
+    GetPlayerByID = function(id) return id == 1 and W.player or nil end
+    local mob = monster(5, 4)
     send('autoplay', 'on')
-    check(not drives[2], 'the right id with another name is refused')
-    owl.id, owl.name = 1, 'Xctltest'
-    send('autoplay', 'on')
-    check(not next(drives), 'the right name with another id is refused')
+    check(drives[1] and not drives[2] and other.listener, 'Owl may use it')
+    check(run(40, function() return mob.hp <= 0 end) and W.drops == 0, 'and is played')
+    send('letgo')
+    check(run(15, function() return not next(drives) end) and not other.listener and W.mode == false, 'and has the keys back')
+    GetPlayerByID = function(id) return id == 2 and W.player or nil end
 end
 
 -----------------------------------
