@@ -1,0 +1,128 @@
+"""Writes modules/custom/lua/autoplay_exits.lua: the areas in which the game client leaves a zone (autoplay_nav.lua).
+
+The client decides when a character crosses a zone line: when it enters a box that only the game's own zone files hold. The
+server knows the middle of each box (`from` in data/zones/*/zone.yaml) and not how large it is or how it is turned, so the
+boxes are copied here from an installed game. This script only reads the game's files. Mog House doors are in it too.
+
+    py modules/custom/tools/gen_autoplay_exits.py "<folder of FINAL FANTASY XI>"        (any folder)
+
+It compares the boxes with the server's zone lines and names what is missing. Run it again after a release changes those.
+"""
+import math
+import os
+import re
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+OUT = os.path.join(ROOT, "modules", "custom", "lua", "autoplay_exits.lua")
+BOXES = 0x36  # the kind of chunk that holds the boxes of a zone
+
+
+def file_tables(game):
+    """[(folder, number, VTABLE, FTABLE)]: which folder has which file number, and where in it"""
+    out = []
+    for n in range(1, 10):
+        end = "" if n == 1 else str(n)
+        base = game if n == 1 else os.path.join(game, "ROM" + end)
+        try:
+            with open(os.path.join(base, "VTABLE%s.DAT" % end), "rb") as v:
+                with open(os.path.join(base, "FTABLE%s.DAT" % end), "rb") as f:
+                    out.append((os.path.join(game, "ROM" + end), n, v.read(), f.read()))
+        except OSError:
+            continue
+    return out
+
+
+def zone_file(tables, zone):
+    number = zone + (100 if zone < 256 else 83635)
+    for folder, n, vtable, ftable in tables:
+        if number < len(vtable) and vtable[number] == n:
+            place = struct.unpack_from("<H", ftable, number * 2)[0]
+            return os.path.join(folder, str(place >> 7), "%d.DAT" % (place & 127))
+    return None
+
+
+def read_boxes(path):
+    """[(name, x, y, z, turn, size x, size y, size z)]: the boxes of a zone file that lead somewhere else"""
+    with open(path, "rb") as f:
+        data = f.read()
+    out, at = [], 0
+    while at + 16 <= len(data):
+        head = struct.unpack_from("<I", data, at + 4)[0]
+        size = ((head >> 7) & 0x7FFFF) * 16
+        if size == 0:
+            break
+        chunk = data[at + 16 : at + size]
+        if head & 0x7F == BOXES and chunk[:3] == b"RID":
+            for i in range(struct.unpack_from("<I", chunk, 48)[0]):
+                box = chunk[64 + i * 64 : 128 + i * 64]
+                x, y, z, _, turn, _, sx, sy, sz = struct.unpack_from("<9f", box)
+                name, to = (box[k : k + 4].rstrip(b"\0") for k in (36, 40))
+                if name[:1] == b"z" and to:
+                    out.append((name.decode("ascii"), x, y, z, turn, sx, sy, sz))
+        at += size
+    return sorted(out)
+
+
+def zone_ids():
+    out = {}
+    with open(os.path.join(ROOT, "data", "enums", "zone.yaml"), encoding="utf-8") as f:
+        for line in f:
+            m = re.match(r"\s+(\w+):\s*(\d+)\s*(#.*)?$", line)
+            if m:
+                out[m[1]] = int(m[2])
+    return out
+
+
+def server_lines(folder):
+    """{name: (x, y, z)}: the zone lines of data/zones/<folder>/zone.yaml"""
+    out, name, inside = {}, None, False
+    path = os.path.join(ROOT, "data", "zones", folder, "zone.yaml")
+    if not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if re.match(r"\S", line):
+                inside = line.startswith("zonelines:")
+            m = inside and re.match(r"  ['\"]?(\w+)['\"]?:", line)
+            if m:
+                name = m[1]
+            m = inside and re.match(r"    from:\s*\[(.*)\]", line)
+            if m:
+                out[name] = tuple(float(v) for v in m[1].split(","))
+    return out
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    tables = file_tables(sys.argv[1])
+    if not tables:
+        sys.exit("No VTABLE.DAT and FTABLE.DAT in %s" % sys.argv[1])
+    lines, count, wrong = [], 0, []
+    for zone, folder in sorted((v, k) for k, v in zone_ids().items()):
+        path = zone_file(tables, zone)
+        boxes = read_boxes(path) if path and os.path.exists(path) else []
+        middles = {b[0]: b[1:4] for b in boxes}
+        for name, middle in server_lines(folder).items():
+            if name not in middles or math.dist(middle, middles[name]) > 0.5:
+                wrong.append("%s %s" % (folder, name))
+        if boxes:
+            count += len(boxes)
+            lines.append("    [%d] = { -- %s" % (zone, folder))
+            for box in boxes:
+                lines.append("        { '%s', %s }," % (box[0], ", ".join("%.3f" % (v + 0.0) for v in box[1:])))
+            lines.append("    },")
+    with open(OUT, "w", encoding="ascii", newline="\n") as f:
+        f.write(
+            "-- Generated by modules/custom/tools/gen_autoplay_exits.py from the game's own zone files. Do not edit by hand.\n"
+            "-- The areas in which the game client leaves a zone. Read by late/zz_autoplay.lua, which keeps out of them.\n"
+            "-- [zone id] = { { name of the zone line, x, y, z of the middle, turn in radians, size along x, y, z before the turn }, ... }\n"
+            "return\n{\n" + "\n".join(lines) + "\n}\n"
+        )
+    print("%d boxes in %d zones. On the server and not here, or elsewhere: %s" % (count, sum(s[4:5] == "[" for s in lines), ", ".join(wrong) or "none"))
+
+
+main()
