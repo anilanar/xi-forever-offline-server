@@ -32,7 +32,7 @@ local LOW_HPP        = 30      -- lets go below this
 local PULL_HPP       = 60      -- goes for no new monster of its own below this
 local LEASH          = 20      -- yalms beyond the range at which a monster is given up
 local SPEED          = 0.2     -- yalms a second that the told place goes, for each point of speed: twice what the character runs
-local LEAD           = 8       -- yalms that it is ahead of the client at most. The client runs at full speed only then: in each
+local LEAD           = 7       -- yalms that it is ahead of the client at most. The client runs at full speed only then: in each
                                -- tick it makes about a quarter of the way to the told place (measured)
 local AHEAD          = 1.5     -- seconds that the client is behind: aim so far ahead of a monster that runs away
 local MOST_WAY       = 150     -- yalms of the longest way it takes
@@ -40,6 +40,7 @@ local POLYGONS       = 150     -- of the walking map, for each tick of a search
 local STALL_SECS     = 4       -- told to walk and standing for so long: plan again
 local STALLS         = 4       -- and after so many: something is wrong, let go
 local SKIP_SECS      = 60      -- a monster without a way to it is left alone for so long
+local TOO_CLOSE      = 0.6     -- yalms
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
 
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
@@ -406,9 +407,22 @@ local function fight(player, d, mob, still)
         return
     end
 
-    -- (from where the client is: that is the place the server looks from)
+    -- it came so close that they stand in each other: a step back, or he has it behind him and does not see it
     local gap = dist(d.client, p)
-    if gap < 10 and gap > 0.3 then
+    if gap < TOO_CLOSE and not runs and not still and d.moved < 0.3 and d.now >= d.backAt then
+        local size = gap > 0.05 and 1.5 / gap or 0
+        local away = { x = d.client.x + (d.client.x - p.x) * size, y = d.client.y, z = d.client.z + (d.client.z - p.z) * size }
+        if size == 0 then
+            away.x = away.x + 1.5
+        end
+
+        d.backAt = d.now + 3
+        d.at     = d.map:step(d.client, away, 1.5)
+        d.at.rot = d.client.rot
+    end
+
+    -- (from where the client is: that is the place the server looks from)
+    if gap < 10 and gap > 0.05 then
         d.at.rot = bearing(d.client, p)
     end
 end
@@ -542,7 +556,7 @@ local function start(player)
     drives[id] =
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = GetSystemTime() + minutes * 60,
-        range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
     }
 
     player:addListener('TICK', 'AUTOPLAY', function(who)

@@ -385,6 +385,25 @@ do
     check(mob.hits > 25, 'it stays on a monster that walks around, hits in 50 ticks: ' .. mob.hits)
     send('letgo'); run(15)
 
+    -- (seen in the game: the rabbit came to rest right behind him, and he never saw it)
+    player = world(OPEN, 3, 4)
+    mob    = monster(5, 4)
+    mob.tough, mob.chases = true, false
+    send('autoplay', 'on')
+    run(30, function() return (mob.hits or 0) > 0 end)
+    run(40)
+    local turn = player.p.rot * math.pi / 128
+    mob.p = { x = player.p.x - math.cos(turn) * 0.17, y = 0, z = player.p.z + math.sin(turn) * 0.17, rot = 0 }
+    drives[2].target.at = nil -- (it came slowly)
+    mob.hits = 0
+    run(20)
+    check(mob.hits > 8 and far(player.p, mob.p) > 0.6, 'it hits a monster that stands in it: ' .. mob.hits)
+    mob.p, mob.hits = { x = player.p.x, y = 0, z = player.p.z, rot = 0 }, 0
+    drives[2].target.at = nil
+    run(20)
+    check(mob.hits > 8, 'also when it stands at the same point: ' .. mob.hits)
+    send('letgo'); run(15)
+
     player = world(OPEN, 3, 4)
     local one, two, away = monster(4, 4), monster(3, 6), monster(7, 7)
     away.level = 50
