@@ -96,9 +96,16 @@ describe('Module: timed NM persistence', function()
             assert(w.mobs[id]).allowed = not disallow
         end
 
-        env.SpawnMob = function(id)
+        env.SpawnMob = function(id, _, respawn)
             local mob = assert(w.mobs[id])
-            w.spawn(mob)
+            if respawn then
+                -- With a third argument the map sets the next interval without spawning.
+                mob.base = respawn
+                mob.allowed = true
+            else
+                w.spawn(mob)
+            end
+
             return mob
         end
 
@@ -216,6 +223,16 @@ describe('Module: timed NM persistence', function()
         end
 
         function methods:setRespawnTime(seconds)
+            -- Knight Crabs are scripted normal mobs. The map scales waits of an hour or more.
+            local rate = xi.settings.main.NM_TIMED_RESPAWN
+            if self.name == 'Knight_Crab' and seconds >= 3600 and rate and rate > 0 and rate ~= 1 then
+                seconds = math.max(60, math.floor(seconds * rate))
+            end
+
+            self:restoreRespawnTime(seconds)
+        end
+
+        function methods:restoreRespawnTime(seconds)
             self.base = seconds
             self.allowed = seconds > 0
             if seconds == 0 then
@@ -563,13 +580,19 @@ describe('Module: timed NM persistence', function()
             return w
         end
 
-        it('keeps the base initialization without a save', function()
+        it('saves the first Simurgh roll and resumes it on restart', function()
             local w = simurghWorld()
             w.boot()
             equal(w.nm:getRespawnTime(), 3600)
             assert(not w.nm:isSpawned())
             assert(w.nm.immunities.DARK_SLEEP, 'base initialize was skipped')
-            equal(#w.writes, 0)
+            equal(#w.writes, 1)
+            equal(w.vars[key], w.now + 3600)
+
+            w = simurghWorld(w.vars, w.now + 600)
+            w.boot()
+            equal(w.nm:getRespawnTime(), 3000, 'restart rerolled the first window')
+            equal(#w.writes, 0, 'restart replaced the original deadline')
         end)
 
         for _, remainder in ipairs({ -100, 0, 1, 59, 60, 61, 1800 }) do
@@ -639,10 +662,18 @@ describe('Module: timed NM persistence', function()
 
         it('does not invent a deadline when no respawn was scheduled', function()
             local w = simurghWorld()
-            w.initialize()
+            w.boot()
+            w.now = w.nm.pending
+            w.tick()
+            assert(w.nm:isSpawned())
+            equal(w.vars[key], 0, 'spawn did not clear the first deadline')
+
+            -- Isolate the persistence listener from Simurgh's normal despawn roll.
+            w.writes = {}
             w.nm:setRespawnTime(0)
             w.trigger(w.nm, 'DESPAWN')
             equal(#w.writes, 0)
+            equal(w.vars[key], 0)
         end)
 
         it('keeps the two Anemone deadlines separate', function()
@@ -672,22 +703,27 @@ describe('Module: timed NM persistence', function()
         }
         for _, row in ipairs(rows) do
             for _, remainder in ipairs({ 0, -10, 300 }) do
-                it(row[3] .. ' handles the zone boot reroll with saved remainder ' .. remainder, function()
+                it(string.format('%s protects the first or saved deadline at zone boot (%d seconds saved)', row[3], remainder), function()
                     local key = '[PXI][TNM]' .. row[3]
                     local w = newWorld(remainder ~= 0 and { [key] = 2000000 + remainder } or {})
                     w.setIds(row[2], { [row[4]] = row[5] })
-                    local mob = w.addMob(row[1], row[3], row[5], 172800)
+                    local mob = w.addMob(row[1], row[3], row[5], 0)
                     w.loadMob(row[1], row[3])
+                    -- The mob rolls 48 to 72 hours. Simulate a competing zone override.
+                    local firstWindow = 48 * 3600
+                    local deadline = w.now + (remainder == 0 and firstWindow or remainder)
                     local called = 0
                     w.setZoneHandler(row[1], 'onInitialize', function()
                         called = called + 1
+                        equal(w.vars[key], deadline, 'deadline missing before zone initialization')
                         mob:setRespawnTime(43200)
                     end)
 
                     w.applyModule()
                     w.boot()
                     equal(called, 1, 'base zone initialize was skipped')
-                    equal(mob:getRespawnTime(), remainder == 0 and 43200 or math.max(remainder, 60))
+                    equal(w.vars[key], deadline)
+                    equal(mob:getRespawnTime(), math.max(deadline - w.now, 60))
                     assert(not mob:isSpawned())
                 end)
             end
@@ -855,12 +891,19 @@ describe('Module: timed NM persistence', function()
         local pairVar = '[PXI][TNM]' .. row[3] .. '_' .. row[6]
         local pickVar = pairVar .. '_Next'
 
-        it(row[3] .. '/' .. row[6] .. ' keeps the zone roll without a save', function()
+        it(row[3] .. '/' .. row[6] .. ' saves the first zone selection and resumes its timer', function()
             local world, first, second = pairWorld(row)
             world.boot()
             equal(first:getRespawnTime(), 0)
             equal(second:getRespawnTime(), 900)
-            equal(world.env.GetServerVariable(pairVar), 0)
+            equal(world.vars[pairVar], world.now + 900)
+            equal(world.vars[pickVar], second:getID())
+
+            world, first, second = pairWorld(row, world.vars, world.now + 300)
+            world.boot()
+            equal(first:getRespawnTime(), 0)
+            equal(second:getRespawnTime(), 600, 'restart rerolled the selected mob')
+            equal(world.vars[pickVar], second:getID())
         end)
 
         for source = 1, 2 do
@@ -1517,6 +1560,77 @@ describe('Module: timed NM persistence', function()
             return w
         end
 
+        it('restores an already scaled crab deadline on either side of the one hour cutoff', function()
+            for _, rate in ipairs({ 0.05, 0.3, 1, 1.5, 2, 10 }) do
+                for _, seconds in ipairs({ 3599, 3600, 3601, 4501, 7201 }) do
+                    local w = newKingWorld({ [deadlineVar] = 2000000 + seconds, [windowVar] = 75900 })
+                    w.xi.settings.main.NM_TIMED_RESPAWN = rate
+                    w.boot()
+                    for _, crab in ipairs(w.crabs) do
+                        equal(crab:getRespawnTime(), seconds, 'restore at rate ' .. rate)
+                    end
+
+                    w.spawnCrabs()
+                    equal(w.crabs[1].base, 75900)
+                end
+            end
+        end)
+
+        it('keeps the remaining crab wait when the paused or real-time module restores after Phoenix', function()
+            for _, mode in ipairs({ 1, 2 }) do
+                local w = newKingWorld({ ['[NMT]beat'] = 1999900, ['[NMT]rate'] = 2000 })
+                local env = w.env
+                env._G = env
+                env.os = { time = env.GetSystemTime }
+                env.print = function(message)
+                    assert(not message:find('could not', 1, true), message)
+                end
+
+                w.xi.settings.main.NM_TIMER_MODE = mode
+                w.xi.settings.main.NM_TIMED_RESPAWN = 2
+                w.xi.zone.JUGNER_FOREST = 104
+                env.GetZone = function(zone)
+                    if zone == w.xi.zone.JUGNER_FOREST then
+                        return { getMobs = function() return w.order end }
+                    end
+                end
+
+                w.rollValue = 2
+                w.boot()
+                for _, mob in ipairs(w.order) do
+                    function mob:isTimedNM()
+                        return self == w.king or self.base >= 3600
+                    end
+
+                    function mob:getZoneID()
+                        return w.xi.zone.JUGNER_FOREST
+                    end
+
+                    function mob:getSpawnSlotMobs()
+                        return {}
+                    end
+
+                    if mob ~= w.king then
+                        w.vars['[NMT]' .. mob.id] = 2004501
+                    end
+                end
+
+                local timers = setfenv(assert(loadfile('modules/custom/late/nm_timers.lua')), env)()
+                local server = {}
+                for _, override in ipairs(timers.overrides) do
+                    local key = override.name:match('^xi%.server%.(.+)$')
+                    server[key] = setfenv(function()
+                    end, env)
+                    env.applyOverride(server, key, override.func)
+                end
+
+                server.onServerStart()
+                for _, crab in ipairs(w.crabs) do
+                    equal(crab:getRespawnTime(), mode == 1 and 4601 or 4501)
+                end
+            end
+        end)
+
         it('keeps the normal boot roll when nothing was saved', function()
             local state = newKingWorld()
             state.rollValue = 6
@@ -1530,6 +1644,56 @@ describe('Module: timed NM persistence', function()
             equal(state.vars[deadlineVar] or 0, 0)
             equal(state.vars[windowVar] or 0, 0)
             assert(state.king.immunities.DARK_SLEEP, 'base initialize did not run')
+        end)
+
+        it('uses the short server-start delay only to bring back crabs saved alive', function()
+            local state = newKingWorld()
+            state.rollValue = 2
+            state.boot()
+            for _, crab in ipairs(state.crabs) do
+                equal(crab.base, 4500)
+                -- nm_timers restores an already living mob after 10 seconds.
+                crab:setRespawnTime(10)
+            end
+
+            state.spawnCrabs()
+            for index, crab in ipairs(state.crabs) do
+                local diedAt = state.now
+                crab:despawn()
+                state.tick()
+                assert(not crab.spawned, 'crab returned on the first spawn wave')
+                if index < 10 then
+                    equal(crab.pending, diedAt + 4500)
+                    equal(state.king:getLocalVar('[POP]King_Arthro'), index)
+                end
+            end
+
+            equal(state.king.spawns, 1)
+            for _, crab in ipairs(state.crabs) do
+                assert(not crab.pending and not crab.allowed)
+            end
+        end)
+
+        it('keeps the saved Knight Crab interval and remaining time scaled exactly once', function()
+            local state = newKingWorld()
+            state.xi.settings.main.NM_TIMED_RESPAWN = 0.05
+            state.boot()
+            state.env.SpawnMob(kingArthroId)
+            state.king:despawn()
+            equal(state.vars[windowVar], 3795)
+            state = newKingWorld(state.vars, state.now + 100)
+            state.xi.settings.main.NM_TIMED_RESPAWN = 0.05
+            state.boot()
+            equal(state.crabs[1]:getRespawnTime(), 3695)
+            state = newKingWorld(state.vars, state.now + 200)
+            state.xi.settings.main.NM_TIMED_RESPAWN = 0.05
+            state.boot()
+            equal(state.crabs[1]:getRespawnTime(), 3495)
+            state.spawnCrabs()
+            for _, crab in ipairs(state.crabs) do
+                equal(crab.base, 3795)
+                equal(crab.spawns, 1)
+            end
         end)
 
         it('keeps restored scripted crabs enabled regardless of initialize order', function()

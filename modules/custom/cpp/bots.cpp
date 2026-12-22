@@ -25,6 +25,7 @@
     BotAttack(charId, target) / BotAttackOff(charId)  BotCast(charId, spellId, target)
     BotWeaponSkill(charId, wsId, target)              BotAbility(charId, abilityId, target)
     BotShoot(charId, target) (a ranged attack, /shoot)
+    BotQuarry(charId) / BotSprint(charId) (in a Ballista match)   BotTalk(charId, npc)
     BotChat(charId, kind, text)  kind: 0 say, 1 shout, 4 party
     BotAnswerInvite(charId, accept)                   BotLeaveParty(charId)
     BotInvite(charId, playerEntity[, "alliance"]) (the bot invites you)  BotMakeLeader(charId, name)
@@ -2364,6 +2365,13 @@ auto action(uint32 charId, GP_CLI_COMMAND_ACTION_ACTIONID id, CBaseEntity* PTarg
         return false;
     }
 
+    // (2026-12-21, Discord mark devlin) between two zones it has none, and the handler looks its target up there: "attack"
+    // while a fallen mate was on its way to its Home Point crashed the map server
+    if (PChar->loc.zone == nullptr)
+    {
+        return false;
+    }
+
     // a resting bot stands up first: the server refuses every action from someone who is /healing
     // ("Invalid state: Healing"), which left bots sitting next to a monster they believed they were fighting
     if (PChar->animation == xi::Animation::Healing && id != GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu)
@@ -3145,6 +3153,20 @@ class BotsModule : public CPPModule
         // a ranged attack (bow, gun, crossbow, throwing), the same packet as /shoot (bots_party.lua: RNG / COR / pullers)
         ::lua.set_function("BotShoot", [](uint32 charId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Shoot, targetOf(target), 0); });
+
+        // (2026-12-21) Ballista (modules/ballista): /quarry and /sprint, and a press on an NPC (a rook), the same packets a
+        // client sends, so the match engine's own checks, waits and penalties hold for a bot as for a player
+        ::lua.set_function("BotQuarry", [](uint32 charId) -> bool
+                           { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Quarry, nullptr, 0); });
+
+        ::lua.set_function("BotSprint", [](uint32 charId) -> bool
+                           { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Sprint, nullptr, 0); });
+
+        ::lua.set_function("BotTalk", [](uint32 charId, const sol::object& target) -> bool
+                           {
+                               CBaseEntity* PTarget = targetOf(target);
+                               return PTarget != nullptr && action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Talk, PTarget, 0);
+                           });
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
@@ -4587,6 +4609,13 @@ class BotsModule : public CPPModule
 
                                if (!PHead->PParty)
                                {
+                                   // BotJoinParty defers a join while the leader's saved party reloads.
+                                   // Report the pending request without scheduling another one.
+                                   if (squad::alliance::SwitchedOn() && PHead->ReloadParty())
+                                   {
+                                       return "the party has not loaded yet (reload pending)";
+                                   }
+
                                    return "";
                                }
 

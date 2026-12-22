@@ -300,6 +300,43 @@ for _, row in ipairs(LEGACY_NPCS) do
     end
 end
 
+-- The Root of the Problem. Chumimi accepts a mate's job, but the second canal marker
+-- needs that Black Mage's actual Manafont. Let the marker decide the event and progress.
+m:addOverride('xi.zones.Toraimarai_Canal.npcs.qm10.onTrigger', function(player, npc)
+    local v2 = rawget(xi, 'v2')
+    if
+        player:getMainJob() == J.BLM or
+        player:getQuestStatus(xi.questLog.WINDURST, xi.quest.id.windurst.THE_ROOT_OF_THE_PROBLEM) ~= xi.questStatus.QUEST_ACCEPTED or
+        not v2 or not v2.member or type(v2.member.heldBy) ~= 'function'
+    then
+        return super(player, npc)
+    end
+
+    local owner = player:getID()
+    for _, mate in ipairs(player:getPartyWithTrusts() or {}) do
+        if
+            mate:getID() ~= owner and
+            mate:getObjType() == xi.objType.PC and
+            mate:getZoneID() == player:getZoneID() and
+            mate:isAlive() and
+            mate:getMainJob() == J.BLM and
+            mate:hasStatusEffect(xi.effect.MANAFONT)
+        then
+            local ok, holder = pcall(v2.member.heldBy, mate)
+            if ok and holder == owner then
+                local proxy = standIn(player, mate)
+                proxy.hasStatusEffect = function(_, effect, ...)
+                    return effect == xi.effect.MANAFONT or player:hasStatusEffect(effect, ...)
+                end
+
+                return super(proxy, npc)
+            end
+        end
+    end
+
+    return super(player, npc)
+end)
+
 -- (2026-12-08, mir1000: RNG AF1 and RDM AF2 did not start with the mate's job) every artifact quest gets the mate's job.
 -- Run at server start, and again by late/zz_af_party_again.lua after the late modules: a late module that loads a
 -- fresh copy of a quest (quest_waits.lua: Enveloped in Darkness, Yomi Okuri, A Thief in Norg ...) and drops the older

@@ -19,6 +19,7 @@ local now = 1000
 os.time = function() return now end
 xi = { bots = { REST_NEAR = 20 }, animation = { NONE = 0, HEALING = 33 }, v2 = { party = { alliancesOn = function() return true end, campRestOn = function() return CAMP_REST end } } }
 CAMP_REST = true
+xi.effect = { LEAVEGAME = 'leaving' }
 assert(loadstring(between('xi.bots.REST_AGAIN = 4', 'xi.bots.fightPause = function')))()
 xi.bots.isCasting = function(bot) return bot.casting > 0 end
 xi.bots.steppingIn = function(bot) return bot.walksIn == true end
@@ -31,7 +32,7 @@ return function(bot, st, leader, camp, id)
 -- one member and its player; rules: what its gambit engine does this second while it sits or stands (gambit_char_controller.cpp)
 local function world(hp, mp, row, engine, pets)
     SquadRestRulesEngine = engine ~= false and function() return 1 end or nil
-    local W = { sits = 0, stands = 0, log = {}, keeps = false, synced = 0 }
+    local W = { sits = 0, stands = 0, log = {}, synced = 0 }
     local bot = { hp = hp, mp = mp, anim = 0, casting = 0, vars = {}, maxMp = 100 }
     function bot:getHPP() return self.hp end
     function bot:getMPP() return self.mp end
@@ -44,6 +45,9 @@ local function world(hp, mp, row, engine, pets)
     function bot:getPos() return { x = 0, y = 0, z = 0 } end
     function bot:getParty() return {} end
     local leader = { anim = 0, x = 0, vars = {} }
+    function leader:hasStatusEffect(effect)
+        return effect == xi.effect.LEAVEGAME and self.leaving == true
+    end
     function leader:getPos() return { x = self.x, y = 0, z = 0 } end
     function leader:getAnimation() return self.anim end
     function leader:getCharVar(k) return self.vars[k] or 0 end
@@ -56,7 +60,13 @@ local function world(hp, mp, row, engine, pets)
         return true
     end
     BotStop, BotFollow, BotMoveTo, BotIsMoving = function() end, function() end, function() end, function() return false end
-    W.think = turn(pets or { keepsAvatarUp = function() return W.keeps end }, { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }, 8,
+    local partyPlay = { engineDrives = function() W.synced = W.synced + 1 return true end, juice = function() return false end, act = function() end }
+    W.meals = 0
+    function partyPlay.eatBeforeRest()
+        W.meals = W.meals + 1
+        return false
+    end
+    W.think = turn(pets or {}, partyPlay, 8,
         function() return { x = 0, y = 0, z = 0 } end, function() return false end)
     -- n seconds; rule(): true when a rule can act this second
     function W.run(n, rule, camp)
@@ -110,8 +120,14 @@ W = world(100, 60, 100) W.run(10) W.leader.x = 10 W.run(1)
 check(not sitting(W), 'you move: up at once')
 W = world(100, 60, 100) W.st.requestUntil = now + 100 W.run(20)
 check(W.sits == 0, 'it works on a request of yours: no')
-W = world(100, 60, nil) W.keeps = true W.run(20)
-check(W.sits == 0, 'without plans a Summoner that keeps its avatar out: not for MP (its "Between pulls" choice)')
+W = world(100, 60, nil) W.leader.vars.SQUAD_IDLEREST_PCT = 40 W.run(20)
+check(W.sits == 0, 'without plans, !squad idlerest 40: 60 % stands')
+W.bot.mp = 39 W.run(2)
+check(sitting(W) and W.bot.vars.SQUAD_REST_RULES == 1, '... 39 % sits, and its rules come first as with a plan')
+W = world(100, 39, 30) W.leader.vars.SQUAD_IDLEREST_PCT = 40 W.run(20)
+check(W.sits == 0, 'a plan in use: its row decides, not that %')
+W = world(100, 60, 50, false) W.run(20)
+check(W.sits == 0, 'its rules cannot run while it sits, row 50: 60 % stands')
 
 -- 2. its rules first
 W = world(100, 50, 100) W.run(10)
@@ -141,6 +157,33 @@ W.run(4) check(W.bot.anim == 33, '... then down again')
 
 -- 3. at camp the same row
 local camp = {}
+for _, atCamp in ipairs({ false, true }) do
+    local spot = atCamp and camp or nil
+    local where = atCamp and 'camp' or 'field'
+    W = world(100, 45, nil)
+    W.st.stillSince = now - 10
+    W.st.requestUntil = now + 4
+    W.bot.casting = 9
+    W.run(8, nil, spot)
+    check(W.sits == 0 and W.meals == 0, string.format('%s: a long cast outlasts the request timer', where))
+    W.run(1, nil, spot)
+    check(sitting(W) and W.meals == 1, string.format('%s: it rests after the cast', where))
+
+    for _, row in ipairs({ false, 100 }) do
+        local mode = row and 'plans on' or 'plans off'
+        W = world(100, 45, row or nil, nil, { pactBusy = function() return true end })
+        W.run(30, nil, spot)
+        check(W.sits == 0 and W.meals == 0, string.format('%s, %s: pending Blood Pact prevents rest', where, mode))
+        W = world(100, 100, row or nil)
+        W.leader.anim, W.leader.leaving = 33, true
+        W.run(30, nil, spot)
+        check(W.sits == 0 and W.meals == 0, string.format('%s, %s: shutdown triggers no meal or rest', where, mode))
+        W.leader.leaving = false
+        W.run(1, nil, spot)
+        check(sitting(W) and W.meals == 1, string.format('%s, %s: normal /heal still checks for food and rests', where, mode))
+    end
+end
+
 W = world(100, 95, 100) W.run(2, nil, camp)
 check(sitting(W), 'camp, rest 100: 95 % sits')
 W = world(100, 70, 50) W.run(5, nil, camp)
@@ -162,12 +205,12 @@ for _, case in ipairs({ { nil, true, 'without plans' }, { 100, false, 'a map ser
     check(sitting(W) and W.bot.vars.SQUAD_REST_RULES == nil, case[3] .. ': below 75 % MP it sits, its engine is told nothing')
     W.bot.anim = 0 W.run(1)
     check(W.bot.anim == 33, case[3] .. ': stood up, it sits down at once')
-    W = world(71, 100, case[1], case[2]) W.run(20)
-    check(W.sits == 0, case[3] .. ': 71 % HP stands')
+    W = world(76, 100, case[1], case[2]) W.run(20)
+    check(W.sits == 0, case[3] .. ': 76 % HP stands (2026-12-21: one line for HP and MP)')
     W = world(100, 76, case[1], case[2]) W.run(3, nil, camp)
     check(W.sits == 0, case[3] .. ', camp: 76 % MP stands')
-    W.bot.hp = 79 W.run(1, nil, camp)
-    check(sitting(W), case[3] .. ', camp: below 80 % HP it sits')
+    W.bot.hp = 74 W.run(1, nil, camp)
+    check(sitting(W), case[3] .. ', camp: below 75 % HP it sits, as away from camp')
 end
 W = world(100, 50, nil) W.leader.vars.SQUAD_IDLEREST_OFF = 1 W.run(20)
 check(W.sits == 0, 'without plans, !squad idlerest off: it stands')
@@ -186,12 +229,16 @@ do
     f:close()
     check(engine:find('auto HpRulesAreSupport(const CBattleEntity* PMember) -> bool\n{\n    return PMember->GetLocalVar("SQUAD_REST_RULES") != 0;\n}', 1, true) ~= nil,
         'gambits_container.cpp: one switch decides for whom')
-    check(select(2, engine:gsub('IsSupportGambit%(gambit, hpRules%)', '')) == 3 and not engine:find('IsSupportGambit(gambit))', 1, true),
+    -- The Sneak and Trick Attack window also checks support. Check the three rest conditions directly.
+    check(engine:find('restRules && IsSupportGambit(gambit, hpRules)', 1, true) and
+        engine:find('supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
+        engine:find('OutOfPlace && squadMate && !supportOnly && !wakeOnly && !IsSupportGambit(gambit, hpRules)', 1, true) and
+        not engine:find('IsSupportGambit(gambit))', 1, true),
         '... for a member that sits, stands by, or is on its way to its spot')
 end
 
 -- (2026-12-17, review) a Summoner whose set has "no avatar, out of combat: summon": it sat and let the avatar go, stood up and called it,
--- sat ... The real Pets.keepsAvatarUp and Pets.rest (bots_pets.lua); resting gives 2 % MP a second, the avatar takes 1
+-- sat ... The real Pets.idle and Pets.rest (bots_pets.lua); resting gives 2 % MP a second, the avatar takes 1
 do
     local f = assert(io.open(ROOT .. '/modules/custom/lua/bots_pets.lua', 'rb'))
     local petSrc = f:read('*a'):gsub('\r\n', '\n')
@@ -201,6 +248,7 @@ do
     local Pets = assert(loadstring('local SMN, petOf, avatarOut, now = ...\nlocal Pets = {}\n' .. petSrc:sub(from)))(15,
         function() return avatar or nil end, function() return avatar or nil end, function() return now end)
     Pets.byRules = function() return true end
+    Pets.finishPact = function() end
     Pets.smnPrefs = function() return { S = {}, settings = { between = 0 } } end
     local function summoner(mp, row)
         avatar, calls = false, 0
@@ -249,10 +297,15 @@ do
     avatar = true
     S.seconds(15, false)
     check(avatar and S.sits == 0, 'rest off: up, with its avatar')
+    -- (2026-12-21, the owner) the same without plans: no line of its own for a Summoner any more
     S = summoner(60, nil)
     avatar = true
     S.seconds(15, false)
-    check(avatar and S.sits == 0, 'without plans: the line of before')
+    check(not avatar and sitting(S), 'without plans: below 75 % it lets the avatar go and rests, as every job')
+    S = summoner(80, nil)
+    avatar = true
+    S.seconds(4, false)
+    check(avatar and S.sits == 0, '... above it: up, with its avatar')
     S = summoner(20, 100)
     S.seconds(60, true)
     check(calls == 1 and avatar, 'Summoner at 20 % MP: the avatar its rule called is kept: called ' .. calls)

@@ -79,6 +79,19 @@ check(safeSilver:getCharVar('[HC]Dead') == 0, 'Silver: knocked out on a job at 7
 safeSilver.mjob = 3; safeSilver.jobs[3] = 20; safeSilver.dead = true; xi.player.onPlayerDeath(safeSilver)
 check(safeSilver:getCharVar('[HC]Dead') > 0, 'Silver: on a job under 75 it still falls for good')
 
+-- (2026-12-21) a knock-out in a Ballista match is no death, for Steel or for Silver
+steel.mjob = 2; steel.jobs[2] = 30; steel.vars['[HC]Reset'] = 0
+local steelDeaths = steel:getCharVar('[HC]Deaths')
+steel.inMatch = true; steel.dead = true; xi.player.onPlayerDeath(steel); steel.dead, steel.inMatch = false, nil; runTimers()
+check(steel:getCharVar('[HC]Reset') == 0 and steel.jobs[2] == 30, 'Steel: a knock-out in a Ballista match keeps the level')
+check(steel:getCharVar('[HC]Deaths') == steelDeaths, 'Steel: a knock-out in a Ballista match is not counted')
+steel.mjob = 1
+local matchSilver = newPlayer(32, 'Silmatch'); matchSilver.vars['[HC]Mode'] = 3; matchSilver.jobs[1] = 20
+matchSilver.inMatch = true; matchSilver.dead = true; xi.player.onPlayerDeath(matchSilver)
+check(matchSilver:getCharVar('[HC]Dead') == 0, 'Silver: knocked out in a Ballista match, the character lives on')
+matchSilver.inMatch = false; xi.player.onPlayerDeath(matchSilver)
+check(matchSilver:getCharVar('[HC]Dead') > 0, 'Silver: a fall before the match begins still counts')
+
 xi.player.onPlayerDeath(iron); check(iron:getCharVar('[HC]Deaths') == 1 and iron:getCharVar('[HC]Reset') == 0, 'Iron death counted only')
 
 -- out file

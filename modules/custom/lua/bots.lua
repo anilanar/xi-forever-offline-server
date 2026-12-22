@@ -713,10 +713,18 @@ xi.bots.REST_FIGHT = { band = 20, cooldown = 15, resit = 3, away = 10, reach = 2
 -- full and nothing else is to do, and its rules come first. The engine asks SQUAD_REST_RULES. Without plans, or on an older map
 -- server: false, and the numbers of before decide (low HP or MP), as a seated member's cures would wait until it is full.
 -- -> true or false, and the row: 0 off, else the % of HP or MP below which it rests; nil without plans
+-- (2026-12-21, the owner: the player's setting decides, no hidden lines) without plans the player's own % (!squad idlerest <10-100>:
+-- SQUAD_IDLEREST_PCT) is that row; with none set it is xi.bots.REST_LINE, one number for HP and MP, at camp or not, every job
 xi.bots.REST_AGAIN = 4 -- seconds it stays up after a rule before it sits again
+xi.bots.REST_LINE = 75
 xi.bots.restRules = function(bot, leader)
     local calls = xi.alliance ~= nil and type(xi.alliance.calls) == 'table' and xi.alliance.calls or nil
     local row = calls ~= nil and type(calls.planValue) == 'function' and calls.planValue(bot, leader, 'rest') or nil
+    if row == nil and leader:getCharVar('SQUAD_IDLEREST_OFF') ~= 1 then
+        local own = tonumber(leader:getCharVar('SQUAD_IDLEREST_PCT')) or 0
+        row = own >= 10 and math.min(own, 100) or nil
+    end
+
     local on = row ~= nil and type(rawget(_G, 'SquadRestRulesEngine')) == 'function' and bot:getGambitsEnabled()
     if (bot:getLocalVar('SQUAD_REST_RULES') ~= 0) ~= on then
         bot:setLocalVar('SQUAD_REST_RULES', on and 1 or 0)
@@ -730,6 +738,16 @@ end
 xi.bots.ITEM_BUSY = 3
 xi.bots.usingItem = function(bot)
     return os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY
+end
+
+-- A requested spell can outlast the request timer. Logout and shutdown also look like /heal,
+-- but should never start a rest or its meal. A normal /heal still brings the party down.
+xi.bots.idleRestBusy = function(bot, leader, st, rulesFirst)
+    if xi.bots.isCasting(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
+        return true
+    end
+
+    return rulesFirst and os.time() < (st.restAgain or 0)
 end
 
 xi.bots.fightPause = function(bot, st, leader, target)
@@ -812,11 +830,23 @@ xi.bots.fightPause = function(bot, st, leader, target)
         rf.held = magicHeld or nil -- (below its setting when the hold ended: it rests on as usual)
         -- stood up by its engine for a Wake to act action: down again RESIT s after, once the action is over
         -- (2026-12-18, Discord Kupo Nut "Drink with (wake)") an item use is such an action too: no /heal while it drinks
-        if not healing and not xi.bots.isCasting(bot) and not xi.bots.usingItem(bot) then
+        -- (2026-12-21) and a Blood Pact: its avatar was called for it, it goes in the next seconds; then the avatar goes home again
+        local okP, pets = pcall(require, 'modules/custom/lua/bots_pets')
+        local pact = okP and type(pets) == 'table' and pets.pactBusy ~= nil and pets.pactBusy(bot)
+        if pact then
+            rf.resitAt = nil
+            if not healing then
+                pets.finishPact(bot, target)
+            end
+        elseif not healing and not xi.bots.isCasting(bot) and not xi.bots.usingItem(bot) then
             if not rf.resitAt then
                 rf.resitAt = now + RF.resit
             elseif now >= rf.resitAt then
                 rf.resitAt = nil
+                if bot:getMainJob() == xi.job.SMN then
+                    pcall(pets.rest, bot, st, false)
+                end
+
                 BotHeal(id, true)
             end
         end
@@ -842,6 +872,13 @@ xi.bots.fightPause = function(bot, st, leader, target)
 
     if BotIsMoving(id) then
         BotStop(id)
+    end
+
+    -- (2026-12-21, Discord tealeah) a Summoner lets its avatar go before it sits, as between fights: its upkeep ate the rest
+    if bot:getMainJob() == xi.job.SMN then
+        pcall(function()
+            require('modules/custom/lua/bots_pets').rest(bot, st, false)
+        end)
     end
 
     BotHeal(id, true)
@@ -4123,28 +4160,19 @@ think = function(bot, token)
             -- (2026-12-16, plans) or the plan's Defaults row "Rest between fights" for this member
             local rulesFirst, restRow = xi.bots.restRules(bot, leader)
 
-            -- (2026-12-11, A after v0.4.22) a Summoner keeping its avatar out does not sit for MP while its MP is above its
-            -- "Between pulls" line, nor with you, as a squad-mate trust (bots_pets.lua Pets.keepsAvatarUp)
-            local okKeep, keepUp = false, false
-            if petsMod and petsMod.keepsAvatarUp then
-                okKeep, keepUp = pcall(petsMod.keepsAvatarUp, bot)
-                -- (2026-12-17, soak) the plan's row wins over that line: it lets the avatar go and sits (Pets.rest: one its rules
-                -- call between fights it keeps, and sits with it). Row off: it stays up with it
-                keepUp = okKeep and keepUp == true and (restRow == nil or restRow == 0)
-            end
-
-            -- (2026-12-17, review) it sits with its avatar (bots_pets.lua Pets.rest, st.petKept): it stays down till it is full
+            -- (2026-12-21) a Summoner rests by the same setting as every job; its avatar goes home first (bots_pets.lua Pets.rest)
+            -- (2026-12-17, review) or it sits with its avatar (st.petKept)
             st.petKept = st.resting and st.petKept or nil
-            keepUp = keepUp and not st.petKept
 
             -- (2026-12-12) the next pull waits for its HP or MP: it sits down for them, also above the lines below (a Healer MP
             -- of 90% waited for ever for one at 80%) and with an avatar out
             local awaited = camp ~= nil and not camp.paused and camp.waitIds ~= nil and camp.waitIds[id] == true
-            keepUp = keepUp and not awaited
 
-            local hurt = bot:getHPP() < 70 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
-            local full = bot:getHPP() >= 100 and (keepUp or bot:getMaxMP() == 0 or bot:getMPP() >= 100)
-            local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING and not keepUp
+            -- (its rules cannot run while it sits: Gambits off, or an older map server) a lower % of the player's still counts
+            local line = math.min((restRow or 0) > 0 and restRow or 100, xi.bots.REST_LINE)
+            local hurt = bot:getHPP() < line or (bot:getMaxMP() > 0 and bot:getMPP() < line)
+            local full = bot:getHPP() >= 100 and (bot:getMaxMP() == 0 or bot:getMPP() >= 100)
+            local leaderRests = xi.animation and leader:getAnimation() == xi.animation.HEALING
             -- (2026-11-22, K-Andy: "when you sit down your group should also") when you /heal the bot sits with you even
             -- at full HP and MP, and gets up when you do; on its own it still only sits when it is low
             -- (2026-12-06, parity audit gap 9) !squad idlerest off (SQUAD_IDLEREST_OFF): it sits only when you /heal, as the mates
@@ -4158,7 +4186,8 @@ think = function(bot, token)
             local onRequest = (st.requestUntil or 0) > os.time()
             -- (2026-12-17) its rules come first (xi.bots.restRules): not while a rule of its acts or walks it in for an area
             -- spell, nor in the seconds after; and the row's own % is the line, for HP and MP (100: whenever it is not full)
-            local busy = false
+            -- (2026-12-21, the owner) nor while a Blood Pact is on its way: with rest 100 the summon's MP sat it down before the pact went
+            local pact = petsMod ~= nil and petsMod.pactBusy ~= nil and petsMod.pactBusy(bot)
             if rulesFirst then
                 if xi.bots.isCasting(bot) or (st.mode == 'follow' and not camp and xi.bots.steppingIn(bot)) then
                     st.restAgain = os.time() + xi.bots.REST_AGAIN
@@ -4166,14 +4195,14 @@ think = function(bot, token)
                     st.restAgain = nil
                 end
 
-                busy = os.time() < (st.restAgain or 0)
-                hurt = idleRest and (bot:getHPP() < restRow or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < restRow))
+                hurt = idleRest and (bot:getHPP() < restRow or (bot:getMaxMP() > 0 and bot:getMPP() < restRow))
                 if st.resting and not xi.bots.isCasting(bot) and st.mode == 'follow' and not camp and xi.bots.steppingIn(bot) then
                     st.resting = nil
                     BotHeal(id, false)
                 end
             end
 
+            local busy = pact or xi.bots.idleRestBusy(bot, leader, st, rulesFirst)
             local wantRest = not camp and not onRequest and not busy and
                 (leaderRests or (idleRest and not full and hurt and os.time() - st.stillSince >= REST_STILL_S))
                 and bot:checkDistance(leader) < (xi.v2.party.alliancesOn() and xi.bots.REST_NEAR or 10) -- (off: the release's 10)
@@ -4226,10 +4255,7 @@ think = function(bot, token)
                     -- (2026-11-18, Impending Descent: at camp they never sat) they also sit when you /heal, and when a
                     -- little low (the same as away from camp); a last step towards the spot no longer keeps them up
                     local restOn = not (xi.v2.party and xi.v2.party.campRestOn) or xi.v2.party.campRestOn(leader)
-                    local low = awaited or bot:getHPP() < 80 or (not keepUp and bot:getMaxMP() > 0 and bot:getMPP() < 75)
-                    if rulesFirst then
-                        low = awaited or hurt -- (2026-12-17) the plan's row at camp too: one rule for the player
-                    end
+                    local low = awaited or hurt -- (2026-12-17) the plan's row at camp too: one rule for the player
 
                     -- (2026-11-22, K-Andy) with you at camp too: full or not, it sits while you /heal
                     if
@@ -4328,6 +4354,11 @@ think = function(bot, token)
                     st.restAgain = os.time() + xi.bots.REST_AGAIN
                 elseif not busy then
                     st.restAgain = nil
+                    -- (2026-12-21) an avatar called for a pact goes home before it sits again
+                    if petsMod and petsMod.rest then
+                        pcall(petsMod.rest, bot, st, rulesFirst)
+                    end
+
                     BotHeal(id, true)
                 end
             end
@@ -7394,14 +7425,16 @@ xi.v2.requests.busy = function(bot)
 end
 
 -- (Squadmates V2, 2026-12-12) the request runner above, for custom/v2/requests.lua. -> true (done), false, or the spell to ask for
-local function bodyRequest(player, text)
+-- may(bot), or nil: only the bots it says true for (2026-12-21: the camp's top-up)
+local function bodyRequest(player, text, may)
     local bots = {}
     for _, member in pairs(xi.bots.lineParty(player, 'act') or player:getPartyWithTrusts() or {}) do
         if
             member:getObjType() == xi.objType.PC and
             BotIsBot(member:getID()) and
             member:isAlive() and
-            member:getZoneID() == player:getZoneID()
+            member:getZoneID() == player:getZoneID() and
+            (may == nil or may(member))
         then
             bots[#bots + 1] = member
         end
@@ -7486,8 +7519,8 @@ end
 
 -- (2026-12-16, Discord blitz) the camp's top-up asks the bodies' healers for a cure through this (squad.lua SQUAD_CAMPX.topUp): only
 -- the spell request, none of partyOrder's other readings or party talk
-xi.bots.bodyRequest = function(player, text)
-    return bodyRequest(player, text)
+xi.bots.bodyRequest = function(player, text, may)
+    return bodyRequest(player, text, may)
 end
 
 xi.bots.partyOrder = function(player, text)
@@ -7738,6 +7771,7 @@ xi.bots.partyOrder = function(player, text)
             local st = state[id] or {}
             state[id] = st
             obeyed = true
+            local letGo = false -- ("release" sent its avatar home)
             if word == 'follow' or word == 'stay' then
                 xi.bots.stayOrFollow(member, st, word)
             end
@@ -7747,12 +7781,19 @@ xi.bots.partyOrder = function(player, text)
             elseif word == 'release' then
                 if member:isDead() then
                     st.releaseNow = true -- (the dead branch of its brain sends it to its Home Point)
+                elseif petsMod and petsMod.orderRelease then
+                    local okL, gone = pcall(petsMod.orderRelease, member, st) -- (2026-12-21) a living Summoner: its avatar
+                    letGo = okL and gone == true
                 end
             elseif word == 'stop' then
                 st.attacking, st.order = nil, nil
                 member:setLocalVar('SQUAD_ORDER_TARGET', 0)
                 BotAttackOff(id)
                 BotStop(id)
+                if petsMod and petsMod.heel then
+                    pcall(petsMod.heel, member, st) -- (2026-12-21) and its pet, which fought on alone
+                end
+
                 if not xi.bots.stopMember(player, member, st) then
                     member:setLocalVar('SQUAD_FIGHT_ON_HOLD', os.time() + 30) -- (2026-12-12: as !squad stop, or "Defend the party" sends it back)
                 end
@@ -7769,8 +7810,13 @@ xi.bots.partyOrder = function(player, text)
                         st.lift = t:getID()
                     end
 
-                    BotAttack(id, t)
-                    BotFollow(id, t, MELEE_STOP)
+                    -- (2026-12-21, Discord mark devlin) not one that is down, in another zone or on its way between two: the
+                    -- order is kept, and it takes it when it is back (as !squad attack: xi.bots.squadOrder)
+                    if member:isAlive() and member:getZoneID() == player:getZoneID() then
+                        BotAttack(id, t)
+                        BotFollow(id, t, MELEE_STOP)
+                    end
+
                     attackers[#attackers + 1] = member
                     -- (alliances, 2026-12-14) a member resting after a Raise is called in by "attack"
                     local form = xi.alliance and xi.alliance.form
@@ -7782,7 +7828,7 @@ xi.bots.partyOrder = function(player, text)
 
             member:timer(math.random(500, 1500), function(b)
                 local line = ({ follow = 'k, following', stay = 'k, staying here', stop = 'stopping', attack = attackLine,
-                                release = b:isDead() and 'ok, see you back in town' or nil })[word]
+                                release = (b:isDead() and 'ok, see you back in town') or (letGo and 'ok, no avatar for a minute') or nil })[word]
                 if line and not (oneVoice and answered) then
                     answered = true
                     answer(b, 4, line)
@@ -7855,6 +7901,9 @@ xi.bots.squadOrder = function(player, word, mob)
                 member:setLocalVar('SQUAD_ORDER_TARGET', 0)
                 BotAttackOff(id)
                 BotStop(id)
+                if petsMod and petsMod.heel then
+                    pcall(petsMod.heel, member, st)
+                end
             end
 
             n = n + 1

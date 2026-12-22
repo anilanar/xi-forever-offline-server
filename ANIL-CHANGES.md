@@ -1,8 +1,29 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.5.5** (commit `a00df4c`, the version the launcher installed; merged 2026-12-21)
+This branch is upstream XI: Forever Offline server **v0.5.6** (commit `5f8c61e`, the version the launcher installed; merged 2026-12-22)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## v0.5.6 merge (2026-12-22): no conflicts, all of Anil's changes kept
+
+Upstream v0.5.6 (`5f8c61e`) merged. Both sides changed only `bots.lua` and `squad_rulesets.lua`, in different places.
+The launcher overwrote the same 17 files on the PC as in v0.5.5 (listed below); they were copied back from this branch
+(old PC copies in `backups\server-update-v0.5.6`) and unslot was run again (Valkurm Dunes: 8 freed, 50 kept).
+
+- Rule Sets 15-19 use only targets, conditions and actions that upstream still has; `squad_rulesets_data.lua` is untouched.
+- Rest between fights (`bots.lua`): without a plan row, a mate now sits below 75 pct HP or MP, at camp or not (was HP 70,
+  at camp HP 80, MP 75). `!squad idlerest <10-100>` sets another number. The camp's own cure request now goes only to a
+  healer that has the MP the camp waits for; the cures in the Rule Sets are not affected.
+- Attack orders skip a mate that is down or between two zones (this crashed the map server).
+- Red Mage: upstream's Stock sets now skip Slow and Paralyze on immune monsters. Anil's own sets do not have that check:
+  set 18 (Slow, Paralyze, Blind) and the world bots' RDM set in `bots_world_sets.lua` (Slow, Paralyze). Not changed.
+- Upstream now does the same as `late/zz_pankration_week_fix.lua` (`pankration_special.lua` specialTick builds last
+  week's ladder before closing it, since 2026-12-14). The file is harmless and can be deleted. No other Anil patch is
+  covered by upstream in this version.
+- Zone mob data did not change, so `addons/trackid/data` and `bots_nm_data.lua` were not regenerated.
+- Known: `tests/test_squad_rulesets_cache.lua` fails on this branch because it falls back to the real
+  `squad_rulesets_data.lua` (upstream ships none); without that file it passes. `tests/test_v2_boundaries.lua` still flags
+  `bots_coach.lua`, and now also upstream's own `bots_tele.lua`.
 
 ## v0.5.5 merge (2026-12-21): no conflicts, all of Anil's changes kept
 
@@ -137,7 +158,7 @@ branch, so the script has to run again after each launcher update.
 
 ## After an upstream server update
 
-1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, listed above).
+1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5 and v0.5.6, listed above).
 2. Bring this branch up to date with upstream:
    ```
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once

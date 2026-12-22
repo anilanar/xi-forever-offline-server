@@ -237,7 +237,7 @@ friendRows = { { acc = 1, bot = 16000002, name = 'Kupipi', pending = 0 }, { acc 
 vars[16000002] = { ['[BotF]Player'] = 31, ['[BotFS]Player'] = 2 } -- (its points and what it knows of you: on the bot, by id)
 st[16000003] = { owner = 30, at = 1, out = 0, name = 'Lion', ws = {}, mate = 0, built = 1, off = 0, snap = '' }
 st[16000004] = { owner = 30, at = 1, out = 0, name = 'Zeid', ws = {}, mate = 77, built = 1, off = 0, snap = '' }
-st[16000006] = { owner = 22, at = 1, out = 0, name = 'Mihli', ws = {}, mate = 99, built = 1, off = 1, snap = '' }
+st[16000006] = { owner = 22, at = 1, out = 0, name = 'Mihli', ws = {}, mate = 99, built = 1, off = 1, snap = '' } -- (its card, below, was renamed)
 online[16000005] = true
 parties[16000005] = { entity(16000005), { getID = function() return 50 end, getName = function() return 'Someone' end } }
 R.saveState()
@@ -245,6 +245,7 @@ R.saveState()
 local q = newPlayer(22, 'Player')
 local names = { 'Ayame', 'Kupipi', 'Lion', 'Zeid', 'Nanaa', 'Mihli', 'Lilisette' }
 for i, n in ipairs(names) do mates[i] = { charid = 22, slot = i, name = n, race = 2, face = 1, mjob = 3, sjob = 0 } end
+mates[99] = { charid = 22, slot = 18, name = 'Renamed', race = 2, face = 1, mjob = 3, sjob = 0 }
 
 -- 3. conversion check, before anything happens
 R.conversionCheck(q)
@@ -460,6 +461,80 @@ local renamedRows = {}
 xi.romance = { botRows = { ['Lehkoa|Someone'] = 'Lehkoa\t3' }, renameBot = function(a, b) renamedRows[#renamedRows + 1] = a .. '>' .. b end }
 check(R.enlist(p8, '1') == true and bots[16000073].name == 'Lehkoo' and renamedRows[1] == 'Lehko>Lehkoo', 'Lehkoa has old romance rows: the bot becomes Lehkoo')
 xi.romance = nil
+
+-- 18. (2026-12-21, Discord Rambo Commando) a squad mate deleted and made again with the same name: what the deleted one
+-- left gives its name away, and only that
+local gone = {} -- [name in the chars table] = charid: the rows of deleted players
+GetPlayerIDByName = function(name) return gone[name] or 0 end
+local p9 = newPlayer(83, 'Ninth')
+local function left(id, name, owner, mateId, more)
+    bots[id] = { name = name }
+    st[id] = { owner = owner, at = 1, out = 0, name = name, ws = {}, mate = mateId, built = 1, off = 0, snap = '', on = 'Tenth', mn = name, lk = 1 }
+    for k, v in pairs(more or {}) do st[id][k] = v end
+end
+local function card(id, slot, name)
+    mates[id] = { charid = 83, slot = slot, name = name, race = 1, face = 2, mjob = 1, sjob = 0 }
+end
+local function callAs(slot) -- the name its new character was made with
+    for i = #p9.told, 1, -1 do p9.told[i] = nil end
+    local before = #made
+    return R.enlist(p9, tostring(slot)) == true and #made == before + 1 and made[#made] or nil
+end
+
+left(16000080, 'Sheila', 83, 900)
+card(80, 1, 'Sheila')
+R.conversionCheck(p9)
+check(has(table.concat(p9.told, '\n'), 'Sheila keeps its name; the character of the deleted squad mate becomes Sheilaa'), 'the check says it first: ' .. table.concat(p9.told, ' | '))
+check(callAs(1) == 'Sheila' and bots[16000080].name == 'Sheilaa' and st[16000080].name == 'Sheilaa', 'deleted and made again: Sheila has no letter, the old one has')
+check(has(table.concat(p9.told, '\n'), 'Sheila keeps its name: the character of the deleted squad mate is called Sheilaa now.'), '... and the player is told: ' .. table.concat(p9.told, ' | '))
+
+-- deleted twice (the first, then the one with the letter), the last one still online in the world
+left(16000081, 'Raogrimm', 83, 901, { off = 1 })
+left(16000082, 'Raogrimma', 83, 902)
+online[16000082] = true
+card(81, 2, 'Raogrimm')
+check(callAs(2) == 'Raogrimm' and bots[16000081].name == 'Raogrimmo' and bots[16000082].name == 'Raogrimma' and online[16000082],
+    'deleted twice: the third is Raogrimm, the first takes a name that is free: ' .. bots[16000081].name)
+left(16000083, 'Volker', 83, 903)
+online[16000083] = true
+card(82, 3, 'Volker')
+check(callAs(3) == 'Volker' and bots[16000083].name == 'Volkera' and not online[16000083], 'one that is online logs out first')
+
+-- set aside (no mate at all) gives way too; one in a real player's party does not
+left(16000084, 'Naji', 83, 0, { off = 1 })
+card(83, 4, 'Naji')
+check(callAs(4) == 'Naji' and bots[16000084].name == 'Najia', 'set aside: gives way')
+left(16000085, 'Cornelia', 83, 904)
+online[16000085] = true
+parties[16000085] = { entity(16000085), { getID = function() return 50 end, getName = function() return 'Someone' end } }
+card(84, 5, 'Cornelia')
+check(callAs(5) == 'Corneliaa' and bots[16000085].name == 'Cornelia' and online[16000085], 'in a real player\'s party: both as before')
+
+-- its owner was deleted: known by the name its row has then, both ways
+left(16000086, 'Ajido', 84, 905)
+card(85, 6, 'Ajido')
+check(callAs(6) == 'Ajidoa' and bots[16000086].name == 'Ajido', 'another player\'s mate, that player still there: keeps its name')
+gone['_85'], gone['Del86Tenth'], gone['Del87Tenthtenth'] = 85, 86, 87
+left(16000087, 'Semih', 85, 906)
+card(86, 7, 'Semih')
+check(callAs(7) == 'Semih' and bots[16000087].name == 'Semiha', 'its owner deleted (_85): gives way')
+left(16000088, 'Karaha', 86, 907)
+card(87, 8, 'Karaha')
+check(callAs(8) == 'Karaha' and bots[16000088].name == 'Karahaa', 'its owner deleted (Del86Tenth): gives way')
+check(R.leftOver({ owner = 87, on = 'Tenthtenthtenth', mate = 1 }, 83) == true, '... a name cut to 15 letters')
+check(R.leftOver({ owner = 85, on = 'Tenth', mate = 1, g = 1 }, 83) == false, 'a visitor\'s: never')
+check(R.leftOver({ owner = 83, mate = 908, rec = 1 }, 83) == false, 'a recruited bot player: freed by its own rule')
+check(R.leftOver({ owner = 83, mate = 80 }, 83) == false, 'one with its card: never')
+
+-- a squad that could not be read, or reads as empty, says nothing
+local realSquad = GetSquad
+GetSquad = function() error('the database is away') end
+check(R.leftOver({ owner = 83, mate = 909 }, 83) == false, 'the squad could not be read: not left over')
+GetSquad = function() return {} end
+check(R.leftOver({ owner = 83, mate = 909 }, 83) == false, 'the squad reads as empty: not left over')
+GetSquad = realSquad
+GetPlayerIDByName = nil
+check(R.leftOver({ owner = 85, on = 'Tenth', mate = 1 }, 83) == false, 'a map server without the lookup: as before')
 
 if storyBefore then put(STORY, storyBefore) else os.remove(STORY) end
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp', RENAMES }) do os.remove(p) end

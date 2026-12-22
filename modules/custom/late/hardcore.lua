@@ -2558,6 +2558,15 @@ m:addOverride('xi.player.onPlayerDeath', function(player)
         return
     end
 
+    -- (2026-12-21) a knock-out in a Ballista or Brenner match is part of the game: the match gets everyone up again and takes no
+    -- experience, so it is no death for Steel, Silver or permadeath either. (isInConflict already says no here: falling
+    -- takes the player off their side)
+    local entry = player:getConflictEntry()
+    if entry and entry:getConflict():isCombatEnabled() then
+        tell(player, H.modeName(mode) .. ': a knock-out in a match does not count.')
+        return
+    end
+
     local mijin = player:getLocalVar(MIJIN_VAR)
     if mijin ~= 0 then
         player:setLocalVar(MIJIN_VAR, 0)

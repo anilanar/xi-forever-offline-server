@@ -56,8 +56,9 @@ local function entity(id, name, objType, job)
     function e:getMainLvl() return 75 end
     function e:getSubLvl() return 37 end
     function e:getMP() return self.mp end
+    function e:getMaxMP() return 500 end
     function e:getHPP() return self.hpp end
-    function e:getZoneID() return 1 end
+    function e:getZoneID() return self.zone or 1 end
     function e:getPos() return { x = 0, y = 0, z = 0 } end -- (2026-12-14: "stay" keeps the spot, bots.lua stayOrFollow)
     function e:isAlive() return not self.dead end
     function e:isDead() return self.dead == true end
@@ -391,6 +392,66 @@ one('sleep 2 crab', 259, 'Tiny_Crab')
 one('sleep 1', 253, 'Ouryu')
 one('stone', 159, 'Ouryu')
 
+-- Copycat: a named mage may Sleep the party member controlled by Osschaart, never an ordinary ally.
+do
+    local oldMob, oldCast, oldKind = GetMobByID, BotCast, SquadSpellKind
+    local queries = 0
+    xi.allegiance, EFF.CHARM_I, IDS.SLEEPGA = { PLAYER = 1, MOB = 0 }, 14, 273
+    SquadSpellKind = function(id) return id == 273 and 'enemy' or oldKind(id) end
+    GetMobByID = function(id)
+        if id == sten.id then
+            queries = queries + 1
+            return ouryu -- a mob with the same low slot in an instance must never receive this order
+        end
+        return oldMob(id)
+    end
+    local function charmed()
+        fight()
+        queries = 0
+        for _, who in ipairs(you.party) do
+            who.getAllegiance = function(self) return self.side or 1 end
+            who.isCharmed = function(self) return self.charmed == true end
+        end
+        sten.side, sten.charmed, sten.effects[14] = 0, true, true
+    end
+
+    for _, line in ipairs({ 'Lina sleep Sten', 'Lina sleep2 on Sten' }) do
+        charmed() say(line) run(6)
+        local c = asked()
+        check(#c == 1 and c[1].who == 'Lina' and c[1].target == 'Sten' and c[1].id == (line:find('2') and 259 or 253), line)
+        check(queries == 0, 'the charmed member is resolved through the party, not a monster slot')
+    end
+    for _, line in ipairs({ 'Lina stone Sten', 'Lina dispel Sten', 'Lina sleepga Sten', 'Lina provoke Sten',
+                            'Lina attack Sten', 'Lina sleep me', 'all sleep Sten' }) do
+        charmed() say(line) run(5)
+        check(#casts == 0 and #attacks == 0 and #lina.used == 0 and heard('goes on an enemy'), line .. ' still refused')
+    end
+    for label, change in pairs({
+        friendly = function() sten.side = 1 end,
+        expired = function() sten.effects[14] = nil end,
+        uncontrolled = function() sten.charmed = false end,
+        fallen = function() sten.dead = true end,
+        hostileCaster = function() lina.side = 0 end,
+    }) do
+        charmed() change() say('Lina sleep Sten') run(5)
+        check(#casts == 0 and heard('goes on an enemy'), label .. ' is refused')
+    end
+    -- Stand in for the native enemy check when a queued cast is sent after Charm wore off.
+    BotCast = function(id, spellId, target)
+        if target:getAllegiance() == all[id]:getAllegiance() then return false end
+        return oldCast(id, spellId, target)
+    end
+    charmed() lina.recast['1:253'] = now + 2
+    say('Lina sleep Sten') run(1)
+    sten.side, sten.charmed, sten.effects[14] = 1, false, nil
+    run(12)
+    check(#asked() == 0 and queries == 0, 'late Sleep cannot land on a friendly member or redirect to a monster')
+    all[sten.id] = nil
+    check(Q.mob(lina, sten.id) == nil and queries == 1, 'a departed member cannot alias another entity with the same slot')
+    GetMobByID, BotCast, SquadSpellKind = oldMob, oldCast, oldKind
+    xi.allegiance, EFF.CHARM_I, IDS.SLEEPGA = nil, nil, nil
+end
+
 -- short forms (Discord Dexee)
 one('c1', 1, 'Tester')
 one('C2 please', 2, 'Tester')
@@ -473,6 +534,10 @@ fight() say('attack') run(3)
 check(#attacks == 3 and attacks[1] == 'Mira>Ouryu', '"attack": all, on your target')
 fight() say('Sten attack crab') run(3)
 check(#attacks == 1 and attacks[1] == 'Sten>Tiny_Crab', '"Sten attack crab": only that one, on that monster')
+-- (2026-12-21, Discord mark devlin: the map server crashed) not one that is down or on its way to another zone
+fight() lina.dead, sten.zone = true, 2 say('attack') run(3)
+check(#attacks == 1 and attacks[1] == 'Mira>Ouryu', '"attack": not to a fallen member or one in another zone')
+check(state[sten.id].order ~= nil and state[lina.id].order ~= nil, '... which keep the order for when they are back')
 fight() say('Mira stay here') run(3)
 check(state[2].mode == 'stay' and state[3].mode == nil, '"Mira stay here": only that one')
 fight() say('follow me please') run(3)
@@ -680,7 +745,14 @@ do
     local a = assert(squad:find('SQUAD_CAMPX.READY_HP = CAMP_READY_HP', 1, true))
     local b = assert(squad:find('-- B1: the monsters fighting the party', a, true))
     SQUAD_CAMPX, CAMP_READY_HP, CAMP_READY_MP = {}, 60, 30
+    squadTrusts = function() return {} end
+    percentOf = function(e, now_, max) return math.floor(e[now_](e) * 100 / e[max](e)) end
+    -- (who is a healer is squad.lua's own business: here Mira is)
+    local need = assert(squad:match('\n(function SQUAD_CAMPX%.mpNeed.-\nend)\n'))
+    assert(loadstring(need, '=squad.lua mpNeed'))()
     assert(loadstring(squad:sub(a, b - 1), '=squad.lua topUp'))()
+    SQUAD_CAMPX.mates = function() return { mira } end
+    SQUAD_CAMPX.healerSet = function(p) return p:getCharVar('SQUAD_PULL_HEALER_MP') > 0 and { [mira:getID()] = true } or nil end
     local function resting(e) e.getAnimation = function() return 33 end end
     local c = {}
 
@@ -703,6 +775,33 @@ do
     mira.spells, lina.spells = {}, {}
     SQUAD_CAMPX.topUp(you, c, sten) run(5)
     check(#casts == 0 and #said == 0, 'nobody can, or nothing to do: no word at all')
+
+    -- (2026-12-21, Discord Goozmania) a healer below the MP the camp waits for rests to that first: Others MP (30 %) ...
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp = 145
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0 and #said == 0, 'the only healer at 29% MP: no cure and no word')
+    check(SQUAD_REQ.campTopUp == nil, '... and the camp\'s HP line is gone again')
+    say('cure Sten') run(5)
+    check(#asked() == 1 and asked()[1].who == 'Mira', '... but a cure you ask for in chat it casts')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp = 150
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'at 30% MP: it cures')
+    world() c = {} sten.hpp, mira.mp = 50, 20
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Lina', 'another one that has the MP cures instead')
+    -- ... or Healer MP, for a healer
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_PULL_HEALER_MP = 300, 70
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(#casts == 0, 'Healer MP 70, it has 60%: no cure')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_PULL_HEALER_MP = 350, 70
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'Healer MP 70, it has 70%: it cures')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_CAMP_OTHERS_MP = 20, 1
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'the camp waits for nobody\'s MP: it cures at any MP')
+    world() c = {} sten.hpp, lina.spells = 50, {} mira.mp, you.vars.SQUAD_CAMP_NOREST = 20, 1
+    SQUAD_CAMPX.topUp(you, c, sten) run(5)
+    check(asked()[1] and asked()[1].who == 'Mira', 'camp rest off (it does not sit down for its MP): it cures at any MP')
 
     world() c = {} resting(you) you.hpp = 40
     check(SQUAD_CAMPX.topUp(you, c, you) == false and #casts == 0, 'you, a real player, resting: left alone, as before')

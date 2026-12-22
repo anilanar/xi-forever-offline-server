@@ -291,35 +291,49 @@ xi.pankration.ladderOfCage = function(cageKey)
     return nil, nil
 end
 
--- The trainers by rank (a list of character IDs, rank 1 first). A player who joined sits one place below the last
--- rank until they win.
-xi.pankration.ladderRanks = function(index)
-    local list = {}
+-- Each server variable read goes to the database. Keep one copy for the current operation only.
+-- Keep the original slots too, so a gap still closes when the packed list is saved.
+local function readRanks(index)
+    local ranks = { list = {}, slots = {} }
     for rank = 1, xi.pankration.ladderDef(index).ranks + 1 do
         local id = GetServerVariable(rankVar(index, rank)) or 0
+        ranks.slots[rank] = id
         if id > 0 then
-            table.insert(list, id)
+            table.insert(ranks.list, id)
         end
     end
 
-    return list
+    return ranks
 end
 
-xi.pankration.saveLadderRanks = function(index, list)
+-- The trainers by rank (a list of character IDs, rank 1 first). A player who joined sits one place below the last
+-- rank until they win.
+xi.pankration.ladderRanks = function(index)
+    return readRanks(index).list
+end
+
+xi.pankration.saveLadderRanks = function(index, list, slots)
     for rank = 1, xi.pankration.ladderDef(index).ranks + 1 do
-        SetServerVariable(rankVar(index, rank), list[rank] or 0)
+        local id = list[rank] or 0
+        if not slots or slots[rank] ~= id then
+            SetServerVariable(rankVar(index, rank), id)
+        end
     end
 end
 
 -- The rank of this trainer on the ladder, or nil.
-xi.pankration.ladderRankOf = function(index, id)
-    for rank, who in ipairs(xi.pankration.ladderRanks(index)) do
+local function findRank(list, id)
+    for rank, who in ipairs(list) do
         if who == id then
             return rank
         end
     end
 
     return nil
+end
+
+xi.pankration.ladderRankOf = function(index, id)
+    return findRank(xi.pankration.ladderRanks(index), id)
 end
 
 xi.pankration.champion = function()
@@ -529,7 +543,8 @@ xi.pankration.fillLadder = function(index)
     local memberVar = ladder.memberVar or xi.pankration.ladderVars.LADDER
     local ids, bots = botIds()
     local list      = {}
-    for _, id in ipairs(xi.pankration.ladderRanks(index)) do
+    local ranks     = readRanks(index)
+    for _, id in ipairs(ranks.list) do
         -- A player who joined has the ladder's number in [Pankration]Ladder (the special ladder's own variable for
         -- it); a bot never does.
         if
@@ -540,9 +555,11 @@ xi.pankration.fillLadder = function(index)
         end
     end
 
-    local bottomPlayer = nil
-    if #list > ladder.ranks then
-        bottomPlayer = table.remove(list)
+    -- At login and each hour, full ladders need no search through the other ladders for free bots.
+    -- The extra place below the last rank stays with the player who joined.
+    if #list >= ladder.ranks then
+        xi.pankration.saveLadderRanks(index, list, ranks.slots)
+        return list
     end
 
     -- The special ladder takes any bot that isn't on it already; the four ladders, bots on none of them.
@@ -565,18 +582,15 @@ xi.pankration.fillLadder = function(index)
         end
     end
 
-    if bottomPlayer then
-        table.insert(list, bottomPlayer)
-    end
-
-    xi.pankration.saveLadderRanks(index, list)
+    xi.pankration.saveLadderRanks(index, list, ranks.slots)
     return list
 end
 
 -- A bot holds the Diablo title until someone takes it.
 xi.pankration.fillChampion = function()
-    if xi.pankration.champion() > 0 then
-        return xi.pankration.champion()
+    local champion = xi.pankration.champion()
+    if champion > 0 then
+        return champion
     end
 
     local index = xi.pankration.ladderIndex('champion')
@@ -667,8 +681,9 @@ end
 -----------------------------------
 local function playerLadder(id)
     local index = getVar(id, xi.pankration.ladderVars.LADDER)
-    if xi.pankration.ladders[index] and xi.pankration.ladderRankOf(index, id) then
-        return index, xi.pankration.ladderRankOf(index, id)
+    local rank  = xi.pankration.ladders[index] and xi.pankration.ladderRankOf(index, id)
+    if rank then
+        return index, rank
     end
 
     return nil, nil
@@ -729,13 +744,6 @@ end
 local function moveTrainer(list, from, to)
     local id = table.remove(list, from)
     table.insert(list, to, id)
-end
-
--- Swaps two trainers' places.
-local function swapRanks(index, a, b)
-    local list = xi.pankration.ladderRanks(index)
-    list[a], list[b] = list[b], list[a]
-    xi.pankration.saveLadderRanks(index, list)
 end
 
 local function addJettons(player, amount)
@@ -1468,17 +1476,17 @@ xi.pankration.onLadderMatchEnd = function(match, result, playerId, player)
     recordBot(index, challenge.targetId, not won and result ~= results.DRAW)
 
     if won then
-        local myRank = xi.pankration.ladderRankOf(index, playerId)
-        local list   = xi.pankration.ladderRanks(index)
+        local ranks  = readRanks(index)
+        local list   = ranks.list
+        local myRank = findRank(list, playerId)
         if myRank and list[challenge.rank] == challenge.targetId then
-            swapRanks(index, challenge.rank, myRank)
+            list[challenge.rank], list[myRank] = list[myRank], list[challenge.rank]
             -- A bot that fell below the last rank leaves the ladder.
             if myRank > ladder.ranks then
-                list = xi.pankration.ladderRanks(index)
                 table.remove(list, myRank)
-                xi.pankration.saveLadderRanks(index, list)
             end
 
+            xi.pankration.saveLadderRanks(index, list, ranks.slots)
             table.insert(lines, string.format('You took rank %d of the %s ladder from %s.', challenge.rank, ladder.name, trainerName(challenge.targetId)))
             -- First-time rewards are for the four ladders; the special ladder pays at the weekly reset.
             local mainLadder = xi.pankration.ladders[index] ~= nil
@@ -1528,27 +1536,27 @@ end
 -- One challenge on the ladder: a trainer below challenges the one just above it (a bot two above, now and then).
 -- at is the time it happens. Returns true if the ranks changed.
 xi.pankration.ladderStep = function(index, at)
-    local list = xi.pankration.ladderRanks(index)
-    local last = math.min(#list, xi.pankration.ladderDef(index).ranks)
+    local ranks = readRanks(index)
+    local last  = math.min(#ranks.list, xi.pankration.ladderDef(index).ranks)
     if last < 2 then
         return false
     end
 
     local challenger = math.randomInt(2, last)
-    if not isBot(list[challenger]) then
+    if not isBot(ranks.list[challenger]) then
         return false
     end
 
     local target = math.max(1, challenger - math.randomInt(1, xi.pankration.LADDER_REACH))
-    return xi.pankration.ladderChallenge(index, challenger, target, at) == true
+    return xi.pankration.ladderChallenge(index, challenger, target, at, ranks) == true
 end
 
 -- Whether the bot at rank challenger may challenge the trainer at rank target now: both free, and a player defends
 -- from directly above only, at most once a day, and not while they're in a match or have one booked.
-xi.pankration.canLadderChallenge = function(index, challenger, target, at)
+xi.pankration.canLadderChallenge = function(index, challenger, target, at, ranks)
     local ladder  = xi.pankration.ladderDef(index)
     local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
-    local list    = xi.pankration.ladderRanks(index)
+    local list    = ranks and ranks.list or xi.pankration.ladderRanks(index)
     local id      = list[challenger]
     local holder  = list[target]
     if
@@ -1578,7 +1586,7 @@ end
 
 -- What a challenge's result does: both records, and a win swaps the two trainers' places (wherever they stand by
 -- then: a bout takes three minutes) and costs a player who lost their day. Returns won.
-xi.pankration.settleLadderChallenge = function(index, id, holder, won, at)
+xi.pankration.settleLadderChallenge = function(index, id, holder, won, at, ranks)
     local ladder  = xi.pankration.ladderDef(index)
     local dropVar = ladder.dropVar or xi.pankration.ladderVars.DROP_DAY
     recordBot(index, id, won)
@@ -1590,10 +1598,14 @@ xi.pankration.settleLadderChallenge = function(index, id, holder, won, at)
         return false
     end
 
-    local mine   = xi.pankration.ladderRankOf(index, id)
-    local theirs = xi.pankration.ladderRankOf(index, holder)
+    -- Only an immediate simulation can reuse ranks. A live bout reads them again at the gong.
+    ranks = ranks or readRanks(index)
+    local list   = ranks.list
+    local mine   = findRank(list, id)
+    local theirs = findRank(list, holder)
     if mine and theirs and theirs < mine then
-        swapRanks(index, theirs, mine)
+        list[theirs], list[mine] = list[mine], list[theirs]
+        xi.pankration.saveLadderRanks(index, list, ranks.slots)
     end
 
     if not isBot(holder) then
@@ -1606,16 +1618,16 @@ end
 -- The bot at rank challenger challenges the trainer at rank target, played out on the two monsters' strength. Returns
 -- true if it won (the ranks swap), false if it lost, nil if the challenge can't be made now (canLadderChallenge).
 -- Part 5 (Dec 13): bots visiting the Pit book these at a registrar too (pankration_visits.lua).
-xi.pankration.ladderChallenge = function(index, challenger, target, at)
-    if not xi.pankration.canLadderChallenge(index, challenger, target, at) then
+xi.pankration.ladderChallenge = function(index, challenger, target, at, ranks)
+    ranks = ranks or readRanks(index)
+    if not xi.pankration.canLadderChallenge(index, challenger, target, at, ranks) then
         return nil
     end
 
-    local list   = xi.pankration.ladderRanks(index)
-    local id     = list[challenger]
-    local holder = list[target]
+    local id     = ranks.list[challenger]
+    local holder = ranks.list[target]
     local chance = xi.pankration.challengeChance(trainerPower(index, id, target), trainerPower(index, holder, target))
-    return xi.pankration.settleLadderChallenge(index, id, holder, math.randomInt(1, 100) <= chance, at)
+    return xi.pankration.settleLadderChallenge(index, id, holder, math.randomInt(1, 100) <= chance, at, ranks)
 end
 
 -- Part 6 (Dec 13): the same challenge fought in a cage, the ladder's own first, while someone is in The Colosseum
@@ -1623,18 +1635,18 @@ end
 -- player's monster defends as its snapshot. onEnd(won) comes after the gong, once the result is settled. Returns the
 -- cage's key, or nil if it wasn't started (then play it out with ladderChallenge).
 xi.pankration.startLadderBout = function(index, challenger, target, at, onEnd)
-    if
-        not xi.pankration.startBout or
-        index > #xi.pankration.ladders or
-        not xi.pankration.canLadderChallenge(index, challenger, target, at)
-    then
+    if not xi.pankration.startBout or index > #xi.pankration.ladders then
+        return nil
+    end
+
+    local ranks = readRanks(index)
+    if not xi.pankration.canLadderChallenge(index, challenger, target, at, ranks) then
         return nil
     end
 
     local ladder  = xi.pankration.ladderDef(index)
-    local list    = xi.pankration.ladderRanks(index)
-    local id      = list[challenger]
-    local holder  = list[target]
+    local id      = ranks.list[challenger]
+    local holder  = ranks.list[target]
     local allyOpp = xi.pankration.ladderBotOpponent(index, id, target)
     local foeOpp
     if isBot(holder) then
@@ -1915,7 +1927,7 @@ local function standingLines(index, myId)
         end
     end
 
-    local mine = xi.pankration.ladderRankOf(index, myId)
+    local mine = findRank(list, myId)
     if mine and mine > 5 then
         if mine > ladder.ranks then
             table.insert(lines, string.format('You: below rank %d, challenging upward.', ladder.ranks))
@@ -2100,7 +2112,7 @@ ladderCommand.onTrigger = function(player, which)
             table.insert(top, string.format('%d. %s', rank, trainerName(list[rank])))
         end
 
-        local mine = xi.pankration.ladderRankOf(i, id)
+        local mine = findRank(list, id)
         local you  = ''
         if mine then
             you = mine > ladder.ranks and ' You: below the last rank.' or string.format(' You: rank %d.', mine)

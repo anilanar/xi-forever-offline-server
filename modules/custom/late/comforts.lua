@@ -272,6 +272,8 @@ local function lockedCharacter(entity)
     return ok and mode ~= nil and mode ~= 0
 end
 
+xi.comfortsLocked = lockedCharacter -- (custom/late/helm_remedy.lua asks it too)
+
 -- Level caps off ------------------------------------------------------------------
 -- (Ricc, 2026-12-17; the owner: "a level cap off switch, off by default, in Comforts") every cap comes through the Level
 -- Restriction effect, whoever puts it on (battlefields and capped areas in the C++, Promyvion, Pso'Xja and the mission

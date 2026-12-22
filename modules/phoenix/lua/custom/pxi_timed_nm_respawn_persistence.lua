@@ -608,14 +608,20 @@ m:addOverride('xi.zones.Jugner_Forest.mobs.King_Arthro.onMobInitialize', functio
         end)
     end
 
-    -- Capture both before the first crab clears the shared save.
+    -- Capture the full interval before nm_timers replaces it at server start.
+    -- Even without a saved kill, crabs saved alive can get a 10-second first spawn.
     local deadline   = GetServerVariable(kingArthroVar)
     local baseWindow = GetServerVariable(kingArthroWindowVar)
-    if deadline <= 0 or baseWindow <= 0 then
-        return
+    local remaining
+    if deadline > 0 and baseWindow > 0 then
+        remaining = math.max(deadline - GetSystemTime(), 60)
+    else
+        baseWindow = GetMobRespawnTime(kingArthroId - 1)
+        if baseWindow <= 0 then
+            return
+        end
     end
 
-    local remaining = math.max(deadline - GetSystemTime(), 60)
     for offset = 1, 10 do
         local knightCrab = GetMobByID(kingArthroId - offset)
         if knightCrab then
@@ -623,10 +629,17 @@ m:addOverride('xi.zones.Jugner_Forest.mobs.King_Arthro.onMobInitialize', functio
                 -- Restore once so a later King Arthro kill can choose a new window.
                 mobArg:removeListener('PXI_TNM_RESTORE')
                 mobArg:setRespawnTime(0)
-                mobArg:setRespawnTime(baseWindow)
+
+                -- The third argument sets the already scaled interval without spawning.
+                SpawnMob(mobArg:getID(), nil, baseWindow)
             end)
 
-            knightCrab:setRespawnTime(remaining)
+            if remaining and knightCrab.restoreRespawnTime then
+                knightCrab:restoreRespawnTime(remaining)
+            elseif remaining then
+                -- Older map binaries only have the regular setter.
+                knightCrab:setRespawnTime(remaining)
+            end
         end
     end
 end)

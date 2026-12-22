@@ -565,6 +565,18 @@ bout = xi.pankration.matches[ANNI]
 mobs[bout.allyId]:die()
 check(ranks(NOVICE)[2] == second and ranks(NOVICE)[3] == climber.id, 'a loss keeps the ranks')
 
+-- A live bout must use the ranks at the gong, even if another trainer moved in the meantime.
+freeAll()
+local previous = ranks(NOVICE)
+check(xi.pankration.startLadderBout(NOVICE, 3, 2, now) == 'annihilation', 'another challenge for rank 2')
+local moved = ranks(NOVICE)
+moved[3], moved[4] = moved[4], moved[3]
+xi.pankration.saveLadderRanks(NOVICE, moved)
+mobs[xi.pankration.matches[ANNI].foeId]:die()
+local settled = ranks(NOVICE)
+check(settled[2] == climber.id and settled[3] == previous[4] and settled[4] == second, 'the gong swaps the current places and keeps the other trainer')
+xi.pankration.saveLadderRanks(NOVICE, previous)
+
 -- Another cage when the ladder's own is taken; none with nobody here, or nothing free.
 freeAll()
 xi.pankration.matches.held = { cage = xi.pankration.cages.annihilation }

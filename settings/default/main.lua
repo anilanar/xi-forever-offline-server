@@ -230,6 +230,9 @@ xi.settings.main =
     GARRISON_NATION_BYPASS = false, -- Set to true to bypass the nation requirement.
     GARRISON_RANK          = 2,     -- Set to minumum Nation Rank to start Garrison (default: 2).
 
+    -- BALLISTA SETTINGS
+    ENABLE_BALLISTA = true, -- If true, enables Conflict (Ballista) matches
+
     -- DYNAMIS SETTINGS
     BETWEEN_2DYNA_WAIT_TIME     = 24,       -- Hours before player can re-enter Dynamis. Default is 1 Earthday (24 hours).
     DYNAMIS_LOCKOUT             = 1,        -- (XI: Forever Offline) 1 = the 72-hour wait between Dynamis runs (as Phoenix). 0 = no wait (modules/custom/late/dynamis_lockout_toggle.lua).
@@ -358,10 +361,12 @@ xi.settings.main =
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
+    BLUE_CASKET_ITEMS            = 0,     -- (2026-12-21) 1 = on, 0 = off (the era). On: blue caskets hold everyday items (casket_tweaks.lua). Off: the area's temporary items, as retail.
     LEVEL_CAPS_OFF               = 0,     -- 1 = on, 0 = off (the era). Level caps on fights and areas do not lower your level (not for Hardcore, Randomized or Era characters).
     SIGNET_NEVER_EXPIRES         = 0,     -- 1 = on, 0 = off (the era). Signet, Sanction and Sigil stay until another one replaces them (not for Hardcore, Randomized or Era characters).
     LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.
     TRADEABLE_DROPS              = 0,     -- 1 = on, 0 = off (as before). A drop that was later made Rare/Ex comes as its tradeable original (Bounding Boots -> Leaping Boots).
+    HELM_REMEDY                  = 0,     -- 1 = on, 0 = off (the era). Fitting monsters can drop one extra mining, logging, harvesting, excavation, digging, gardening or fishing item (no real fish; not for Hardcore, Randomized or Era characters). modules/custom/late/helm_remedy.lua
     GUILD_SHOPS_ALWAYS_STOCKED   = 0,     -- 1 = on, 0 = off (the era). Guild shops never run out of the items they sell.
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
     CONQUEST_OWN_FIRST           = 0,     -- 1 = your nation counts as 1st in Conquest for shops, overseers and Signet (the tally itself is unchanged); 0 = off (the era). modules/custom/late/conquest_own_first.lua

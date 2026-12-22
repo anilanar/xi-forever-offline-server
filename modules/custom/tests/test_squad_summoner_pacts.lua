@@ -215,6 +215,9 @@ local function new(choice)
     body.vars.GAMBIT_LEADER = 4
     body.vars.SQUAD_HAS_SET = 1
     body.vars.SQUAD_PACT_RULES = 2
+    body.getParty = function(self) return { self, you } end
+    body.getZoneID = function() return 1 end
+    you.getZoneID = body.getZoneID
     you.cv[S.choiceVar(7)] = choice
     sent, spawned, refuse = {}, {}, false
     return body, {}

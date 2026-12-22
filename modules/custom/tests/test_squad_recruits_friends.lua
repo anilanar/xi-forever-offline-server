@@ -26,8 +26,14 @@ local function gitShow(path)
     return t
 end
 
+local loginHook
 package.preload['modules/module_utils'] = function()
-    Module = { new = function(_, name) return setmetatable({ name = name }, { __index = function() return function() end end }) end }
+    local function addOverride(_, hook, fn)
+        if hook == 'xi.player.onGameIn' then
+            loginHook = fn
+        end
+    end
+    Module = { new = function(_, name) return setmetatable({ name = name, addOverride = addOverride }, { __index = function() return function() end end }) end }
     return true
 end
 
@@ -311,6 +317,74 @@ do
     W5.mates[1].name = 'Zelda'
     R5.tick(t + 4000)
     check(#GetSquad(21) == 2 and R5.loadState()[17000050].mate ~= 0, '... and gets its card once the name is free')
+end
+
+-- All five bodies are ready on the same login pass. Their character IDs used to decide who joined first.
+do
+    local squad = readAll(string.format('%s/modules/custom/lua/squad.lua', root)):gsub('\r\n', '\n')
+    local first = assert(squad:find('local orderSeen =', 1, true))
+    local ordered = assert(squad:find('local function orderedSquad(', first, true))
+    local last = select(2, squad:find('\nend\n', ordered, true))
+    local order = assert(loadstring(string.format('%s\nreturn orderedSquad', squad:sub(first, last))))
+    local function restore(ranks, expected, tag)
+        loginHook = nil
+        local R, W = boot(mySrc, false, tag)
+        local owner = entity(W, 21, 'Owner')
+        owner.party = { owner }
+        function owner:getZoneID()
+            return 230
+        end
+
+        xi.squad.orderedSquad = order()
+        local reads = 0
+        GetSquadOrder = function()
+            reads = reads + 1
+            return ranks
+        end
+        R.sync = function()
+            return false
+        end
+        local state = R.loadState()
+        for slot, name in ipairs({ 'Aria', 'Bari', 'Cala', 'Delta', 'Echo' }) do
+            local id = 17100000 + slot
+            W.bots[id] = { online = true, name = name, zone = owner:getZoneID() }
+            local body = entity(W, id, name)
+            body.getZoneID = owner.getZoneID
+            function body:isDead()
+                return false
+            end
+
+            local card = SaveSquadMate(owner:getID(), slot, { name = name, race = 6, face = 3, mjob = 5, sjob = 3 })
+            state[id] =
+            {
+                owner = owner:getID(), at = slot, out = 1, name = name, mate = card, rec = 0, built = 1, off = 0,
+                mj = 5, ml = 30, sj = 3, sl = 15, ws = {}, snap = '', g = 0, seen = os.time(), on = owner:getName(), mn = name, lk = 1539,
+            }
+        end
+
+        R.saveState()
+        R.forgetState()
+        local joined = {}
+        BotJoinParty = function(id, head)
+            assert(head == owner:getID())
+            table.insert(joined, id - 17100000)
+            table.insert(owner.party, GetPlayerByID(id))
+            return true
+        end
+        super = function() return true end
+        function owner:timer() end
+        assert(loginHook(owner, false, true))
+        assert(loginHook(GetPlayerByID(17100001), false, false))
+        check(reads == 0, 'zoning and bots skip the saved login order')
+        assert(loginHook(owner, false, false))
+        check(reads == 1, 'the player login reads the saved order once')
+        R.tick(os.time())
+        local actual = table.concat(joined, ',')
+        check(actual == expected, string.format('%s: wanted %s, joined %s', tag, expected, actual))
+    end
+
+    restore({}, '1,2,3,4,5', 'login_default')
+    restore({ [4] = 1, [2] = 2 }, '4,2,1,3,5', 'login_custom')
 end
 
 print = realPrint

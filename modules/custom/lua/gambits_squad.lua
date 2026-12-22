@@ -1518,6 +1518,7 @@ local function smnChoose(player, Smn, mate, avatar, out)
     if out ~= nil and not isTrust(out) and Smn.AVATARS[avatar] ~= nil then
         local okP, Pets = pcall(require, 'modules/custom/lua/bots_pets')
         if okP and type(Pets) == 'table' and type(Pets.swapTo) == 'function' then
+            out:setLocalVar('SMN_RELEASED_UNTIL', 0) -- (2026-12-21: chosen after "release" in party chat)
             pcall(Pets.swapTo, out, Smn.AVATARS[avatar])
         end
     end
@@ -2065,6 +2066,11 @@ function G.capsMore2()
         local okW, smnW = pcall(require, 'modules/custom/lua/squad_summoner')
         if okW and type(smnW) == 'table' and type(smnW.WEAK_IDS) == 'table' then
             words[#words + 1] = 'pact3'
+        end
+
+        -- (2026-12-21) smn5: the avatar choice 11 = Diabolos, and his pacts (here: the hello line is full)
+        if okW and type(smnW) == 'table' and type(smnW.AVATARS) == 'table' and smnW.AVATARS[11] ~= nil then
+            words[#words + 1] = 'smn5'
         end
     end
 
@@ -3109,7 +3115,7 @@ end
 
 -- ---------------------------------------------------------------- (F13, capability "smn") the Summoner section
 -- smg <n> <slot>      -> GSQ|n|smn|slot|JOB|avatar|engage|rage|ward|between|idle|rswitch|out|cur|intent|mp|maxmp|eng
---                        avatar 0 Auto, 1-8 (squad_summoner.lua S.AVATARS), 9 Keep; engage/idle/rswitch 1/0; rage/ward
+--                        avatar 0 Auto, 1-8 and 11 (squad_summoner.lua S.AVATARS), 9 Keep; engage/idle/rswitch 1/0; rage/ward
 --                        0 Auto, 1 Off, 2 Rules only; between 0 keep out, 1 release, 2 release when MP is low; cur =
 --                        the avatar out now or -, intent = the pact it is on its way to or -; eng 1/0 = this map server
 --                        charges perpetuation; then GSQ|n|smr|i|on|PACT|TARGET|COND|ARG|WHEN|protect per rule;
@@ -3146,13 +3152,22 @@ end
 
 -- (2026-11-30, cap pact1) how many Blood Pact rules the mate's chosen Rule Set has for its main job (0 = none, or no set):
 -- with any, the pacts come from the Rule Set and the Summoner section keeps only its avatar settings
+-- (2026-12-21) the set it really runs (R.choice: the plan's, its own, else the built-in one): a mate on the Stock set counted as
+-- having no pact rules, and the section offered settings and old pact rules that do nothing for it
 local function setPactRules(player, mate)
     local R = rulesets()
     if R == nil or type(R.resolve) ~= 'function' or type(R.pactReady) ~= 'function' or not R.pactReady() then
         return 0
     end
 
-    local ok, set = pcall(R.resolve, player, mate.id, mate.mjob, nil, true)
+    local ok, set = pcall(function()
+        if type(R.choice) ~= 'function' or type(R.findChosen) ~= 'function' or type(R.stockSet) ~= 'function' then
+            return (R.resolve(player, mate.id, mate.mjob, nil, true))
+        end
+
+        local pick = R.choice(player, mateOut(player, mate.id), mate.id, mate.mjob)
+        return R.findChosen(pick.num, pick.hash, mate.mjob, nil, true) or R.stockSet(mate.mjob, pick.kind)
+    end)
     local n = 0
     for _, rule in ipairs(ok and type(set) == 'table' and type(set.rules) == 'table' and set.rules or {}) do
         if rule.on ~= false and type(rule.action) == 'table' and rule.action[1] == 'pact' then
@@ -3195,8 +3210,9 @@ requests.sms = function(player, w)
 
     local avatar = tonumber(w[4] or '')
     -- (2026-11-30, cap smn4) 10 = None: an avatar only for a pact
-    if avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar) then
-        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-10')
+    -- (2026-12-21, cap smn5) 11 = Diabolos
+    if avatar == nil or avatar < 0 or (avatar > (Smn.NONE or Smn.KEEP) and Smn.AVATARS[avatar] == nil) or avatar ~= math.floor(avatar) then
+        G.reply(player, w[2], 'err', 'badreq', 'the avatar must be 0-11')
         return
     end
 
@@ -3274,7 +3290,15 @@ requests.smp = function(player, w)
 
     local okL, level = G.levels(mate, player)
     local has = xi.squad and xi.squad.avatarHas and xi.squad.avatarHas(player) or nil
-    local list = Smn.catalog(okL and level or 1, has)
+    -- (2026-12-21) the level 75 pacts need a merit: the player's or the mate's own (squad_ability_rules.lua)
+    local holder = player
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mateOut(player, mate.id))
+        holder = okH and who or player
+    end
+
+    local list = Smn.catalog(okL and level or 1, has, holder)
     local lines, line, size = 0, {}, 0
     local budget = REPLY_MAX - #string.format('GSQ|%s|smp|', w[2])
     for _, e in ipairs(list) do
@@ -3345,8 +3369,8 @@ requests.smbs = function(player, w)
     local s = { engage = w[5] ~= '0', rage = tonumber(w[6] or ''), ward = tonumber(w[7] or ''), between = tonumber(w[8] or ''),
                 idle = w[9] == '1', ruleSwitch = w[10] ~= '0', switchAll = w[10] == '2' }
     local packed, why = Smn.packSettings(s)
-    if not keepChoice and (avatar == nil or avatar < 0 or avatar > (Smn.NONE or Smn.KEEP) or avatar ~= math.floor(avatar)) then
-        packed, why = nil, 'the avatar must be 0-10 or -'
+    if not keepChoice and (avatar == nil or avatar < 0 or (avatar > (Smn.NONE or Smn.KEEP) and Smn.AVATARS[avatar] == nil) or avatar ~= math.floor(avatar)) then
+        packed, why = nil, 'the avatar must be 0-11 or -'
     end
 
     if packed == nil then

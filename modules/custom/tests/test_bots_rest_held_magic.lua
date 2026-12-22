@@ -25,7 +25,7 @@ assert(b, 'end not found')
 
 local HEALING = 33
 local alliancesOn = true
-xi = { animation = { HEALING = HEALING }, bots = { isCasting = function() return false end },
+xi = { job = { SMN = 15 }, animation = { HEALING = HEALING }, bots = { isCasting = function() return false end },
        v2 = { party = { alliancesOn = function() return alliancesOn end } } }
 print = function() end -- (the "stops resting" log line)
 
@@ -44,6 +44,7 @@ function bot:checkDistance() return 5 end
 
 local leader = { x = 0, z = 0 }
 function leader:getPos() return { x = self.x, y = 0, z = self.z } end
+function leader:getCharVar() return 0 end
 
 local target = {}
 function target:getID() return 17000001 end

@@ -1628,6 +1628,20 @@ end
 -- for a real player or a Classic mate who rests (see below). True when the request was taken.
 SQUAD_CAMPX.TOP_UP_EVERY = 12
 
+-- (2026-12-21, Discord Goozmania: the healer got up at 10 MP, cured, sat down and did it again, and the pulls waited for its MP)
+-- only a healer that has the MP the camp waits for anyway (Healer MP, else Others MP); one below it rests to that first.
+-- Camp rest off: any healer, as before (it does not sit down for its MP). -> may(bot)
+function SQUAD_CAMPX.topUpHealer(player)
+    if player:getCharVar('SQUAD_CAMP_NOREST') ~= 0 then
+        return nil
+    end
+
+    local healerSet = SQUAD_CAMPX.healerSet(player, SQUAD_CAMPX.mates(player, squadTrusts(player)))
+    return function(bot)
+        return bot:getMaxMP() <= 0 or percentOf(bot, 'getMP', 'getMaxMP') >= SQUAD_CAMPX.mpNeed(player, bot, healerSet)
+    end
+end
+
 -- (2026-12-16, Discord blitz: the camp sits a mate down and then never heals it) a bot or a mate's body that rests is cured too
 -- (a cure does not break /heal; a real player or a Classic mate that rests is still left alone), and when no Classic mate takes
 -- the request the bodies' healers get it (bots.lua xi.bots.bodyRequest), quietly and up to the camp's Ready HP.
@@ -1661,8 +1675,9 @@ function SQUAD_CAMPX.topUp(player, c, member)
         return false
     end
 
+    local okM, may = pcall(SQUAD_CAMPX.topUpHealer, player)
     req.campTopUp = SQUAD_CAMPX.readyHp(player)
-    local okB, done = pcall(bots.bodyRequest, player, text)
+    local okB, done = pcall(bots.bodyRequest, player, text, okM and may or nil)
     req.campTopUp = nil
     return okB and done == true
 end
@@ -8524,6 +8539,24 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end)
         end
 
+        -- (2026-12-21, Yurial's suggestion; Hurami: yes) vn|<slot>,<slot>... or vn|-: the squadmates away on a venture, so the
+        -- menu can say "On a Venture" in place of Away (servermenu 1.92). One line for the squad; an older menu ignores it.
+        pcall(function()
+            if type(xi.squad.ventures) ~= 'table' or type(xi.squad.ventures.away) ~= 'function' then
+                return
+            end
+
+            local slots = {}
+            for _, mate in ipairs(squad) do
+                local okA, away = pcall(xi.squad.ventures.away, player, mate)
+                if okA and away then
+                    slots[#slots + 1] = tostring(mate.slot)
+                end
+            end
+
+            say(player, 'squadpanel:vn|' .. (#slots > 0 and table.concat(slots, ',') or '-'))
+        end)
+
         -- the menu's Camp row (servermenu 1.6): camp|<on>|<puller slot, 0 = you>|<paused>|<pulls>
         SQUAD_CAMPX.liftAway(player, camps[charId])
         local c = camps[charId]
@@ -9109,6 +9142,19 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     say(player, string.format('squadsheet:spell|%s|%d', clean(sp.name), tonumber(sp.mp) or 0))
                 end
 
+                -- Dice teach individual rolls. Match bots_party.learnDice's world switch, not the owner's spell setting.
+                local dice = {}
+                local corJob = xi.job and xi.job.COR
+                if liveBody and type(corJob) == 'number' and corJob > 0 and (live:getMainJob() == corJob or live:getSubJob() == corJob) then
+                    local okParty, party = pcall(require, 'modules/custom/lua/bots_party')
+                    if okParty and type(party) == 'table' and party.scrollsOn and party.rolls then
+                        local okRolls, rolls = pcall(function() return party.scrollsOn() and party.rolls() or {} end)
+                        for _, roll in ipairs(okRolls and rolls or {}) do
+                            dice[roll.ability] = roll.die
+                        end
+                    end
+                end
+
                 for _, ab in ipairs(known.abilities or {}) do
                     -- the player rules (main job only, two hour, pets, merits) live in sq_logic.lua
                     local allowed = true
@@ -9117,7 +9163,10 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                         allowed = not okRule or may == true
                     end
 
-                    if allowed then
+                    if allowed and dice[ab.id] and not live:hasLearnedAbility(ab.id) then
+                        local die = GetReadOnlyItem(dice[ab.id])
+                        say(player, string.format('squadsheet:lockedroll|%s|%d|%s', clean(ab.name), ab.level, clean(die and die:getName() or dice[ab.id])))
+                    elseif allowed then
                         say(player, string.format('squadsheet:ability|%s|%d', clean(ab.name), tonumber(ab.level) or 0))
                     end
                 end
@@ -9746,6 +9795,22 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             player:setCharVar('SQUAD_IDLEREST_OFF', 1)
         elseif word == 'on' then
             player:setCharVar('SQUAD_IDLEREST_OFF', 0)
+        elseif word ~= '' then
+            -- (2026-12-21, the owner: no hidden lines) !squad idlerest <10-100>: below that % of HP or MP a New squadmate sits down
+            local pct = tonumber((string.gsub(word, '%%$', '')))
+            if pct == nil or pct < 10 or pct > 100 then
+                say(player, 'Usage: !squad idlerest on | off | <10-100> (New squadmates sit down below that % of HP or MP)')
+                return
+            end
+
+            player:setCharVar('SQUAD_IDLEREST_OFF', 0)
+            player:setCharVar('SQUAD_IDLEREST_PCT', math.floor(pct))
+        end
+
+        if player:getCharVar('SQUAD_IDLEREST_OFF') == 0 and xi.bots ~= nil and xi.bots.REST_LINE ~= nil then
+            local own = player:getCharVar('SQUAD_IDLEREST_PCT')
+            say(player, string.format('New squadmates sit down below %d%% HP or MP, a Summoner without its avatar (!squad idlerest <10-100>). With plans in use, the row Rest between fights decides.',
+                own >= 10 and own or xi.bots.REST_LINE))
         end
 
         say(player, player:getCharVar('SQUAD_IDLEREST_OFF') == 0
