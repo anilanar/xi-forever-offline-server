@@ -139,6 +139,16 @@ Bot coach (2026-12-13)
   as the bot's party role (`SQUAD_PROLE_<bot id>` / `SQUAD_ROLE`) so TANK and IN_ROLE_* mean the right bot. Roles only
   change after a join, death, near wipe, zone change or an ask; `!coach role <Name> <role>` pins one.
 
+Auto-play (2026-12-22, coordinator issue 241)
+- `modules/custom/late/zz_autoplay.lua` (new): `!autoplay on` lets the server play your own character at a camp by its
+  gambits while you are logged in; `!autoplay off` or `!letgo` ends it. It works for the character in `ALLOWED` at the
+  top of the file only (id 2, `Xctltest`). Delete the file to undo; the ones below do nothing without it.
+- `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
+- `modules/custom/lua/autoplay_packets.lua` (new): the two messages (0x037, 0x00D) that tell the client "the server moves
+  you". They are made by hand, so after a server update run `tests/test_autoplay_packets.lua`: it compares them with the
+  layouts in `src/map/packets/char_status.cpp` and `char_update.cpp`.
+- Tests: `tests/test_autoplay.lua`, `test_autoplay_nav.lua`, `test_autoplay_packets.lua` (LuaJIT, no server needed).
+
 Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
 - `trackid`: track mobs by id (`#NNN` = last 3 digits).
 - `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
