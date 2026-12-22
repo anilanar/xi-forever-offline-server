@@ -41,6 +41,7 @@ local STALL_SECS     = 4       -- told to walk and standing for so long: plan ag
 local STALLS         = 4       -- and after so many: something is wrong, let go
 local SKIP_SECS      = 60      -- a monster without a way to it is left alone for so long
 local TOO_CLOSE      = 0.6     -- yalms
+local TIGHT          = 0.2     -- yalms beside a straight line that must be free in a tight place
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
 
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
@@ -248,9 +249,13 @@ end
 local function mayLead(d, to)
     if dist(d.client, d.at) <= 1 then
         return true
+    elseif dist(d.client, to) > LEAD then
+        return false
     end
 
-    return dist(d.client, to) <= LEAD and d.map:clear(d.client, to)
+    -- where the way itself has no room beside it, a narrow line must do, or the client would creep
+    return d.map:clear(d.client, to) or
+        not d.map:clear(d.at, to) and d.map:clear(d.client, to, TIGHT)
 end
 
 -- how the monster moves, in yalms a second (smoothed over a few ticks)

@@ -404,6 +404,24 @@ do
     check(mob.hits > 8, 'also when it stands at the same point: ' .. mob.hits)
     send('letgo'); run(15)
 
+    -- (seen in the game: beside an obstacle he crept after it, at a quarter of his speed)
+    F.CELL = 1
+    player = world({ string.rep('.', 60) }, 3, 1)
+    W.vars.AUTOPLAY_RANGE = 40
+    mob    = monster(6, 1)
+    mob.tough, mob.chases = true, false
+    send('autoplay', 'on')
+    run(20, function() return (mob.hits or 0) > 0 end)
+    local gap = 0
+    W.each = function()
+        mob.p.x = math.min(mob.p.x + 1.2, 55)
+        gap     = math.max(gap, far(player.p, mob.p))
+    end
+    run(35)
+    check(gap < 7, 'it keeps up in a passage of one yalm, yalms behind: ' .. gap)
+    send('letgo'); run(15)
+    F.CELL = 8
+
     player = world(OPEN, 3, 4)
     local one, two, away = monster(4, 4), monster(3, 6), monster(7, 7)
     away.level = 50

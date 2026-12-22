@@ -8,7 +8,7 @@
 --
 --   local map = Nav.open('navmeshes/West_Ronfaure.nav')
 --   while not map:index(200) do ... next tick ... end
---   map:clear(from, to)                    -- can one walk there in a straight line?
+--   map:clear(from, to, side)              -- can one walk there in a straight line? side: yalms that must be free beside it
 --   local search = map:search(from, to)
 --   while not search:step(150) do ... next tick ... end
 --   search.path                            -- { {x, y, z}, ... } without the start, or nil. search.partial: ends short of it
@@ -510,12 +510,12 @@ function Map:ray(tile, p, x, z, tx, tz)
 end
 
 -- can one walk from here to there in a straight line, with room for a body on both sides?
-function Map:clear(from, to)
+function Map:clear(from, to, side)
     local x, z, tx, tz = from.x, -from.z, to.x, -to.z
     local long         = sqrt((tx - x) ^ 2 + (tz - z) ^ 2)
     local sx, sz       = 0, 0
     if long > 0.01 then
-        sx, sz = -(tz - z) / long * BODY, (tx - x) / long * BODY
+        sx, sz = -(tz - z) / long * (side or BODY), (tx - x) / long * (side or BODY)
     end
 
     for i = -1, 1 do

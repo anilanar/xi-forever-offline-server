@@ -84,7 +84,7 @@ function F.write(path, rows, opts)
     end
 
     local file = assert(io.open(path, 'wb'))
-    file:write(int(opts.magic or 0x4D534554), int(1), int(#tiles), float(0), float(0), float(0), float(32), float(32), int(256), int(1024), table.concat(tiles))
+    file:write(int(opts.magic or 0x4D534554), int(1), int(#tiles), float(0), float(0), float(0), float(4 * F.CELL), float(4 * F.CELL), int(256), int(1024), table.concat(tiles))
     file:close()
 end
 
