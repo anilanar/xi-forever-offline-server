@@ -585,8 +585,10 @@ local function tick(player, d)
 
     if player:getZoneID() ~= d.zone then
         return finish(player, d, 'you left the area')
-    elseif player:isDead() then -- (also in the two seconds in which it gets up)
+    elseif player:getHP() <= 0 or player:getAnimation() == xi.animation.DEATH then -- (also in the two seconds in which it gets up)
         return lie(player, d)
+    elseif player:isDead() then -- (on its way over a zone line: the server calls that dead too. The new area ends it)
+        return
     elseif d.fell then
         rise(player, d, p)
     end

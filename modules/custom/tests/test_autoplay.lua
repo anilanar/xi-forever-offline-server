@@ -44,6 +44,7 @@ xi =
     zoneMisc   = { TREASURE = 0x100 },
     effectFlag = { INVISIBLE = 0x400 },
     effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252, LEAVEGAME = 74, WEAKNESS = 1 },
+    animation  = { DEATH = 3 },
     job        = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, PLD = 7, DRK = 8, SMN = 15, BLU = 16, SCH = 20, GEO = 21, RUN = 22 },
     squad      = {},
     settings   = { main = { RESTRICT_CONTENT = 1, ENABLE_ROTZ = 1, ENABLE_TOAU = 1, ENABLE_WOTG = 0, ENABLE_ABYSSEA = 0 }, map = { HEALING_TICK_DELAY = 10 } },
@@ -67,7 +68,7 @@ function E:getZone() return { getName = function() return W.zoneName end, getMob
 function E:getPos() return { x = self.p.x, y = self.p.y, z = self.p.z, rot = self.p.rot } end
 function E:isSpawned() return not self.gone end
 function E:isAlive() return self.hp > 0 end
-function E:isDead() return self.hp <= 0 end
+function E:isDead() return self.hp <= 0 or self.zoning == true or self.rising == true end
 function E:getHPP() return self.hp end
 function E:getHP() return self.hp end
 function E:getMP() return self.mp or 0 end
@@ -135,7 +136,7 @@ function E:getGender() return 0 end
 function E:getSize() return 1 end
 function E:getVisibleGMLevel() return 0 end
 function E:getWallhack() return false end
-function E:getAnimation() return self.hp <= 0 and 3 or self.type == 1 and W.effects[33] and 33 or self.target and 1 or 0 end
+function E:getAnimation() return (self.hp <= 0 or self.rising) and 3 or self.type == 1 and W.effects[33] and 33 or self.target and 1 or 0 end
 function E:getNewPlayer() return false end
 function E:getMentor() return false end
 function E:getCostume() return 0 end
@@ -713,7 +714,10 @@ do
     check(drives[2] and #W.course == sent and not W.mode and player.hp == 0, 'for minutes, and tells the client nothing')
     -- raised, with a tenth of its health
     local mob = monster(4, 4)
-    player.hp, W.effects[1], W.changed = 10, true, true
+    player.hp, W.effects[1], W.changed, player.rising = 10, true, true, true
+    run(5)
+    check(drives[2].fell and not W.mode, 'it waits until it has got up')
+    player.rising, W.changed = nil, true
     check(run(20, function() return W.mode end), 'raised: the server moves it again')
     check(run(150, function() return far(player.p, camp) < 0.4 end), 'it walks back to the camp, around the wall')
     check(run(30, function() return W.effects[33] end), 'and rests')
@@ -798,6 +802,20 @@ local function begun(range)
 end
 do
     local player
+    -- (seen with Owl: for the server somebody on the way over a zone line is as good as dead)
+    player = begun()
+    W.said = {}
+    player.zoning = true
+    run(5)
+    check(drives[2] and not drives[2].fell and #W.said == 0, 'over a zone line: that is no fall')
+    player.zoning = nil
+    run(5)
+    check(drives[2] and W.mode, 'the server refused the zone line: it goes on')
+    player.zoning = true
+    run(2)
+    overrides['xi.player.onGameIn'](player, false, true)
+    check(not drives[2] and saw('you changed the area') and not saw('You fell'), 'and the area change ends it')
+
     player = begun()
     overrides['xi.player.onGameIn'](player, false, true)
     check(not drives[2] and not player.listener and saw('you changed the area'), 'another area')
