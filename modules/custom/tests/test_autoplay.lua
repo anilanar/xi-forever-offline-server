@@ -1,7 +1,7 @@
 -- Auto-play (late/zz_autoplay.lua) in a small stand-in world, with the real path finder on drawn maps:
 --   luajit test_autoplay.lua <server root>
--- The stand-in client does what the real one did in the tests of issue 170: it runs straight to the told place at 5 yalms a
--- second, about a second late, and turns when told. Zone ticks are 0.4 seconds. No server, no database.
+-- The stand-in client does what the real one did (measured in issue 241): it runs straight to the told place, in each tick a
+-- quarter of the way and 2 yalms at most, and turns when told. Zone ticks are 0.4 seconds. No server, no database.
 local root = arg and arg[1] or '.'
 local passed, failed = 0, 0
 local log, realPrint = {}, print
@@ -45,6 +45,7 @@ xi =
     effectFlag = { INVISIBLE = 0x400 },
     effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252 },
     squad      = {},
+    settings   = { main = { RESTRICT_CONTENT = 1, ENABLE_ROTZ = 1, ENABLE_TOAU = 1, ENABLE_WOTG = 0, ENABLE_ABYSSEA = 0 } },
 }
 
 local function far(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
@@ -188,11 +189,11 @@ local function tick()
     W.queue = {}
     if before and not W.mode then W.drops = W.drops + 1 end
 
-    -- two ticks behind
+    -- a tick behind
     local told = W.course[#W.course - 1]
     if W.mode and told and not W.deaf then
         local was = player.p.x
-        toward(player, told, 2)
+        toward(player, told, math.min(2, 0.27 * far(player.p, told)))
         player.p.rot = told.rot
         if W.walls then assert(W.walls(player.p), string.format('it ran into a wall at %.1f %.1f', player.p.x, player.p.z)) end
     end

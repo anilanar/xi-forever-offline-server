@@ -31,8 +31,10 @@ local RANGE, MINUTES = 20, 120 -- the settings when nothing else is set
 local LOW_HPP        = 30      -- lets go below this
 local PULL_HPP       = 60      -- goes for no new monster of its own below this
 local LEASH          = 20      -- yalms beyond the range at which a monster is given up
-local SPEED          = 0.09    -- yalms a second for each point of speed: a little less than it can run (50 points are 5 yalms)
-local LEAD           = 9       -- yalms that the told place is ahead of the client at most
+local SPEED          = 0.2     -- yalms a second that the told place goes, for each point of speed: twice what the character runs
+local LEAD           = 8       -- yalms that it is ahead of the client at most. The client runs at full speed only then: in each
+                               -- tick it makes about a quarter of the way to the told place (measured)
+local AHEAD          = 1.5     -- seconds that the client is behind: aim so far ahead of a monster that runs away
 local MOST_WAY       = 150     -- yalms of the longest way it takes
 local POLYGONS       = 150     -- of the walking map, for each tick of a search
 local STALL_SECS     = 4       -- told to walk and standing for so long: plan again
@@ -46,8 +48,12 @@ local BUSY  = { [xi.action.category.MAGIC_CASTING] = true, [xi.action.category.R
 -- abilities on a monster in front of you: the gambits would try them from too far away, again and again
 local NEAR_ABILITIES =
 {
-    'provoke', 'animated_flourish', 'desperate_flourish', 'violent_flourish', 'box_step', 'quickstep', 'stutter_step', 'feather_step',
-    'shield_bash', 'weapon_bash', 'steal', 'mug', 'despoil', 'jump', 'high_jump', 'super_jump', 'spirit_jump', 'soul_jump', 'chi_blast', 'angon',
+    [''] = { 'provoke', 'shield_bash', 'weapon_bash', 'steal', 'mug', 'jump', 'high_jump', 'super_jump' },
+    -- the server loads these only when their expansion is on (data/abilities.yaml and settings/main.lua)
+    ROTZ    = { 'chi_blast' },
+    TOAU    = { 'angon' },
+    WOTG    = { 'animated_flourish', 'desperate_flourish', 'violent_flourish', 'box_step', 'quickstep', 'stutter_step' },
+    ABYSSEA = { 'feather_step', 'despoil', 'spirit_jump', 'soul_jump' },
 }
 
 local drives = {} -- [char id] = what the server does with this character now
@@ -246,6 +252,32 @@ local function mayLead(d, to)
     return dist(d.client, to) <= LEAD and d.map:clear(d.client, to)
 end
 
+-- how the monster moves, in yalms a second (smoothed over a few ticks)
+local function drift(d, p)
+    local last, secs = d.target.at, math.max(d.secs, 0.1)
+    local vx, vz     = 0, 0
+    if last and dist(last, p) / secs < 15 then -- (faster: it was put somewhere else)
+        vx, vz = (p.x - last.x) / secs, (p.z - last.z) / secs
+    end
+
+    d.target.at = p
+    d.target.vx = ((d.target.vx or 0) + vx) / 2
+    d.target.vz = ((d.target.vz or 0) + vz) / 2
+end
+
+-- where to run: a monster that runs away is somewhere else when the client gets there. Not ahead of one that comes
+local function aim(d, p)
+    local vx, vz = d.target.vx, d.target.vz
+    local speed  = math.sqrt(vx ^ 2 + vz ^ 2)
+    local away   = vx * (p.x - d.client.x) + vz * (p.z - d.client.z)
+    if speed < 1 or away < 0.3 * speed * dist(p, d.client) then
+        return p, false
+    end
+
+    local ahead = { x = p.x + vx * AHEAD, y = p.y, z = p.z + vz * AHEAD }
+    return d.map:step(p, ahead, speed * AHEAD), true
+end
+
 -- one tick toward goal, up to this distance from it. False when there is no way
 local function walk(player, d, goal, stop)
     if not d.search and (not d.way or dist(d.goal, goal) > 1.5) then
@@ -362,17 +394,22 @@ local function fight(player, d, mob, still)
         player:engage(d.target.targid)
     end
 
-    local reach = player:getMeleeRange(mob)
-    local far   = dist(d.at, p)
-    d.chasing   = far > reach - 0.4 or d.chasing and far > reach - 1
-    if d.chasing and not still and not walk(player, d, p, reach - 1.1) then
+    drift(d, p)
+    local goal, runs = aim(d, p)
+    local reach      = player:getMeleeRange(mob)
+    local stop       = runs and 0.5 or math.max(0.8, reach - 2.2)
+    local far        = dist(d.at, goal)
+    d.chasing        = runs or far > reach - 0.4 or d.chasing and far > stop + 0.1
+    if d.chasing and not still and not walk(player, d, goal, stop) then
         d.skip[id], d.target = d.now + SKIP_SECS, nil
         say(player, 'No way to %s, left alone for a minute.', (mob:getName():gsub('_', ' ')))
         return
     end
 
-    if dist(d.at, p) < 10 and dist(d.at, p) > 0.3 then
-        d.at.rot = bearing(d.at, p)
+    -- (from where the client is: that is the place the server looks from)
+    local gap = dist(d.client, p)
+    if gap < 10 and gap > 0.3 then
+        d.at.rot = bearing(d.client, p)
     end
 end
 
@@ -613,18 +650,23 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
     return result
 end)
 
-for _, name in ipairs(NEAR_ABILITIES) do
-    m:addOverride(string.format('xi.actions.abilities.%s.onAbilityCheck', name), function(player, target, ability)
-        if
-            drives[player:getID()] and
-            target and
-            player:checkDistance(target) > ability:getRange() + player:getHitboxSize() + target:getHitboxSize()
-        then
-            return xi.msg.basic.TOO_FAR_AWAY, 0
-        end
+local settings = xi.settings.main
+for content, names in pairs(NEAR_ABILITIES) do
+    if content == '' or settings.RESTRICT_CONTENT == 0 or settings[string.format('ENABLE_%s', content)] ~= 0 then
+        for _, name in ipairs(names) do
+            m:addOverride(string.format('xi.actions.abilities.%s.onAbilityCheck', name), function(player, target, ability)
+                if
+                    drives[player:getID()] and
+                    target and
+                    player:checkDistance(target) > ability:getRange() + player:getHitboxSize() + target:getHitboxSize()
+                then
+                    return xi.msg.basic.TOO_FAR_AWAY, 0
+                end
 
-        return super(player, target, ability)
-    end)
+                return super(player, target, ability)
+            end)
+        end
+    end
 end
 
 return m
