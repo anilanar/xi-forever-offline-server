@@ -351,6 +351,13 @@ jobs:
   Test:
     needs: Build
     if: ${{ !cancelled() && needs.Build.result == 'success' }}
+    # runner_test.yml asks for these; without them GitHub refuses the whole workflow.
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+      pull-requests: write
+      statuses: write
     name: ${{ matrix.runner && 'Test' || '' }} # GitHub Actions hack to hide matrix args
     strategy:
       fail-fast: false
