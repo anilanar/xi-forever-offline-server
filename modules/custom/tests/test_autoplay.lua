@@ -43,9 +43,10 @@ xi =
     slot       = { LINK1 = 16 },
     zoneMisc   = { TREASURE = 0x100 },
     effectFlag = { INVISIBLE = 0x400 },
-    effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252 },
+    effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252, LEAVEGAME = 74, WEAKNESS = 1 },
+    job        = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, PLD = 7, DRK = 8, SMN = 15, BLU = 16, SCH = 20, GEO = 21, RUN = 22 },
     squad      = {},
-    settings   = { main = { RESTRICT_CONTENT = 1, ENABLE_ROTZ = 1, ENABLE_TOAU = 1, ENABLE_WOTG = 0, ENABLE_ABYSSEA = 0 } },
+    settings   = { main = { RESTRICT_CONTENT = 1, ENABLE_ROTZ = 1, ENABLE_TOAU = 1, ENABLE_WOTG = 0, ENABLE_ABYSSEA = 0 }, map = { HEALING_TICK_DELAY = 10 } },
 }
 
 local function far(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
@@ -68,6 +69,11 @@ function E:isSpawned() return not self.gone end
 function E:isAlive() return self.hp > 0 end
 function E:isDead() return self.hp <= 0 end
 function E:getHPP() return self.hp end
+function E:getHP() return self.hp end
+function E:getMP() return self.mp or 0 end
+function E:getMaxMP() return self.mp and 100 or 0 end
+function E:getMPP() return self.mp or 0 end
+function E:getMainJob() return self.job or 1 end
 function E:isNM() return self.nm == true end
 function E:getAllegiance() return self.type == 4 and 0 or 1 end
 function E:getMainLvl() return self.level or 10 end
@@ -104,7 +110,15 @@ function E:removeListener(name) assert(name == 'AUTOPLAY'); self.listener = nil 
 function E:getCurrentAction() return W.casting and 30 or 1 end
 function E:hasPreventActionEffect() return W.asleep == true end
 function E:hasStatusEffect(id) return W.effects[id] == true end
-function E:delStatusEffect(id) W.effects[id] = nil end
+function E:delStatusEffect(id)
+    if id == 33 and W.effects[33] then W.stood = clock end
+    W.effects[id], W.changed = nil, true
+end
+function E:addStatusEffect(id, how)
+    assert(id == 33 and how.power == 0 and how.duration == 0 and how.tick == 10 and how.origin == self, 'not as /heal does it')
+    assert(self.hp > 0 and not self.target and not W.casting and not W.effects[33], 'it cannot sit down now')
+    W.effects[33], W.changed, W.sat, W.sits = true, true, clock, W.sits + 1
+end
 function E:hasStatusEffectByFlag() return false end
 function E:getStatusEffect() return nil end
 function E:getStatusEffects() return {} end
@@ -121,7 +135,7 @@ function E:getGender() return 0 end
 function E:getSize() return 1 end
 function E:getVisibleGMLevel() return 0 end
 function E:getWallhack() return false end
-function E:getAnimation() return self.target and 1 or 0 end
+function E:getAnimation() return self.hp <= 0 and 3 or self.type == 1 and W.effects[33] and 33 or self.target and 1 or 0 end
 function E:getNewPlayer() return false end
 function E:getMentor() return false end
 function E:getCostume() return 0 end
@@ -145,7 +159,7 @@ local function world(rows, x, z)
     W =
     {
         zoneName = 'Field', mobs = {}, vars = { GAMBITS_ON = 1 }, locals = {}, said = {}, queue = {}, echo = {}, effects = {}, speed = 50,
-        off = 0, ons = 0, course = {}, drops = 0,
+        off = 0, ons = 0, course = {}, drops = 0, sits = 0,
     }
     W.player = ent(1, 2, 'Xctltest', spot.x, spot.z)
     W.party  = { W.player }
@@ -180,7 +194,17 @@ local function tick()
     for _, text in ipairs(W.echo) do if not W.noEcho then assert(loadstring(text))() end end
     W.echo = {}
 
-    local before = W.mode
+    -- resting: from the second time on it gives something; a blow ends it
+    if W.effects[33] and player.type == 1 then
+        assert(player.hp > 0, 'a dead one sits')
+        if W.hurt then W.effects[33], W.stood = nil, clock
+        elseif not W.sick and clock - W.sat >= 20 then
+            W.sat = W.sat + 10
+            player.hp, player.mp, W.changed = math.min(100, player.hp + 12), player.mp and math.min(100, player.mp + 14), true
+        end
+    end
+
+    local before, seat = W.mode, W.effects[33] and { x = player.p.x, z = player.p.z }
     for _, b in ipairs(W.queue) do
         if b == 'server' then W.mode = false
         elseif b[1] == 0x37 then W.mode = b[0x30] >= 0x40
@@ -197,6 +221,8 @@ local function tick()
         player.p.rot = told.rot
         if W.walls then assert(W.walls(player.p), string.format('it ran into a wall at %.1f %.1f', player.p.x, player.p.z)) end
     end
+
+    if seat then assert(far(seat, player.p) < 0.3, 'it slides over the ground while it sits') end
 
     -- blows
     local mob = player.target
@@ -516,6 +542,216 @@ do
 end
 
 -----------------------------------
+-- nobody is at the PC: low health is no reason to stop
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    local mob    = monster(4, 4)
+    mob.tough, mob.target = true, player
+    send('autoplay', 'on')
+    run(12)
+    player.hp, mob.hits = 7, 0
+    run(10)
+    check(drives[2] and not drives[2].leaving and player.target == mob and mob.hits > 5, 'it fights on with 7 of 100 health')
+    mob.tough = false
+    check(run(20, function() return mob.hp <= 0 end) and drives[2], 'to the end')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- resting
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    local camp   = player:getPos()
+    local mob    = monster(5, 4)
+    send('autoplay', 'on')
+    run(8)
+    player.hp = 50
+    check(run(40, function() return mob.hp <= 0 end) and not W.effects[33], 'it does not sit in the fight')
+    local ends  = clock
+    local next_ = monster(5, 5)
+    check(run(50, function() return W.effects[33] end) and far(player.p, camp) < 0.5, 'after the fight it sits down, at the camp')
+    check(clock - ends >= 4, 'not before its gambits had time for a cure')
+    send('autoplay', '')
+    check(saw('resting'), 'and says so')
+    run(100)
+    check(W.effects[33] and next_.hp == 100 and not player.target, 'no new monster while it rests')
+    check(W.mode and drives[2].stalls == 0, 'still played by the server')
+    local n = run(200, function() return not W.effects[33] end)
+    check(n and player.hp >= 95, 'recovered, it stands up, health: ' .. player.hp)
+    check(run(40, function() return next_.hp <= 0 end) and W.sits == 1, 'and goes on with the next one')
+
+    -- a little hurt is no reason
+    player.hp = 75
+    run(40)
+    check(not W.effects[33], 'with 75 it does not sit')
+    -- attacked while it rests: a monster that comes, before the first blow
+    player.hp = 40
+    check(run(20, function() return W.effects[33] end), 'with 40 it does')
+    run(5)
+    local foe = monster(4, 5)
+    foe.target = player
+    tick()
+    check(not W.effects[33] and player.target == foe, 'attacked, it stands up at once and fights')
+    check(run(40, function() return foe.hp <= 0 end) and run(60, function() return W.effects[33] end), 'and sits down again after it')
+    -- hit by something it does not see: the server ends the rest, and it does not sit and stand all the time
+    local sits = W.sits
+    W.hurt = true
+    run(50)
+    check(W.sits - sits <= 6 and W.sits > sits, 'a pause before it sits again: ' .. W.sits - sits)
+    W.hurt = nil
+    -- letting go while it sits
+    check(run(20, function() return W.effects[33] end), 'it sits again')
+    send('letgo')
+    check(run(15, function() return not drives[2] end) and W.mode == false, 'letgo while it rests')
+end
+
+-- magic
+do
+    local player = world(OPEN, 3, 4)
+    player.mp, player.job = 20, 1
+    send('autoplay', 'on')
+    run(40)
+    check(not W.effects[33], 'a Warrior does not rest for MP')
+    player.job = 3
+    check(run(20, function() return W.effects[33] end), 'a White Mage does')
+    check(run(400, function() return not W.effects[33] end) and player.mp >= 90, 'until it has MP again: ' .. player.mp)
+    -- not in a spell
+    player.mp, W.casting = 10, true
+    run(30)
+    check(not W.effects[33], 'it does not sit down in a spell')
+    W.casting = false
+    check(run(20, function() return W.effects[33] end), 'but after it')
+    send('letgo'); run(15)
+end
+
+-- resting brings nothing (a disease, an avatar that is out): it does not sit there for ever
+do
+    local player = world(OPEN, 3, 4)
+    local mob    = monster(5, 4)
+    player.hp, W.sick = 40, true
+    send('autoplay', 'on')
+    check(run(40, function() return W.effects[33] end), 'it sits')
+    local n = run(300, function() return mob.hp <= 0 end)
+    check(n and n > 120, 'when resting brings nothing it goes on after a while, ticks: ' .. tostring(n))
+    run(60)
+    check(not W.effects[33], 'and does not sit down again at once')
+    check(run(400, function() return W.effects[33] end), 'later it tries again')
+    send('letgo'); run(15)
+end
+
+-- /logout sits down too: hands off
+do
+    local player = world(OPEN, 3, 4)
+    send('autoplay', 'on')
+    run(4)
+    W.effects[33], W.effects[74], W.sat = true, true, clock
+    run(20)
+    check(W.effects[33], 'it does not break off a /logout')
+    W.effects[74] = nil
+    tick()
+    check(not W.effects[33], 'without one it stands up when it needs no rest')
+    send('letgo'); run(15)
+end
+
+-- at a squad camp: as the mates, until full, and not at all when the camp's rest is off
+do
+    local player = world(OPEN, 3, 4)
+    local info, on = { fight = 16 }, true
+    xi.squad.campInfo   = function() return info end
+    xi.squad.campRestOn = function() return on end
+    send('autoplay', 'on')
+    run(20)
+    check(not W.effects[33], 'full: it stands at the squad camp')
+    player.hp = 85
+    check(run(20, function() return W.effects[33] end), 'hurt a little: it rests as the mates do')
+    check(run(300, function() return not W.effects[33] end) and player.hp == 100, 'until it is full')
+    player.hp, on = 30, false
+    run(60)
+    check(not W.effects[33], 'the camp rest is off: it stays on its feet')
+    xi.squad.campInfo, xi.squad.campRestOn = nil, nil
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- death: it waits for a raise, and goes on after it
+-----------------------------------
+local function fall(player, col, row)
+    local spot = F.at(col, row)
+    player.p = { x = spot.x, y = 0, z = spot.z, rot = 0 }
+    player.hp, player.target, W.effects[33], W.changed = 0, nil, nil, true
+end
+do
+    local player = world(WALL, 3, 4)
+    W.walls = free
+    local camp = player:getPos()
+    send('autoplay', 'on')
+    run(4)
+    fall(player, 8, 4)
+    run(3)
+    check(drives[2] and player.listener and saw('You fell') and W.mode == false, 'it fell: it waits, and the client has its menu')
+    send('autoplay', '')
+    check(saw('waiting for a raise'), 'and says so')
+    local sent = #W.course
+    run(500)
+    check(drives[2] and #W.course == sent and not W.mode and player.hp == 0, 'for minutes, and tells the client nothing')
+    -- raised, with a tenth of its health
+    local mob = monster(4, 4)
+    player.hp, W.effects[1], W.changed = 10, true, true
+    check(run(20, function() return W.mode end), 'raised: the server moves it again')
+    check(run(150, function() return far(player.p, camp) < 0.4 end), 'it walks back to the camp, around the wall')
+    check(run(30, function() return W.effects[33] end), 'and rests')
+    check(run(400, function() return not W.effects[33] end), 'until it has recovered')
+    run(40)
+    check(mob.hp == 100 and not player.target, 'it goes for nothing while it is weak')
+    W.effects[1] = nil
+    check(run(60, function() return mob.hp <= 0 end), 'then it goes on')
+
+    -- weak and attacked
+    fall(player, 3, 5)
+    run(10)
+    player.hp, W.effects[1] = 10, true
+    local foe = monster(3, 6)
+    foe.target = player
+    check(run(60, function() return foe.hp <= 0 end), 'attacked, it fights even so')
+
+    -- the ways out while it lies there
+    fall(player, 3, 5)
+    run(5)
+    send('letgo')
+    check(run(3, function() return not drives[2] end) and not player.listener, 'letgo while it lies there')
+
+    player = world(OPEN, 3, 4)
+    send('autoplay', 'on')
+    run(4)
+    fall(player, 4, 4)
+    run(5)
+    clock = clock + 7200
+    check(run(3, function() return not drives[2] end) and saw('the time is up'), 'the time limit while it lies there')
+
+    player = world(OPEN, 3, 4)
+    send('autoplay', 'on')
+    run(4)
+    fall(player, 4, 4)
+    run(5)
+    player.zone = 101
+    check(run(3, function() return not drives[2] end) and saw('you left the area'), 'the home point while it lies there')
+
+    -- no way back: it stays where it is
+    player = world({ '...#....', '...#....', '...#....' }, 2, 2)
+    send('autoplay', 'on')
+    run(4)
+    fall(player, 7, 2)
+    run(5)
+    player.hp = 30
+    check(run(40, function() return W.effects[33] end) and drives[2] and saw('No way back') and far(player.p, F.at(7, 2)) < 0.5, 'no way back: this is the camp now, and it rests')
+    local near = monster(6, 2)
+    check(run(500, function() return near.hp <= 0 end), 'and goes on there')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
 -- abilities from too far away
 -----------------------------------
 do
@@ -545,15 +781,7 @@ local function begun(range)
     return player
 end
 do
-    local player = begun()
-    player.hp = 0
-    tick()
-    check(not drives[2] and W.mode == false and saw('you fell'), 'death')
-
-    player = begun()
-    player.hp = 29
-    check(run(6, function() return not drives[2] end) and W.mode == false and saw('your health'), 'low health')
-
+    local player
     player = begun()
     overrides['xi.player.onGameIn'](player, false, true)
     check(not drives[2] and not player.listener and saw('you changed the area'), 'another area')

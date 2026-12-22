@@ -10,8 +10,13 @@
 --   !autoplay minutes 120        it ends by itself after this time
 -- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
 -- party. Without one it goes for a monster near the camp.
--- It lets go by itself when you change the area, fall, have little health, when your game stops answering, after the time limit
--- and after an error in this file.
+-- Nobody has to be at the PC. It fights on with little health and may die. Between fights it sits down at the camp when health
+-- (or MP, for a job that lives on it) is low, and stands up when it has recovered or when something attacks. With a squad camp
+-- it rests as the mates do: until full, and not at all after !squad camp rest off.
+-- After a death it waits. It takes no raise and does not return to the home point, that is up to you. Once raised it walks back
+-- to the camp, rests, waits until it is no longer weak and goes on.
+-- It lets go by itself when you change the area, when your game stops answering, after the time limit and after an error in this
+-- file.
 --
 -- How: only your game client is told "the server moves you" (lua/autoplay_packets.lua), and every 0.4 seconds where to go. The
 -- client walks there and reports its place as always, so reach, facing and gambits work as when you walk. The way comes from
@@ -28,8 +33,13 @@ local m = Module:new('zz_autoplay')
 local ALLOWED = { [2] = 'Xctltest' }
 
 local RANGE, MINUTES = 20, 120 -- the settings when nothing else is set
-local LOW_HPP        = 30      -- lets go below this
-local PULL_HPP       = 60      -- goes for no new monster of its own below this
+local REST_HPP       = 70      -- sits down between fights below this, and goes for no new monster of its own
+local REST_MPP       = 40      -- the same for MP, for the jobs in MP_JOBS
+local FULL_HPP       = 95      -- recovered: stands up again
+local FULL_MPP       = 90
+local SIT_SECS       = 4       -- on its feet for so long before it sits down: time for a cure from its gambits
+local VAIN_SECS      = 60      -- resting that brings nothing for so long (a disease, an avatar that is out) is given up
+local VAIN_PAUSE     = 120     -- for so long
 local LEASH          = 20      -- yalms beyond the range at which a monster is given up
 local SPEED          = 0.2     -- yalms a second that the told place goes, for each point of speed: twice what the character runs
 local LEAD           = 7       -- yalms that it is ahead of the client at most. The client runs at full speed only then: in each
@@ -45,6 +55,13 @@ local TIGHT          = 0.2     -- yalms beside a straight line that must be free
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
 
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
+
+-- main jobs that rest for MP too
+local MP_JOBS = {}
+for _, job in ipairs({ 'WHM', 'BLM', 'RDM', 'PLD', 'DRK', 'SMN', 'BLU', 'SCH', 'GEO', 'RUN' }) do
+    MP_JOBS[xi.job[job]] = true
+end
+
 local BUSY  = { [xi.action.category.MAGIC_CASTING] = true, [xi.action.category.RANGED_START] = true, [xi.action.category.ITEM_USING] = true }
 
 -- abilities on a monster in front of you: the gambits would try them from too far away, again and again
@@ -189,10 +206,7 @@ local function prey(player, d)
     return best
 end
 
-local function choose(player, d)
-    local info = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
-    d.range    = info and info.fight or setting(player, 'AUTOPLAY_RANGE', RANGE)
-
+local function choose(player, d, info)
     -- your attack order goes before everything
     local ordered = player:getLocalVar('SQUAD_ATTACK_TARGET')
     local mob     = ordered ~= 0 and player:getLocalVar('SQUAD_ATTACK_ZONE') == d.zone and player:getEntity(ordered) or nil
@@ -232,14 +246,60 @@ local function choose(player, d)
     if
         info or
         d.now < d.preyAt or
-        player:getHPP() < PULL_HPP or
-        player:hasStatusEffect(xi.effect.HEALING)
+        d.tired or
+        player:hasStatusEffect(xi.effect.HEALING) or
+        player:hasStatusEffect(xi.effect.WEAKNESS)
     then
         return nil
     end
 
     d.preyAt = d.now + 2
     return prey(player, d)
+end
+
+-----------------------------------
+-- resting
+-----------------------------------
+-- does it need a rest? From low until recovered
+local function tired(player, d, info)
+    if
+        d.now < d.vainTill or
+        info and xi.squad.campRestOn and not xi.squad.campRestOn(player)
+    then
+        return false
+    end
+
+    local magic = player:getMaxMP() > 0 and (info or MP_JOBS[player:getMainJob()])
+    local hpp   = player:getHPP()
+    local mpp   = magic and player:getMPP() or 100
+    if info then -- (as the mates at a squad camp)
+        return hpp < 100 or mpp < 100
+    elseif hpp < REST_HPP or mpp < REST_MPP then
+        return true
+    end
+
+    return d.tired and (hpp < FULL_HPP or mpp < FULL_MPP)
+end
+
+-- at the camp and nothing to fight: sit down as /heal does (packets/c2s/0x0e8_camp.cpp)
+local function rest(player, d)
+    local points = player:getHP() + player:getMP()
+    if points > d.points then
+        d.points, d.gainAt = points, d.now
+    elseif d.now - d.gainAt > VAIN_SECS then
+        d.vainTill, d.tired = d.now + VAIN_PAUSE, false
+        return
+    end
+
+    if
+        d.now >= d.sitAt and
+        d.moved < 0.1 and
+        dist(d.client, d.at) < 0.5 and
+        not player:isEngaged()
+    then
+        d.sitAt = d.now + SIT_SECS -- (something may end it at once)
+        player:addStatusEffect(xi.effect.HEALING, { power = 0, duration = 0, tick = xi.settings.map.HEALING_TICK_DELAY, origin = player })
+    end
 end
 
 -----------------------------------
@@ -387,6 +447,8 @@ local function fight(player, d, mob, still)
 
     d.fighting = mob:isEngaged()
     d.idleAt   = d.now
+    d.sitAt    = d.now + SIT_SECS
+    d.points   = 0
     if player:hasStatusEffect(xi.effect.HEALING) then
         player:delStatusEffect(xi.effect.HEALING)
     end
@@ -445,21 +507,61 @@ local function goHome(player, d, still)
         player:disengage()
     end
 
-    if
-        still or
-        d.now - d.idleAt < LOOK_SECS or
-        player:hasStatusEffect(xi.effect.HEALING)
-    then
+    if player:hasStatusEffect(xi.effect.HEALING) then
+        d.sitAt = d.now + SIT_SECS
+        if d.tired then
+            rest(player, d)
+        elseif not player:hasStatusEffect(xi.effect.LEAVEGAME) then -- (/logout sits down too)
+            player:delStatusEffect(xi.effect.HEALING)
+        end
+
+        return
+    elseif still then
+        d.sitAt = d.now + SIT_SECS
+        return
+    elseif d.now - d.idleAt < LOOK_SECS then
         return
     end
 
     if dist(d.at, d.camp) > 0.3 then
+        d.points = 0
         if not walk(player, d, d.camp, 0) then
-            letGo(d, 'no way back to the camp')
+            d.camp = { x = d.at.x, y = d.at.y, z = d.at.z, rot = d.at.rot }
+            say(player, 'No way back to the camp, so this place is the camp now.')
         end
     else
         d.way, d.at.rot = nil, d.camp.rot
+        if d.tired then
+            rest(player, d)
+        end
     end
+end
+
+-- it fell: nothing to do until somebody raises it and you take the raise. Without the mode, so the client shows its menu
+local function lie(player, d)
+    if not d.fell then
+        d.fell, d.target, d.fighting, d.chasing = true, nil, false, false
+        d.way, d.search, d.busy, d.held         = nil, nil, nil, nil
+        print(string.format('[autoplay] %s fell', player:getName()))
+        say(player, 'You fell. Auto-play waits for a raise, taking it is up to you. Then it goes on.')
+        if d.told then
+            player:sendDebugPacket(Packets.status(player, false))
+        end
+    end
+
+    if d.leaving or GetSystemTime() >= d.till then
+        finish(player, d, d.leaving or 'the time is up')
+    end
+end
+
+local function rise(player, d, p)
+    d.fell    = nil
+    d.at      = { x = p.x, y = p.y, z = p.z, rot = p.rot }
+    d.idleAt  = d.now
+    d.stallAt = d.now
+    d.sitAt   = d.now + SIT_SECS
+    d.stalls, d.strode, d.points, d.vainTill, d.waitTill = 0, 0, 0, 0, 0
+    print(string.format('[autoplay] %s was raised', player:getName()))
 end
 
 local function tick(player, d)
@@ -470,10 +572,12 @@ local function tick(player, d)
     d.moved   = dist(p, d.client)
     d.client  = p
 
-    if player:isDead() then
-        return finish(player, d, 'you fell')
-    elseif player:getZoneID() ~= d.zone then
+    if player:getZoneID() ~= d.zone then
         return finish(player, d, 'you left the area')
+    elseif player:isDead() then -- (also in the two seconds in which it gets up)
+        return lie(player, d)
+    elseif d.fell then
+        rise(player, d, p)
     end
 
     if not d.told then
@@ -493,9 +597,7 @@ local function tick(player, d)
         return
     end
 
-    if player:getHPP() < LOW_HPP then
-        letGo(d, string.format('your health is under %d of 100', LOW_HPP))
-    elseif GetSystemTime() >= d.till then
+    if GetSystemTime() >= d.till then
         letGo(d, 'the time is up')
     elseif stalled(d) then
         letGo(d, 'your game does not follow')
@@ -517,7 +619,10 @@ local function tick(player, d)
             d.held = nil
         end
 
-        local mob = choose(player, d)
+        local info = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
+        d.range    = info and info.fight or setting(player, 'AUTOPLAY_RANGE', RANGE)
+        d.tired    = tired(player, d, info)
+        local mob  = choose(player, d, info)
         if mob then
             fight(player, d, mob, still)
         else
@@ -539,7 +644,12 @@ xi.autoplay.tick = tick
 xi.autoplay.again = function(id)
     local d      = drives[id]
     local player = d and d.told and GetPlayerByID(id) or nil
-    if player and player:getZoneID() == d.zone and not player:isCharmed() then
+    if
+        player and
+        player:getZoneID() == d.zone and
+        not player:isDead() and
+        not player:isCharmed()
+    then
         player:sendDebugPacket(Packets.status(player, true))
     end
 end
@@ -569,6 +679,7 @@ local function start(player)
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = GetSystemTime() + minutes * 60,
         range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 
     player:addListener('TICK', 'AUTOPLAY', function(who)
@@ -584,6 +695,7 @@ local function start(player)
 
     print(string.format('[autoplay] %s starts at %.1f %.1f %.1f in zone %d', player:getName(), p.x, p.y, p.z, player:getZoneID()))
     say(player, 'On for %d minutes, this is the camp. !letgo gives you your keys back.', minutes)
+    say(player, 'It fights on with little health, rests between fights, and waits for a raise after a death.')
     if player:getCharVar('GAMBITS_ON') ~= 1 then
         say(player, 'Your gambits are off, so it only swings its weapon. (!gambits on)')
     end
@@ -594,8 +706,16 @@ local function status(player)
     local mob  = d and d.target and player:getEntity(d.target.targid) or nil
     local what = 'Off.'
     if d then
-        what = string.format('On for another %d minutes, %s.', math.ceil((d.till - GetSystemTime()) / 60),
-            mob and string.format('fighting %s', (mob:getName():gsub('_', ' '))) or 'waiting at the camp')
+        local does = 'waiting at the camp'
+        if d.fell then
+            does = 'waiting for a raise'
+        elseif mob then
+            does = string.format('fighting %s', (mob:getName():gsub('_', ' ')))
+        elseif player:hasStatusEffect(xi.effect.HEALING) then
+            does = 'resting'
+        end
+
+        what = string.format('On for another %d minutes, %s.', math.ceil((d.till - GetSystemTime()) / 60), does)
     end
 
     say(player, '%s Range %d, levels %d to %d, %d minutes. (!autoplay on | off | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
