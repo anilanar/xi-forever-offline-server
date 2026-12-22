@@ -2770,6 +2770,22 @@ return {
                     wake = true,
                 },
                 {
+                    id = "r26",
+                    on = true,
+                    target = "PARTY",
+                    conds = { { "STATUS", "SLEEP_I" }, {
+                        [1] = "STATUS",
+                        [2] = "SLEEP_II",
+                        orPrev = true,
+                    }, {
+                        [1] = "STATUS",
+                        [2] = "LULLABY",
+                        orPrev = true,
+                    } },
+                    action = { "spell", "CURE" },
+                    wake = true,
+                },
+                {
                     id = "r3",
                     on = true,
                     target = "TOP_ENMITY",
