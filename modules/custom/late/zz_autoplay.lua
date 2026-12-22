@@ -1,0 +1,630 @@
+-----------------------------------
+-- Auto-play for your own character (written for Anil, 2026-12-22, coordinator issue 241). You stay logged in, and the server
+-- plays your character at a camp: it runs to the monster around obstacles, turns to it, stays in reach, runs after it when it
+-- goes for somebody else, and comes back to camp. What it does in the fight is up to your gambits (!gambits on).
+--   !autoplay on                 the place where you stand becomes the camp
+--   !autoplay off  or  !letgo    you have your keys back as soon as the character stands still
+--   !autoplay                    what it does now, and the settings
+--   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp)
+--   !autoplay levels 3 8         monsters of these levels only | levels off: up to your own level
+--   !autoplay minutes 120        it ends by itself after this time
+-- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
+-- party. Without one it goes for a monster near the camp.
+-- It lets go by itself when you change the area, fall, have little health, when your game stops answering, after the time limit
+-- and after an error in this file.
+--
+-- How: only your game client is told "the server moves you" (lua/autoplay_packets.lua), and every 0.4 seconds where to go. The
+-- client walks there and reports its place as always, so reach, facing and gambits work as when you walk. The way comes from
+-- lua/autoplay_nav.lua, because the server gives Lua no way to walk along.
+-- Lives in modules/custom/late so server updates keep it. Delete this file (and restart) to remove it.
+-----------------------------------
+require('modules/module_utils')
+local Nav     = require('modules/custom/lua/autoplay_nav')
+local Packets = require('modules/custom/lua/autoplay_packets')
+-----------------------------------
+local m = Module:new('zz_autoplay')
+
+-- Who may use it: character id and name. Nobody else can switch it on. (Owl waits for Anil's own yes.)
+local ALLOWED = { [2] = 'Xctltest' }
+
+local RANGE, MINUTES = 20, 120 -- the settings when nothing else is set
+local LOW_HPP        = 30      -- lets go below this
+local PULL_HPP       = 60      -- goes for no new monster of its own below this
+local LEASH          = 20      -- yalms beyond the range at which a monster is given up
+local SPEED          = 0.09    -- yalms a second for each point of speed: a little less than it can run (50 points are 5 yalms)
+local LEAD           = 9       -- yalms that the told place is ahead of the client at most
+local MOST_WAY       = 150     -- yalms of the longest way it takes
+local POLYGONS       = 150     -- of the walking map, for each tick of a search
+local STALL_SECS     = 4       -- told to walk and standing for so long: plan again
+local STALLS         = 4       -- and after so many: something is wrong, let go
+local SKIP_SECS      = 60      -- a monster without a way to it is left alone for so long
+local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
+
+local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
+local BUSY  = { [xi.action.category.MAGIC_CASTING] = true, [xi.action.category.RANGED_START] = true, [xi.action.category.ITEM_USING] = true }
+
+-- abilities on a monster in front of you: the gambits would try them from too far away, again and again
+local NEAR_ABILITIES =
+{
+    'provoke', 'animated_flourish', 'desperate_flourish', 'violent_flourish', 'box_step', 'quickstep', 'stutter_step', 'feather_step',
+    'shield_bash', 'weapon_bash', 'steal', 'mug', 'despoil', 'jump', 'high_jump', 'super_jump', 'spirit_jump', 'soul_jump', 'chi_blast', 'angon',
+}
+
+local drives = {} -- [char id] = what the server does with this character now
+
+xi.autoplay = { drives = drives }
+
+local function say(player, ...)
+    player:printToPlayer(string.format('[Auto-play] %s', string.format(...)), xi.msg.channel.SYSTEM_3)
+end
+
+local function dist(a, b)
+    return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+-- the rotation (0 to 255) that looks from a to b, as common/utils.cpp worldAngle
+local function bearing(a, b)
+    return math.floor(-math.atan2(b.z - a.z, b.x - a.x) * 128 / math.pi + 0.5) % 256
+end
+
+local function setting(player, name, default)
+    local value = player:getCharVar(name)
+    return value > 0 and value or default
+end
+
+-----------------------------------
+-- letting go
+-----------------------------------
+-- at once
+local function finish(player, d, why)
+    drives[d.id] = nil
+    d.map:close()
+    player:removeListener('AUTOPLAY')
+    if d.told then
+        player:sendDebugPacket(Packets.status(player, false))
+    end
+
+    print(string.format('[autoplay] %s let go: %s', player:getName(), why))
+    say(player, 'Off: %s. You have your keys back.', why)
+end
+
+-- as soon as the character stands: let go while it runs, it would jump back a few yalms
+local function letGo(d, why)
+    if not d.leaving then
+        d.leaving  = why
+        d.leaveBy  = d.now + 5
+        d.target   = nil
+    end
+end
+
+-----------------------------------
+-- whom to fight
+-----------------------------------
+local function fightable(mob)
+    return mob ~= nil and mob:getObjType() == xi.objType.MOB and mob:isSpawned() and mob:isAlive() and not mob:getUntargetable()
+end
+
+local function near(d, mob, range)
+    local p = mob:getPos()
+    return dist(p, d.camp) <= range and math.abs(p.y - d.camp.y) < 14
+end
+
+-- somebody outside the party fights it
+local function taken(player, mob)
+    local foe = mob:isEngaged() and not player:hasClaim(mob) and mob:getTarget() or nil
+    if not foe then
+        return false
+    end
+
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        if member:getID() == foe:getID() then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- the camp's monster, else the nearest that hates somebody of the party
+local function partyFoe(player, d, info)
+    local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
+    local mob   = focus ~= 0 and player:getEntity(focus) or nil
+    if fightable(mob) and near(d, mob, d.range) then
+        return mob
+    end
+
+    local best, bestAt = nil, math.huge
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        if member:getZoneID() == d.zone then
+            for _, foe in ipairs(member:getNotorietyList()) do
+                if
+                    fightable(foe) and
+                    foe:isEngaged() and
+                    near(d, foe, d.range) and
+                    (d.skip[foe:getID()] or 0) < d.now
+                then
+                    local far = dist(d.client, foe:getPos())
+                    if far < bestAt then
+                        best, bestAt = foe, far
+                    end
+                end
+            end
+        end
+    end
+
+    return best
+end
+
+-- a free monster near the camp, the nearest one
+local function prey(player, d)
+    local low    = setting(player, 'AUTOPLAY_LOW', 1)
+    local high   = setting(player, 'AUTOPLAY_HIGH', player:getMainLvl())
+    local best, bestAt = nil, math.huge
+    for _, mob in pairs(player:getZone():getMobs()) do
+        if
+            fightable(mob) and
+            not mob:isEngaged() and
+            not mob:isNM() and
+            mob:getAllegiance() == xi.allegiance.MOB and
+            mob:getMainLvl() >= low and
+            mob:getMainLvl() <= high and
+            near(d, mob, d.range) and
+            (d.skip[mob:getID()] or 0) < d.now
+        then
+            local far = dist(d.client, mob:getPos())
+            if far < bestAt then
+                best, bestAt = mob, far
+            end
+        end
+    end
+
+    return best
+end
+
+local function choose(player, d)
+    local info = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
+    d.range    = info and info.fight or setting(player, 'AUTOPLAY_RANGE', RANGE)
+
+    -- your attack order goes before everything
+    local ordered = player:getLocalVar('SQUAD_ATTACK_TARGET')
+    local mob     = ordered ~= 0 and player:getLocalVar('SQUAD_ATTACK_ZONE') == d.zone and player:getEntity(ordered) or nil
+    if fightable(mob) and near(d, mob, d.range + LEASH) then
+        return mob
+    end
+
+    -- then the monster it has: until that is dead, whomever it goes for
+    mob = d.target and player:getEntity(d.target.targid) or nil
+    if
+        fightable(mob) and
+        mob:getID() == d.target.id and
+        near(d, mob, d.range + LEASH)
+    then
+        if not taken(player, mob) then
+            return mob
+        end
+
+        d.skip[d.target.id] = d.now + SKIP_SECS -- (somebody else was faster)
+    end
+
+    mob = partyFoe(player, d, info)
+    if mob then
+        return mob
+    end
+
+    -- something else (auto-assist, the game's own auto-target) engaged it
+    mob = player:isEngaged() and player:getTarget() or nil
+    if
+        fightable(mob) and
+        near(d, mob, d.range + LEASH) and
+        (d.skip[mob:getID()] or 0) < d.now
+    then
+        return mob
+    end
+
+    if
+        info or
+        d.now < d.preyAt or
+        player:getHPP() < PULL_HPP or
+        player:hasStatusEffect(xi.effect.HEALING)
+    then
+        return nil
+    end
+
+    d.preyAt = d.now + 2
+    return prey(player, d)
+end
+
+-----------------------------------
+-- walking
+-----------------------------------
+-- may the told place be there? The client runs straight to it from behind, so around a corner it has to catch up first
+local function mayLead(d, to)
+    if dist(d.client, d.at) <= 1 then
+        return true
+    end
+
+    return dist(d.client, to) <= LEAD and d.map:clear(d.client, to)
+end
+
+-- one tick toward goal, up to this distance from it. False when there is no way
+local function walk(player, d, goal, stop)
+    if not d.search and (not d.way or dist(d.goal, goal) > 1.5) then
+        d.goal = { x = goal.x, y = goal.y, z = goal.z }
+        if d.map:clear(d.at, d.goal) then
+            d.way = { d.goal }
+        else
+            d.way, d.search = nil, d.map:search(d.at, d.goal, MOST_WAY)
+        end
+    end
+
+    if d.search then
+        if not d.search:step(POLYGONS) then
+            return true -- (it stands while it thinks)
+        end
+
+        local search = d.search
+        d.search, d.way = nil, search.path
+        if not d.way or search.partial and dist(d.way[#d.way], d.goal) > stop + 0.5 then
+            d.way = nil
+            return false
+        end
+    end
+
+    local left = player:getSpeed() * SPEED * d.secs
+    while left > 0.01 and d.way[1] do
+        local last = #d.way == 1
+        local far  = dist(d.at, d.way[1]) - (last and stop or 0)
+        if far <= 0.05 then
+            table.remove(d.way, 1)
+        else
+            local to, on = d.map:step(d.at, d.way[1], math.min(left, far))
+            if not on then
+                d.way = nil -- (a hole in the walking map: another way from here)
+                return true
+            end
+
+            if not mayLead(d, to) then
+                return true
+            end
+
+            left   = left - math.min(left, far)
+            to.rot = bearing(d.at, to)
+            d.at   = to
+        end
+    end
+
+    if not d.way[1] then
+        d.way = nil
+    end
+
+    return true
+end
+
+-- told to walk, and it does not: true when that went on for too long
+local function stalled(d)
+    if d.moved > 0.3 or dist(d.client, d.at) < 2 then
+        d.stallAt = d.now
+        d.strode  = d.strode + d.moved
+        if d.strode > 5 then
+            d.stalls = 0
+        end
+    elseif d.now - d.stallAt > STALL_SECS then
+        d.stalls, d.strode, d.stallAt = d.stalls + 1, 0, d.now
+        d.at, d.way, d.search         = d.client, nil, nil
+    end
+
+    return d.stalls >= STALLS
+end
+
+-----------------------------------
+-- every 0.4 seconds
+-----------------------------------
+-- must it stand now? Casting, shooting and using something break off when it moves
+local function standing(player, d)
+    if BUSY[player:getCurrentAction()] then
+        if not d.busy then
+            d.busy = d.moved > 0.3 and 'broken' or 'still'
+        end
+
+        -- begun on the run, the server breaks it off in any case: then rather after the monster, or stand for the next try
+        return d.busy == 'still' or not d.fighting
+    elseif d.busy then
+        d.waitTill = d.busy == 'broken' and not d.fighting and d.now + 2.5 or 0
+        d.busy     = nil
+    end
+
+    return d.now < d.waitTill or
+        player:hasPreventActionEffect() or
+        player:hasStatusEffect(xi.effect.BIND) or
+        player:getSpeed() == 0 or
+        player:isInEvent()
+end
+
+local function fight(player, d, mob, still)
+    local p, id = mob:getPos(), mob:getID()
+    if not d.target or d.target.id ~= id then
+        d.target, d.way, d.search, d.chasing = { id = id, targid = mob:getTargID() }, nil, nil, false
+    end
+
+    d.fighting = mob:isEngaged()
+    d.idleAt   = d.now
+    if player:hasStatusEffect(xi.effect.HEALING) then
+        player:delStatusEffect(xi.effect.HEALING)
+    end
+
+    local engaged = player:isEngaged() and player:getTarget() or nil
+    if
+        (not engaged or engaged:getID() ~= id) and
+        d.now >= d.engageAt and
+        player:checkDistance(mob) < 28
+    then
+        d.engageAt = d.now + 1.6
+        player:engage(d.target.targid)
+    end
+
+    local reach = player:getMeleeRange(mob)
+    local far   = dist(d.at, p)
+    d.chasing   = far > reach - 0.4 or d.chasing and far > reach - 1
+    if d.chasing and not still and not walk(player, d, p, reach - 1.1) then
+        d.skip[id], d.target = d.now + SKIP_SECS, nil
+        say(player, 'No way to %s, left alone for a minute.', (mob:getName():gsub('_', ' ')))
+        return
+    end
+
+    if dist(d.at, p) < 10 and dist(d.at, p) > 0.3 then
+        d.at.rot = bearing(d.at, p)
+    end
+end
+
+local function goHome(player, d, still)
+    d.target, d.fighting, d.chasing = nil, false, false
+    if player:isEngaged() then
+        player:disengage()
+    end
+
+    if
+        still or
+        d.now - d.idleAt < LOOK_SECS or
+        player:hasStatusEffect(xi.effect.HEALING)
+    then
+        return
+    end
+
+    if dist(d.at, d.camp) > 0.3 then
+        if not walk(player, d, d.camp, 0) then
+            letGo(d, 'no way back to the camp')
+        end
+    else
+        d.way, d.at.rot = nil, d.camp.rot
+    end
+end
+
+local function tick(player, d)
+    local now = os.clock() -- (real time on Windows, in steps of 1 ms)
+    d.secs    = math.max(0, math.min(1, now - d.now))
+    d.now     = now
+    local p   = player:getPos()
+    d.moved   = dist(p, d.client)
+    d.client  = p
+
+    if player:isDead() then
+        return finish(player, d, 'you fell')
+    elseif player:getZoneID() ~= d.zone then
+        return finish(player, d, 'you left the area')
+    end
+
+    if not d.told then
+        local done, why = d.map:index(200)
+        if why then
+            return finish(player, d, why)
+        elseif done then
+            d.told = true
+            d.at   = { x = p.x, y = p.y, z = p.z, rot = p.rot }
+        end
+
+        return
+    end
+
+    if player:isCharmed() then -- (a monster's charm: the server really moves it, and says so itself)
+        d.at, d.way, d.search = p, nil, nil
+        return
+    end
+
+    if player:getHPP() < LOW_HPP then
+        letGo(d, string.format('your health is under %d of 100', LOW_HPP))
+    elseif GetSystemTime() >= d.till then
+        letGo(d, 'the time is up')
+    elseif stalled(d) then
+        letGo(d, 'your game does not follow')
+    end
+
+    local still = standing(player, d)
+    if d.leaving then
+        if not d.stopped then
+            d.stopped, d.at = true, p
+        elseif d.moved < 0.1 and dist(p, d.at) < 0.5 or now > d.leaveBy then
+            return finish(player, d, d.leaving)
+        end
+    else
+        if still then
+            if not d.held then
+                d.held, d.at, d.way, d.search = true, p, nil, nil
+            end
+        else
+            d.held = nil
+        end
+
+        local mob = choose(player, d)
+        if mob then
+            fight(player, d, mob, still)
+        else
+            goHome(player, d, still)
+        end
+    end
+
+    d.count = d.count + 1
+    player:sendDebugPacket(Packets.status(player, true))
+    player:sendDebugPacket(Packets.place(player, d.at, d.count * 0x35, d.target and d.target.targid or 0))
+
+    -- The server's own status message, without the mode, goes out right after this whenever his health, weapon or effects
+    -- changed, so the mode would be off until the next tick. A function that is sent through the world server runs after it.
+    SendLuaFuncStringToZone(d.zone, d.zone, string.format('xi.autoplay.again(%d)', d.id))
+end
+
+xi.autoplay.tick = tick
+
+xi.autoplay.again = function(id)
+    local d      = drives[id]
+    local player = d and d.told and GetPlayerByID(id) or nil
+    if player and player:getZoneID() == d.zone and not player:isCharmed() then
+        player:sendDebugPacket(Packets.status(player, true))
+    end
+end
+
+local function start(player)
+    local id = player:getID()
+    if drives[id] then
+        return say(player, 'It is on already.')
+    elseif
+        player:isDead() or
+        player:isInEvent() or
+        player:isCharmed() or
+        player:inMogHouse() or
+        player:hasStatusEffect(xi.effect.MOUNTED)
+    then
+        return say(player, 'Not now: stand on your own feet in the open first.')
+    end
+
+    local map, why = Nav.open(string.format('navmeshes/%s.nav', player:getZone():getName()))
+    if not map then
+        print(string.format('[autoplay] no walking map: %s', tostring(why)))
+        return say(player, 'There is no walking map for this area, so it does not work here.')
+    end
+
+    local p, now, minutes = player:getPos(), os.clock(), setting(player, 'AUTOPLAY_MINUTES', MINUTES)
+    drives[id] =
+    {
+        id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = GetSystemTime() + minutes * 60,
+        range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+    }
+
+    player:addListener('TICK', 'AUTOPLAY', function(who)
+        local d = drives[id]
+        if d then
+            local ok, problem = pcall(xi.autoplay.tick, who, d)
+            if not ok then
+                print(string.format('[autoplay] ERROR %s', (tostring(problem):gsub('%%', ''))))
+                finish(who, d, 'something went wrong, see the server log')
+            end
+        end
+    end)
+
+    print(string.format('[autoplay] %s starts at %.1f %.1f %.1f in zone %d', player:getName(), p.x, p.y, p.z, player:getZoneID()))
+    say(player, 'On for %d minutes, this is the camp. !letgo gives you your keys back.', minutes)
+    if player:getCharVar('GAMBITS_ON') ~= 1 then
+        say(player, 'Your gambits are off, so it only swings its weapon. (!gambits on)')
+    end
+end
+
+local function status(player)
+    local d    = drives[player:getID()]
+    local mob  = d and d.target and player:getEntity(d.target.targid) or nil
+    local what = 'Off.'
+    if d then
+        what = string.format('On for another %d minutes, %s.', math.ceil((d.till - GetSystemTime()) / 60),
+            mob and string.format('fighting %s', (mob:getName():gsub('_', ' '))) or 'waiting at the camp')
+    end
+
+    say(player, '%s Range %d, levels %d to %d, %d minutes. (!autoplay on | off | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
+        setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()), setting(player, 'AUTOPLAY_MINUTES', MINUTES))
+end
+
+local function stop(player)
+    local d = drives[player:getID()]
+    if not d then
+        say(player, 'It is off already.')
+    elseif d.told then
+        letGo(d, 'you asked for it')
+    else
+        finish(player, d, 'you asked for it')
+    end
+end
+
+local function allowed(player)
+    if ALLOWED[player:getID()] == player:getName() then
+        return true
+    end
+
+    say(player, 'Not switched on for this character.')
+    return false
+end
+
+xi.module.registerCommand('autoplay',
+{
+    cmdprops  = { permission = 0, parameters = 's' },
+    onTrigger = function(player, line)
+        if not allowed(player) then
+            return
+        end
+
+        local word, first, second = string.lower(line or ''):match('^%s*(%a*)%s*(%w*)%s*(%w*)')
+        local a, b = tonumber(first), tonumber(second)
+        if WORDS[word] == 'on' then
+            return start(player)
+        elseif WORDS[word] == 'off' then
+            return stop(player)
+        elseif word == 'range' and a and a >= 5 and a <= 40 then
+            player:setCharVar('AUTOPLAY_RANGE', a)
+        elseif word == 'minutes' and a and a >= 1 and a <= 600 then
+            player:setCharVar('AUTOPLAY_MINUTES', a)
+        elseif word == 'levels' and a and b and a >= 1 and a <= b and b <= 99 then
+            player:setCharVar('AUTOPLAY_LOW', a)
+            player:setCharVar('AUTOPLAY_HIGH', b)
+        elseif word == 'levels' and first == 'off' then
+            player:setCharVar('AUTOPLAY_LOW', 0)
+            player:setCharVar('AUTOPLAY_HIGH', 0)
+        elseif word ~= '' then
+            return say(player, '!autoplay on | off | range 5-40 | levels 3 8 | levels off | minutes 1-600')
+        end
+
+        status(player)
+    end,
+})
+
+xi.module.registerCommand('letgo',
+{
+    cmdprops  = { permission = 0, parameters = '' },
+    onTrigger = function(player)
+        if allowed(player) then
+            stop(player)
+        end
+    end,
+})
+
+-- a new area or a new login is a new character for the server: the old drive is over, and the client knows no mode
+m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
+    local result = super(player, firstLogin, zoning)
+    local d      = drives[player:getID()]
+    if d then
+        d.told = nil
+        finish(player, d, zoning and 'you changed the area' or 'you logged in again')
+    end
+
+    return result
+end)
+
+for _, name in ipairs(NEAR_ABILITIES) do
+    m:addOverride(string.format('xi.actions.abilities.%s.onAbilityCheck', name), function(player, target, ability)
+        if
+            drives[player:getID()] and
+            target and
+            player:checkDistance(target) > ability:getRange() + player:getHitboxSize() + target:getHitboxSize()
+        then
+            return xi.msg.basic.TOO_FAR_AWAY, 0
+        end
+
+        return super(player, target, ability)
+    end)
+end
+
+return m

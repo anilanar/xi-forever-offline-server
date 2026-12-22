@@ -1,0 +1,564 @@
+-- Auto-play (late/zz_autoplay.lua) in a small stand-in world, with the real path finder on drawn maps:
+--   luajit test_autoplay.lua <server root>
+-- The stand-in client does what the real one did in the tests of issue 170: it runs straight to the told place at 5 yalms a
+-- second, about a second late, and turns when told. Zone ticks are 0.4 seconds. No server, no database.
+local root = arg and arg[1] or '.'
+local passed, failed = 0, 0
+local log, realPrint = {}, print
+local function check(ok, label)
+    if ok then passed = passed + 1 else failed = failed + 1; realPrint('FAIL: ' .. label) end
+end
+
+local ffi  = require('ffi')
+local F    = dofile(root .. '/modules/custom/tests/autoplay_map_fixture.lua')
+local file = os.tmpname()
+local clock, wall = 100, 1790000000
+os.clock = function() return clock end
+GetSystemTime = function() return wall + math.floor(clock) end
+
+local function quiet(...) log[#log + 1] = table.concat({ ... }, ' ') end
+
+package.preload['modules/module_utils'] = function() return true end
+package.preload['modules/custom/lua/autoplay_nav'] = function()
+    local Nav  = dofile(root .. '/modules/custom/lua/autoplay_nav.lua')
+    local open = Nav.open
+    Nav.open   = function(path) if path == 'navmeshes/Field.nav' then return open(file) end return nil, 'none' end
+    return Nav
+end
+package.preload['modules/custom/lua/autoplay_packets'] = function() return dofile(root .. '/modules/custom/lua/autoplay_packets.lua') end
+
+local overrides, commands = {}, {}
+local function override(_, name, func)
+    setfenv(func, setmetatable({ super = function() return name:find('Ability') and 0 or 'super' end }, { __index = _G }))
+    overrides[name] = func
+end
+Module = { new = function() return { addOverride = override } end }
+xi =
+{
+    module     = { registerCommand = function(name, c) commands[name] = c.onTrigger end },
+    msg        = { channel = { SYSTEM_3 = 29 }, basic = { TOO_FAR_AWAY = 78 } },
+    action     = { category = { MAGIC_CASTING = 30, RANGED_START = 12, ITEM_USING = 28 } },
+    objType    = { PC = 1, MOB = 4 },
+    allegiance = { MOB = 0 },
+    slot       = { LINK1 = 16 },
+    zoneMisc   = { TREASURE = 0x100 },
+    effectFlag = { INVISIBLE = 0x400 },
+    effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252 },
+    squad      = {},
+}
+
+local function far(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) end
+local function look(a, b) return math.floor(-math.atan2(b.z - a.z, b.x - a.x) * 128 / math.pi + 0.5) % 256 end
+
+-----------------------------------
+-- the world
+-----------------------------------
+local W
+local E = {}
+E.__index = E
+function E:getID() return self.id end
+function E:getTargID() return self.id % 4096 end
+function E:getName() return self.name end
+function E:getObjType() return self.type end
+function E:getZoneID() return self.zone end
+function E:getZone() return { getName = function() return W.zoneName end, getMobs = function() return W.mobs end } end
+function E:getPos() return { x = self.p.x, y = self.p.y, z = self.p.z, rot = self.p.rot } end
+function E:isSpawned() return not self.gone end
+function E:isAlive() return self.hp > 0 end
+function E:isDead() return self.hp <= 0 end
+function E:getHPP() return self.hp end
+function E:isNM() return self.nm == true end
+function E:getAllegiance() return self.type == 4 and 0 or 1 end
+function E:getMainLvl() return self.level or 10 end
+function E:getUntargetable() return false end
+function E:isEngaged() return self.target ~= nil end
+function E:getTarget() return self.target end
+function E:hasClaim(mob) return mob.claimed == true end
+function E:getEntity(targid)
+    for _, mob in ipairs(W.mobs) do if mob:getTargID() == targid then return mob end end
+end
+function E:getPartyWithTrusts() return W.party end
+function E:getNotorietyList()
+    local list = {}
+    for _, mob in ipairs(W.mobs) do if mob.target == self and mob.hp > 0 then list[#list + 1] = mob end end
+    return list
+end
+function E:checkDistance(other) return far(self.p, other.p) end
+function E:getMeleeRange() return 3.4 end
+function E:getHitboxSize() return 0.7 end
+function E:engage(targid)
+    local mob = self:getEntity(targid)
+    if mob and mob.hp > 0 and far(self.p, mob.p) < 30 then self.target = mob; W.changed = true end
+end
+function E:disengage() self.target = nil; W.changed = true end
+function E:getCharVar(name) return W.vars[name] or 0 end
+function E:setCharVar(name, value) W.vars[name] = value end
+function E:getLocalVar(name) return W.locals[name] or 0 end
+function E:printToPlayer(text)
+    assert(not text:find('%%'), 'a percent sign')
+    W.said[#W.said + 1] = text
+end
+function E:addListener(event, name, func) assert(event == 'TICK' and name == 'AUTOPLAY'); self.listener = func end
+function E:removeListener(name) assert(name == 'AUTOPLAY'); self.listener = nil end
+function E:getCurrentAction() return W.casting and 30 or 1 end
+function E:hasPreventActionEffect() return W.asleep == true end
+function E:hasStatusEffect(id) return W.effects[id] == true end
+function E:delStatusEffect(id) W.effects[id] = nil end
+function E:hasStatusEffectByFlag() return false end
+function E:getStatusEffect() return nil end
+function E:getStatusEffects() return {} end
+function E:isInEvent() return false end
+function E:isCharmed() return W.charmed == true end
+function E:inMogHouse() return false end
+function E:getSpeed() return W.speed end
+function E:getBaseSpeed() return 50 end
+function E:getEquippedItem() return nil end
+function E:getPet() return nil end
+function E:isSeekingParty() return false end
+function E:canUseMisc() return true end
+function E:getGender() return 0 end
+function E:getSize() return 1 end
+function E:getVisibleGMLevel() return 0 end
+function E:getWallhack() return false end
+function E:getAnimation() return self.target and 1 or 0 end
+function E:getNewPlayer() return false end
+function E:getMentor() return false end
+function E:getCostume() return 0 end
+function E:sendDebugPacket(b) W.queue[#W.queue + 1] = b end
+GetPlayerByID = function(id) return id == 2 and W.player or nil end
+SendLuaFuncStringToZone = function(from, to, text) assert(from == to); W.echo[#W.echo + 1] = text end
+
+local function ent(kind, id, name, x, z)
+    return setmetatable({ type = kind, id = id, name = name, zone = 100, hp = 100, p = { x = x, y = 0, z = z, rot = 0 } }, E)
+end
+
+local function float(b, at)
+    local v = ffi.new('uint8_t[4]', { b[at + 1], b[at + 2], b[at + 3], b[at + 4] })
+    return ffi.cast('float*', v)[0]
+end
+
+local function world(rows, x, z)
+    F.write(file, rows)
+    local spot = F.at(x, z)
+    W =
+    {
+        zoneName = 'Field', mobs = {}, vars = { GAMBITS_ON = 1 }, locals = {}, said = {}, queue = {}, echo = {}, effects = {}, speed = 50,
+        off = 0, ons = 0, course = {}, drops = 0,
+    }
+    W.player = ent(1, 2, 'Xctltest', spot.x, spot.z)
+    W.party  = { W.player }
+    return W.player
+end
+
+local function monster(col, row, name)
+    local spot = F.at(col, row)
+    local mob  = ent(4, 17186816 + 10 + #W.mobs, name or 'Wild_Rabbit', spot.x, spot.z)
+    W.mobs[#W.mobs + 1] = mob
+    return mob
+end
+
+local function toward(e, to, size, stop)
+    local d = far(e.p, to)
+    local s = math.min(size, math.max(0, d - (stop or 0)))
+    if s > 0 then e.p.x, e.p.z = e.p.x + (to.x - e.p.x) / d * s, e.p.z + (to.z - e.p.z) / d * s end
+    return s
+end
+
+-- one tick of the zone, then the client
+local function tick()
+    clock = clock + 0.4
+    local player = W.player
+    if W.each then W.each() end
+    for _, mob in ipairs(W.mobs) do
+        if mob.target and mob.hp > 0 and mob.chases ~= false and toward(mob, mob.target.p, 2, 2) == 0 and mob.target == player then W.changed = true end
+    end
+
+    if player.listener then player.listener(player) end
+    if W.changed then W.queue[#W.queue + 1] = 'server'; W.changed = false end -- (PostTick: its own status, without the mode)
+    for _, text in ipairs(W.echo) do if not W.noEcho then assert(loadstring(text))() end end
+    W.echo = {}
+
+    local before = W.mode
+    for _, b in ipairs(W.queue) do
+        if b == 'server' then W.mode = false
+        elseif b[1] == 0x37 then W.mode = b[0x30] >= 0x40
+        elseif b[1] == 0x0D then W.course[#W.course + 1] = { x = float(b, 0x0C), z = float(b, 0x14), rot = b[0x0C] } end
+    end
+    W.queue = {}
+    if before and not W.mode then W.drops = W.drops + 1 end
+
+    -- two ticks behind
+    local told = W.course[#W.course - 1]
+    if W.mode and told and not W.deaf then
+        local was = player.p.x
+        toward(player, told, 2)
+        player.p.rot = told.rot
+        if W.walls then assert(W.walls(player.p), string.format('it ran into a wall at %.1f %.1f', player.p.x, player.p.z)) end
+    end
+
+    -- blows
+    local mob = player.target
+    if mob then
+        local off = (player.p.rot - look(player.p, mob.p)) % 256
+        if far(player.p, mob.p) <= 3.4 and (off < 32 or off > 224) then
+            mob.hits, mob.claimed = (mob.hits or 0) + 1, true
+            if not mob.sticky then mob.target = mob.target or player end
+            if not mob.tough then mob.hp = mob.hp - 10 end
+            if mob.hp <= 0 then mob.target, player.target, W.changed = nil, nil, true end
+        end
+    end
+end
+
+local function run(ticks, done)
+    for i = 1, ticks do
+        tick()
+        if done and done() then return i end
+    end
+    return nil
+end
+
+local function send(word, line) commands[word](W.player, line) end
+local function saw(text)
+    for _, line in ipairs(W.said) do if line:find(text, 1, true) then return true end end
+    return false
+end
+
+print = quiet
+dofile(root .. '/modules/custom/late/zz_autoplay.lua')
+print = realPrint
+local drives = xi.autoplay.drives
+print = quiet
+
+local OPEN = { '..........', '..........', '..........', '..........', '..........', '..........', '..........', '..........' }
+
+-----------------------------------
+-- who may use it
+-----------------------------------
+do
+    local owl = world(OPEN, 4, 4)
+    owl.id, owl.name = 1, 'Owl'
+    for _, line in ipairs({ 'on', 'off', '', 'range 10' }) do send('autoplay', line) end
+    send('letgo')
+    check(#W.said == 5 and saw('Not switched on for this character') and not drives[1] and not owl.listener and not W.vars.AUTOPLAY_RANGE, 'Owl is refused, every command')
+    owl.id = 2
+    send('autoplay', 'on')
+    check(not drives[2], 'the right id with another name is refused')
+    owl.id, owl.name = 1, 'Xctltest'
+    send('autoplay', 'on')
+    check(not next(drives), 'the right name with another id is refused')
+end
+
+-----------------------------------
+-- settings, starting where it cannot
+-----------------------------------
+do
+    world(OPEN, 4, 4)
+    send('autoplay', 'levels 3 8'); send('autoplay', 'range 30'); send('autoplay', 'minutes 1')
+    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_HIGH == 8 and W.vars.AUTOPLAY_RANGE == 30 and saw('Range 30, levels 3 to 8, 1 minutes'), 'settings')
+    for _, line in ipairs({ 'levels 8 3', 'range 999', 'range', 'minutes 0', 'dance' }) do send('autoplay', line) end
+    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_RANGE == 30 and saw('levels off'), 'wrong settings change nothing')
+    send('autoplay', 'levels off')
+    check(saw('levels 1 to 10'), 'levels off')
+    W.zoneName = 'Nowhere'
+    send('autoplay', 'on')
+    check(not drives[2] and saw('no walking map'), 'no map, no start')
+    W.zoneName, W.charmed = 'Field', true
+    send('autoplay', 'on')
+    check(not drives[2] and saw('Not now'), 'not while charmed')
+    send('letgo')
+    check(saw('off already'), 'letgo when it is off')
+end
+
+-----------------------------------
+-- the whole round: pull, fight, back to camp
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    local camp   = player:getPos()
+    local mob    = monster(5, 4)
+    monster(6, 4, 'Notorious').nm = true
+    monster(9, 8)
+    send('autoplay', 'on')
+    check(drives[2] and saw('On for 120 minutes'), 'on')
+    run(4)
+    check(W.mode == true, 'the client is told that the server moves it')
+    check(run(40, function() return mob.hp <= 0 end), 'it goes to the monster and kills it')
+    check(run(30, function() return far(player.p, camp) < 0.4 end), 'and is back at the camp')
+    run(10)
+    check(player.p.rot == camp.rot and not player:isEngaged(), 'it looks as it did, with its weapon away')
+    check(W.mobs[2].hp == 100 and W.mobs[3].hp == 100, 'the notorious one and one too far away are left alone')
+    check(W.drops == 0, 'the mode never dropped: ' .. W.drops)
+    local x = player.p.x
+    send('letgo')
+    check(run(8, function() return not drives[2] end) and W.mode == false and not player.listener and saw('You have your keys back'), 'letgo')
+    check(math.abs(player.p.x - x) < 0.01, 'no jump')
+end
+
+-- without the second message the mode drops, so the check above means something
+do
+    world(OPEN, 3, 4)
+    local mob = monster(5, 4)
+    W.noEcho = true
+    send('autoplay', 'on')
+    run(40, function() return mob.hp <= 0 end)
+    run(3)
+    check(W.drops > 0, 'without the second message the mode drops: ' .. W.drops)
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- around a wall, and never into it
+-----------------------------------
+local WALL = {
+    '..........',
+    '....##....',
+    '....##....',
+    '....##....',
+    '....##....',
+    '....##....',
+    '..........',
+    '..........' }
+local function free(p)
+    local col, row = math.floor(p.x / 8) + 1, math.floor(-p.z / 8) + 1
+    return WALL[row] and WALL[row]:sub(col, col) == '.'
+end
+do
+    local player = world(WALL, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 40
+    W.walls   = free
+    local mob = monster(8, 4)
+    local z0  = player.p.z
+    send('autoplay', 'on')
+    local out = 0
+    local n   = run(120, function() out = math.max(out, math.abs(player.p.z - z0)) return (mob.hits or 0) > 0 end)
+    check(n and out > 15, 'it runs around the wall to the monster, in ticks: ' .. tostring(n))
+    check(run(100, function() return mob.hp <= 0 end) and run(120, function() return far(player.p, drives[2].camp) < 0.4 end), 'and back around it')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- the main case: the monster leaves him for a mate behind the wall, and he runs after it at once
+-----------------------------------
+do
+    local player = world(WALL, 3, 4)
+    W.walls   = free
+    W.vars.AUTOPLAY_RANGE = 40
+    local spot = F.at(8, 4)
+    local mate = ent(1, 16002000, 'Mate', spot.x, spot.z)
+    W.party[2] = mate
+    local mob  = monster(3, 5)
+    mob.tough  = true
+    send('autoplay', 'on')
+    check(run(30, function() return (mob.hits or 0) > 3 end), 'it fights')
+    -- lost hate: the monster is at the mate now
+    mob.target, mob.sticky, mob.hits = mate, true, 0
+    mob.p = { x = spot.x - 2, y = 0, z = spot.z, rot = 0 }
+    local stood = player:getPos()
+    run(4)
+    check(far(player.p, stood) > 1, 'it runs within two seconds')
+    check(player.target == mob, 'still on the same monster')
+    local n = run(80, function() return mob.hits > 0 end)
+    check(n, 'it runs around the wall after it and hits it again, in ticks: ' .. tostring(n))
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- a monster that keeps moving, two attackers
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 30
+    local mob    = monster(5, 4)
+    mob.tough, mob.chases = true, false
+    local a = 0
+    W.each = function()
+        a = a + 0.05
+        local spot = F.at(5, 4)
+        mob.p = { x = spot.x + math.cos(a) * 10, y = 0, z = spot.z + math.sin(a) * 10, rot = 0 }
+    end
+    send('autoplay', 'on')
+    run(30)
+    mob.hits = 0
+    run(50)
+    check(mob.hits > 25, 'it stays on a monster that walks around, hits in 50 ticks: ' .. mob.hits)
+    send('letgo'); run(15)
+
+    player = world(OPEN, 3, 4)
+    local one, two, away = monster(4, 4), monster(3, 6), monster(7, 7)
+    away.level = 50
+    one.target, two.target = player, player
+    send('autoplay', 'on')
+    check(run(60, function() return one.hp <= 0 and two.hp <= 0 end), 'two attackers, one after the other')
+    check(far(player.p, drives[2].camp) < 12 and away.hp == 100, 'near the camp')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- somebody else's monster
+-----------------------------------
+do
+    world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 40
+    local mob = monster(7, 4)
+    send('autoplay', 'on')
+    run(4)
+    check(drives[2].target and drives[2].target.id == mob.id, 'it chose the monster')
+    mob.target, mob.chases = ent(1, 77, 'Stranger', mob.p.x + 1, mob.p.z), false
+    run(3)
+    check(not drives[2].target and not W.player.target, 'a stranger was faster: left alone')
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- with a squad camp
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    local spot   = F.at(4, 4)
+    local mate   = ent(5, 16002000, 'Mate', spot.x, spot.z)
+    W.party[2]   = mate
+    local idle, brought = monster(4, 5), monster(9, 8)
+    local info = { fight = 16 }
+    xi.squad.campInfo = function() return info end
+    send('autoplay', 'on')
+    run(10)
+    check(not drives[2].target and idle.hp == 100, 'with a squad camp it pulls nothing')
+    brought.target = mate
+    brought.p = { x = F.at(8, 8).x, y = 0, z = F.at(8, 8).z, rot = 0 }
+    brought.chases = false
+    run(5)
+    check(not drives[2].target, 'the puller is still far away with it')
+    brought.chases = true
+    check(run(40, function() return brought.hp <= 0 end), 'it fights what the puller brings')
+    W.locals.SQUAD_ATTACK_TARGET, W.locals.SQUAD_ATTACK_ZONE = idle:getTargID(), 100
+    check(run(40, function() return idle.hp <= 0 end), 'and what you order')
+    xi.squad.campInfo = nil
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- casting, sleep, resting
+-----------------------------------
+do
+    local player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 40
+    local mob = monster(4, 4)
+    mob.tough, mob.target = true, player
+    send('autoplay', 'on')
+    run(12)
+    check((mob.hits or 0) > 0, 'it fights before the spell')
+    W.casting = true
+    tick()
+    local at = player:getPos()
+    mob.chases = false
+    mob.p = { x = mob.p.x + 14, y = 0, z = mob.p.z, rot = 0 }
+    run(8)
+    check(far(player.p, at) < 0.3, 'it stands still while it casts: ' .. far(player.p, at))
+    W.casting = false
+    mob.hits  = 0
+    check(run(20, function() return mob.hits > 0 end), 'and goes on after the spell')
+    W.asleep = true
+    run(3)
+    at = player:getPos()
+    mob.p.x = mob.p.x - 14
+    run(6)
+    check(far(player.p, at) < 0.3, 'nor does it walk in its sleep')
+    W.asleep = false
+    run(12)
+    -- a spell that began on the run while a monster is after a mate: rather run on
+    mob.p.x = mob.p.x + 20
+    run(4)
+    W.casting = true
+    at = player:getPos()
+    run(4)
+    check(far(player.p, at) > 3, 'a spell begun on the run does not stop it in a chase')
+    W.casting = false
+    send('letgo'); run(15)
+end
+
+-----------------------------------
+-- abilities from too far away
+-----------------------------------
+do
+    local player  = world(OPEN, 3, 4)
+    local mob     = monster(9, 4)
+    local ability = { getRange = function() return 16 end }
+    local provoke = overrides['xi.actions.abilities.provoke.onAbilityCheck']
+    check(provoke(player, mob, ability) == 0, 'Provoke is as always when it is off')
+    W.vars.AUTOPLAY_RANGE = 5
+    send('autoplay', 'on')
+    check(provoke(player, mob, ability) == 78, 'Provoke from too far away is refused')
+    mob.p.x = player.p.x + 17.3
+    check(provoke(player, mob, ability) == 0, 'from 16 yalms and both bodies it is not')
+    send('letgo')
+    check(not drives[2], 'letgo before the map was ready')
+end
+
+-----------------------------------
+-- the ways out
+-----------------------------------
+local function begun(range)
+    local player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = range or 5
+    send('autoplay', 'on')
+    run(4)
+    assert(drives[2] and W.mode)
+    return player
+end
+do
+    local player = begun()
+    player.hp = 0
+    tick()
+    check(not drives[2] and W.mode == false and saw('you fell'), 'death')
+
+    player = begun()
+    player.hp = 29
+    check(run(6, function() return not drives[2] end) and W.mode == false and saw('your health'), 'low health')
+
+    player = begun()
+    overrides['xi.player.onGameIn'](player, false, true)
+    check(not drives[2] and not player.listener and saw('you changed the area'), 'another area')
+
+    begun()
+    clock = clock + 7200
+    check(run(6, function() return not drives[2] end) and saw('the time is up'), 'the time limit')
+
+    begun()
+    xi.autoplay.tick, W.keep = function() error('100% broken') end, xi.autoplay.tick
+    tick()
+    xi.autoplay.tick = W.keep
+    check(not drives[2] and W.mode == false and saw('something went wrong') and log[#log]:find('something went wrong') and log[#log - 1]:find('100 broken'), 'an error of its own')
+
+    -- let go on the run: it stops first
+    player = begun(40)
+    monster(8, 4).tough = true
+    run(8)
+    local last = player.p.x
+    check(player.p.x - F.at(3, 4).x > 2, 'it runs')
+    send('autoplay', 'off')
+    while drives[2] do last = player.p.x; tick() end
+    check(math.abs(player.p.x - last) < 0.1 and W.mode == false, 'it stands when it lets go')
+
+    -- the client hears nothing any more
+    player = begun(40)
+    monster(8, 4).tough = true
+    W.deaf = true
+    local n = run(120, function() return not drives[2] end)
+    check(n and n * 0.4 < 35 and saw('your game does not follow'), 'a lost connection, after seconds: ' .. tostring(n and n * 0.4))
+
+    -- a monster nobody can reach
+    player = world({ '...#....', '...#....', '...#....' }, 2, 2)
+    W.vars.AUTOPLAY_RANGE = 40
+    monster(7, 2)
+    send('autoplay', 'on')
+    check(run(40, function() return saw('No way to Wild Rabbit') end), 'no way to the monster: it says so')
+    run(20)
+    check(drives[2] and not drives[2].target and far(player.p, drives[2].camp) < 0.4, 'and stays at the camp')
+    send('letgo'); run(15)
+end
+
+os.remove(file)
+print = realPrint
+for _, line in ipairs(log) do if line:find('ERROR') and not line:find('100 broken') then failed = failed + 1; print('FAIL: ' .. line) end end
+print(string.format('test_autoplay: %d passed, %d failed', passed, failed))
+os.exit(failed == 0 and 0 or 1)
