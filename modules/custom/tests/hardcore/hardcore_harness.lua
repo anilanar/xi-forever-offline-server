@@ -55,6 +55,11 @@ function newPlayer(id, name)
   function p:getZoneID() return self.zone or 100 end
   function p:getBattlefield() return self.battlefield end
   function p:isPC() return true end
+  function p:getConflictEntry()
+    local on = self.inMatch
+    if on == nil then return nil end
+    return { getConflict = function() return { isCombatEnabled = function() return on end } end }
+  end
   function p:getLocalVar(k) return (self.locals or {})[k] or 0 end
   function p:setLocalVar(k, v) self.locals = self.locals or {}; self.locals[k] = v end
   function p:getLevelCap() return self.cap or 50 end

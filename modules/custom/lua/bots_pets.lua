@@ -125,7 +125,8 @@ function Pets.avatarFights(bot)
 
     for _, fight in ipairs(data.PACT_FIGHTS) do
         local sid = xi.magic.spell[fight[1]]
-        if sid and bot:getMainLvl() >= fight[2] and not bot:hasSpell(sid) then
+        local cop = fight[1] ~= 'DIABOLOS' or not (xi.settings and xi.settings.main and xi.settings.main.ENABLE_COP == 0)
+        if sid and cop and bot:getMainLvl() >= fight[2] and not bot:hasSpell(sid) then
             bot:addSpell(sid, { silentLog = true })
             return fight[1]:sub(1, 1) .. fight[1]:sub(2):lower()
         end
@@ -285,7 +286,7 @@ end
 -- (Squadmates V2, 2026-12-11, "Gambits on bot bodies" A) the Summoner section of Gambits for a Summoner bot: what its player
 -- chose for it in that section (squad_summoner.lua, char vars on the player under the bot's settings id, which is the card's
 -- id for a squad mate's body: SQUAD_AVATAR_<id>, SQUAD_SMN_<id>). Read here, so a body plays its card's Summoner section:
---   avatar        0 Auto (the enemy's weakness), 1-8 that avatar, 9 keep the one out, 10 None (one only for a pact)
+--   avatar        0 Auto (the enemy's weakness), 1-8 and 11 that avatar, 9 keep the one out, 10 None (one only for a pact)
 --   normal attacks off: the avatar is not sent at the enemy (its Blood Pacts still go)
 --   between pulls  1 release, 2 release when its MP is under half, 0 keep it out
 -- A Rule Set's Blood Pact rule may borrow another avatar (as for a mate: the rule is the permission); a fixed avatar comes
@@ -335,11 +336,46 @@ local function avatarOut(bot)
     return ok and name or nil
 end
 
+-- (2026-12-21) the game takes no pet here (a town): a player cannot call one either. Every pet job
+local function petZone(bot)
+    local ok, allowed = pcall(function()
+        return bot:canUseMisc(xi.zoneMisc.PET)
+    end)
+
+    return not ok or allowed ~= false
+end
+
+local function seated(bot)
+    local ok, sits = pcall(function()
+        return bot:getAnimation() == xi.animation.HEALING
+    end)
+
+    return ok and sits == true
+end
+
+-- (2026-12-21, the owner: a Blood Pact rule never went with Rest between fights at 100) up from its rest for a pact, as the engine
+-- stands a member up for a spell (gambit_char_controller.cpp StandUpIfWaking). Asked only when everything else allows the pact:
+-- one that cannot go leaves it seated. false: not up yet, it is asked again
+local function rise(bot)
+    if not seated(bot) then
+        return true
+    end
+
+    BotHeal(bot:getID(), false)
+    return not seated(bot)
+end
+
+-- (2026-12-21, Discord tealeah) "release" in party chat: its avatar stays away until then (Pets.orderRelease)
+local function released(bot)
+    return now() < bot:getLocalVar('SMN_RELEASED_UNTIL')
+end
+
 -- (A, D) a Summoner bot sends its avatar away and calls name instead (or calls it when none is out): only an avatar its
 -- level allows (with "Spells from scrolls" on, one it has the pact of), paying the summon's MP, and at most one switch per
 -- squad_summoner.lua S.SWAP_SECONDS. force: not held by the switch time (a Rule Set's pact, whose timer decides: Pets.usePact;
--- back to the chosen avatar after one). Returns true when name is out now.
-function Pets.swapTo(bot, name, force)
+-- back to the chosen avatar after one). up: a resting one stands up for it (a pact); else it stays seated and nothing is called.
+-- Returns true when name is out now.
+function Pets.swapTo(bot, name, force, up)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if not okS or type(S) ~= 'table' or name == nil then
         return false
@@ -349,13 +385,17 @@ function Pets.swapTo(bot, name, force)
         return true
     end
 
+    if released(bot) or (not up and seated(bot)) or not petZone(bot) then
+        return false
+    end
+
     local t = now()
     if (not force and t < bot:getLocalVar('BOT_PACT_SWAP_AT')) or not S.allowed(name, bot:getMainLvl(), avatarHas(bot)) or not xi.petId[name] then
         return false
     end
 
     local cost = S.summonCost(name)
-    if bot:getMP() < cost then
+    if bot:getMP() < cost or not rise(bot) then
         return false
     end
 
@@ -389,6 +429,7 @@ function Pets.orderAvatar(bot, index)
         return false
     end
 
+    bot:setLocalVar('SMN_RELEASED_UNTIL', 0) -- (named after "release": it may come again)
     if not Pets.swapTo(bot, prefs.S.AVATARS[index], true) then
         return false
     end
@@ -397,6 +438,88 @@ function Pets.orderAvatar(bot, index)
     bot:setLocalVar('SMN_ORDER_LEADER', bot:getLocalVar('GAMBIT_LEADER'))
     bot:setLocalVar('SMN_MANUAL_UNTIL', now() + prefs.S.MANUAL_SECONDS)
     return true
+end
+
+-- (2026-12-21, Discord tealeah: "/p all release" did nothing) the party chat order "release" to a living Summoner, as for a
+-- Classic mate (squad_summoner.lua S.orderRelease): the avatar goes home and none comes for S.RELEASE_SECONDS, not for a rule
+-- either; naming an avatar ends it sooner. true when an avatar went home
+function Pets.orderRelease(bot, st)
+    if bot:getMainJob() ~= SMN or petOf(bot) == nil then
+        return false
+    end
+
+    local S = require('modules/custom/lua/squad_summoner')
+    bot:setLocalVar('SMN_RELEASED_UNTIL', now() + S.RELEASE_SECONDS)
+    bot:setLocalVar('SMN_ORDER', 0)
+    bot:setLocalVar('SMN_MANUAL_UNTIL', 0)
+    bot:setLocalVar('BOT_PACT_WAIT', 0)
+    bot:despawnPet()
+    if st ~= nil then
+        st.petNext, st.petTarget = 0, nil
+    end
+
+    return true
+end
+
+-- (2026-12-21) its player says "stop": the pet stops too (every pet job; before, it fought on alone)
+function Pets.heel(bot, st)
+    local pet = Pets.hasPetJob(bot) and petOf(bot) or nil
+    if st ~= nil then
+        st.petTarget = nil
+    end
+
+    if pet == nil or pet:getTarget() == nil then
+        return false
+    end
+
+    bot:petRetreat()
+    return true
+end
+
+-- (2026-12-21, the owner's DEV test: Shiva's Sleepga on an add, and a second later Shiva woke it) after a pact on a monster the
+-- game sends the avatar at it (petskill_state.cpp Update: "Re-engage the target after blood pact"), asleep or not, and the next
+-- order to attack its Summoner's target came up to ten seconds later. An avatar that fights a sleeping monster lets go of it
+-- for its Summoner's own target (awake or not: that one the group fights), or comes back. With normal attacks off, or a Rule Set
+-- that decides the pet, it only comes back. Returns true when it did something.
+function Pets.offSleeper(bot, pet)
+    local foe = pet:getTarget()
+    if foe == nil or not require('modules/custom/lua/squad_summoner').asleep(foe) then
+        return false
+    end
+
+    local st = xi.bots.state(bot:getID()) or {}
+    local own = now() <= (st.petFightAt or 0) + 3 and st.petFoe or nil
+    if foe:getID() == own then
+        return false
+    end
+
+    local prefs = Pets.smnPrefs(bot)
+    local mob = own ~= nil and not Pets.byRules(bot) and (prefs == nil or prefs.settings.engage) and GetMobByID(own) or nil
+    if mob ~= nil and mob:isAlive() then
+        bot:petAttack(mob)
+    else
+        bot:petRetreat()
+    end
+
+    return true
+end
+
+-- the end of a pact, for Pets.offSleeper: at the signal itself (an avatar that was fighting swings again in that very tick), and
+-- a moment later (one that was not is sent at the monster only after the signal: ai_container.h ForceChangeState)
+local function watchPactEnd(pet)
+    local function look(entity)
+        local master = entity:getMaster()
+        if master ~= nil and entity:isAlive() then
+            Pets.offSleeper(master, entity)
+        end
+    end
+
+    pet:addListener('WEAPONSKILL_STATE_EXIT', 'BOT_PACT_END', function(entity)
+        pcall(look, entity)
+        entity:timer(1, function(later)
+            pcall(look, later)
+        end)
+    end)
 end
 
 -- a pact is on its way: its avatar was called and the rule still asks for it (Pets.usePact). Nothing else switches then.
@@ -408,13 +531,113 @@ function Pets.pactWaiting(bot, S)
         t < bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS
 end
 
+-- (2026-12-21) its avatar was called for a pact that has not gone yet, or a pact went a moment ago: it does not sit down (bots.lua)
+function Pets.pactBusy(bot)
+    if bot:getMainJob() ~= SMN then
+        return false
+    end
+
+    return now() < bot:getLocalVar('BOT_PACT_AT') + Pets.PACT_GRACE or
+        Pets.pactWaiting(bot, require('modules/custom/lua/squad_summoner'))
+end
+
 -- a Summoner bot uses the Blood Pact `name` on aim: at once when its avatar is out, else it calls that avatar and the pact goes
 -- on a later pass. The game's own Blood Pact timer says how often (no switch hold), so two pacts with two avatars must not swap
 -- back and forth: the avatar called for one pact stays until that pact has gone (ruleIndex: an earlier rule may take over), and
 -- a pact that cannot go in S.INTENT_SECONDS is left alone as long again. Returns true when the pact was used.
+-- (2026-12-21, Discord mark devlin / tealeah: avatars called and sent away without a pact)
+--  * the Summoner itself must be within 20 yalms of the target (ability_state.cpp PetSkillDistanceCheck): further off no avatar
+--    is called and nothing is sent;
+--  * a pact is sent only once its avatar can use it (S.avatarReady: free, and in the pact's reach); an avatar too far from the
+--    enemy is sent in, as for a Classic mate. Until then the pact waits, and no other rule changes the avatar;
+--  * a pact asked for S.PENDING_SECONDS in a row that never started its recast was refused by the game (no line of sight,
+--    amnesia): it is left alone for S.INTENT_SECONDS, and no other avatar is called for a pact in that time (the game refuses
+--    the Summoner, not the avatar). Before, each refusal counted as sent, and the next rule took the avatar.
+local function waitForPact(bot, id, aim, ruleIndex, t)
+    bot:setLocalVar('BOT_PACT_WAIT', id)
+    bot:setLocalVar('BOT_PACT_WAIT_RULE', ruleIndex)
+    bot:setLocalVar('BOT_PACT_WAIT_FROM', t)
+    bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+    bot:setLocalVar('BOT_PACT_WAIT_AIM', aim ~= nil and aim:getID() or 0)
+end
+
+local function giveUpPact(bot, id, S, t)
+    bot:setLocalVar('BOT_PACT_WAIT', 0)
+    bot:setLocalVar('BOT_PACT_SENT', 0)
+    bot:setLocalVar('BOT_PACT_GAVEUP', id)
+    bot:setLocalVar('BOT_PACT_GAVEUP_UNTIL', t + S.INTENT_SECONDS)
+end
+
+-- the server's own measure: 20 yalms between the middles, plus both sizes
+local function summonerInReach(bot, aim, S)
+    if aim == nil or aim:getID() == bot:getID() then
+        return true
+    end
+
+    local okD, dist = pcall(function()
+        return bot:checkDistance(aim)
+    end)
+    local okS, sizes = pcall(function()
+        return bot:getModelSize() + aim:getModelSize()
+    end)
+
+    return not okD or type(dist) ~= 'number' or
+        dist <= 20 + ((okS and type(sizes) == 'number' and sizes > 0) and sizes or S.REACH_MARGIN)
+end
+
+-- (2026-12-21, the owner's DEV test: two Summoners with a Hastega rule both used it) an area pact for the party belongs to one
+-- Summoner of the party at a time, as for Classic mates (squad_summoner.lua S.reserve, kept on the party's leader). Asked for each
+-- time the pact is on its way, held WARD_HOLD seconds after the last time: by then it has landed, and another one's rule only asks
+-- again when somebody still lacks the effect. false: another Summoner is at it
+Pets.WARD_HOLD = 10
+
+local function wardHolder(bot)
+    local ok, leader = pcall(function()
+        return bot:getPartyLeader()
+    end)
+    if ok and leader ~= nil then
+        return leader
+    end
+
+    local id = bot:getLocalVar('GAMBIT_LEADER')
+    return id ~= 0 and type(GetPlayerByID) == 'function' and GetPlayerByID(id) or nil
+end
+
+local function reserveWard(bot, S, name, t)
+    if S.PACTS[name][4] ~= 'party' then
+        return true
+    end
+
+    local ok, mine = pcall(function()
+        local holder = wardHolder(bot)
+        return holder == nil or S.reserve(holder, S.wardKey(name), bot:getID(), t, Pets.WARD_HOLD)
+    end)
+
+    return not ok or mine
+end
+
+local function freeWard(bot, S, name)
+    if S.PACTS[name][4] == 'party' then
+        pcall(function()
+            S.unreserve(wardHolder(bot), S.wardKey(name), bot:getID())
+        end)
+    end
+end
+
 function Pets.usePact(bot, aim, name, ruleIndex)
     local S = require('modules/custom/lua/squad_summoner')
     local id, avatar, t = xi.jobAbility[name], S.PACTS[name][1], now()
+    -- (2026-12-21, the owner's DEV test: Garuda came for Hastega, and it never went) an area pact for the party (Hastega, Earthen
+    -- Ward ...) is used on the Summoner itself: the game refuses any other target, and its area is counted from the avatar. The
+    -- rule's own target (a party member without Haste) only says that it is wanted
+    if S.PACTS[name][4] == 'party' then
+        aim = bot
+    end
+
+    if released(bot) or not summonerInReach(bot, aim, S) or not S.merited(name, bot) then
+        return false
+    end
+
     local order = S.AVATARS[avatarOrder(bot, S)]
     if order and order ~= avatar then
         return false
@@ -432,9 +655,7 @@ function Pets.usePact(bot, aim, name, ruleIndex)
     if waitsFor == id then
         bot:setLocalVar('BOT_PACT_WAIT_AT', t)
         if t >= bot:getLocalVar('BOT_PACT_WAIT_FROM') + S.INTENT_SECONDS then
-            bot:setLocalVar('BOT_PACT_WAIT', 0)
-            bot:setLocalVar('BOT_PACT_GAVEUP', id)
-            bot:setLocalVar('BOT_PACT_GAVEUP_UNTIL', t + S.INTENT_SECONDS)
+            giveUpPact(bot, id, S, t)
             return false
         end
     elseif Pets.pactWaiting(bot, S) and ruleIndex >= bot:getLocalVar('BOT_PACT_WAIT_RULE') then
@@ -445,26 +666,62 @@ function Pets.usePact(bot, aim, name, ruleIndex)
     if avatarOut(bot) ~= avatar then
         -- (the avatar that is out may still be on its way to use the last pact)
         if
+            t >= bot:getLocalVar('BOT_PACT_REFUSED_UNTIL') and
             t >= bot:getLocalVar('BOT_PACT_SENT_AT') + S.PENDING_SECONDS and
             bot:getMP() >= S.summonCost(avatar) + cost and
-            Pets.swapTo(bot, avatar, true)
+            reserveWard(bot, S, name, t)
         then
-            bot:setLocalVar('BOT_PACT_WAIT', id)
-            bot:setLocalVar('BOT_PACT_WAIT_RULE', ruleIndex)
-            bot:setLocalVar('BOT_PACT_WAIT_FROM', t)
-            bot:setLocalVar('BOT_PACT_WAIT_AT', t)
+            if Pets.swapTo(bot, avatar, true, true) then
+                waitForPact(bot, id, aim, ruleIndex, t)
+            else
+                freeWard(bot, S, name)
+            end
         end
 
         return false
     end
 
-    if bot:getMP() < cost or not BotAbility(bot:getID(), id, aim) then
+    -- (sent, asked again ever since, and still no recast: refused)
+    local again = bot:getLocalVar('BOT_PACT_SENT') == id and t < bot:getLocalVar('BOT_PACT_AT') + S.PENDING_SECONDS
+    if again and t >= bot:getLocalVar('BOT_PACT_SENT_AT') + S.PENDING_SECONDS then
+        bot:setLocalVar('BOT_PACT_REFUSED_UNTIL', t + S.INTENT_SECONDS)
+        giveUpPact(bot, id, S, t)
         return false
     end
 
-    -- (asked again and again because the game refuses it, out of reach for example: only the first time counts as sent, so it
-    -- does not keep the other pacts waiting)
-    if bot:getLocalVar('BOT_PACT_SENT') ~= id or t >= bot:getLocalVar('BOT_PACT_AT') + S.PENDING_SECONDS then
+    if bot:getMP() < cost or not reserveWard(bot, S, name, t) then
+        return false
+    end
+
+    local pet = petOf(bot)
+    local ready, why = S.avatarReady(pet, name, aim)
+    if not ready then
+        if waitsFor ~= id then
+            waitForPact(bot, id, aim, ruleIndex, t)
+        end
+
+        if S.PACTS[name][4] == 'enemy' and why ~= 'busy' then
+            pcall(function()
+                local foe = pet:getTarget()
+                if foe == nil or foe:getID() ~= aim:getID() then
+                    bot:petAttack(aim)
+                    bot:setLocalVar('BOT_PACT_SENT_IN', 1)
+                end
+            end)
+        end
+
+        return false
+    end
+
+    if S.PACTS[name][4] == 'enemy' then
+        pcall(watchPactEnd, pet)
+    end
+
+    if not rise(bot) or not BotAbility(bot:getID(), id, aim) then
+        return false
+    end
+
+    if not again then
         bot:setLocalVar('BOT_PACT_SENT', id)
         bot:setLocalVar('BOT_PACT_SENT_AT', t)
     end
@@ -472,6 +729,60 @@ function Pets.usePact(bot, aim, name, ruleIndex)
     bot:setLocalVar('BOT_PACT_AT', t)
     bot:setLocalVar('BOT_PACT_WAIT', 0)
     return true
+end
+
+-- (2026-12-21, Discord mark devlin: "keeps summoning and releasing the avatar") an avatar was called for a pact, and its rule
+-- stopped asking: the summon itself took the MP below the rule's own "MP >= 60 %". The rule's conditions were true when it
+-- chose the pact, so the pact still goes, as for a Classic mate (squad_summoner.lua progressIntent), while its target is there.
+-- target: the enemy it fights, or nil out of a fight
+function Pets.finishPact(bot, target)
+    local id = bot:getLocalVar('BOT_PACT_WAIT')
+    if bot:getMainJob() ~= SMN or id == 0 or now() <= bot:getLocalVar('BOT_PACT_WAIT_AT') then
+        return -- (none waits, or its rule asked this second)
+    end
+
+    local S = require('modules/custom/lua/squad_summoner')
+    if not Pets.pactWaiting(bot, S) then
+        bot:setLocalVar('BOT_PACT_WAIT', 0)
+        return
+    end
+
+    local name
+    for pact in pairs(S.PACTS) do
+        if xi.jobAbility[pact] == id then
+            name = pact
+        end
+    end
+
+    local aimId, aim = bot:getLocalVar('BOT_PACT_WAIT_AIM'), nil
+    if target ~= nil and target:getID() == aimId then
+        aim = target
+    elseif bot:getID() == aimId then
+        aim = bot
+    else
+        for _, member in pairs(bot:getParty() or {}) do
+            if member:getID() == aimId and member:getZoneID() == bot:getZoneID() then
+                aim = member
+            end
+        end
+
+        -- (2026-12-21, the owner's DEV test: Mira went back and forth between Shiva and Diabolos, and no Sleepga came) an add: the
+        -- rules ask only every other second, and in the second between the pact was dropped here and the chosen avatar called back.
+        -- In a fight, while the add still fights somebody; not one that sleeps by now
+        if aim == nil and target ~= nil then
+            local add = GetMobByID(aimId)
+            if add ~= nil and add:isAlive() and add:getTarget() ~= nil and not S.asleep(add) then
+                aim = add
+            end
+        end
+    end
+
+    if name == nil or aim == nil or not aim:isAlive() then
+        bot:setLocalVar('BOT_PACT_WAIT', 0) -- (its target is gone: the avatar may change again)
+        return
+    end
+
+    Pets.usePact(bot, aim, name, bot:getLocalVar('BOT_PACT_WAIT_RULE'))
 end
 
 local function avatarFor(bot, which, target)
@@ -509,6 +820,10 @@ end
 -- byRule: a Rule Set's Call (2026-12-09 test: a Titan rule waited minutes for MP) - as for a squad Summoner, only the
 -- summon's own MP is needed then; the bot's own choice to call keeps SUMMON_MPP in reserve
 local function callPet(bot, which, target, byRule)
+    if released(bot) or not petZone(bot) then
+        return false
+    end
+
     local job, lvl = bot:getMainJob(), bot:getMainLvl()
     local petId, cost
     if job == DRG then
@@ -581,8 +896,8 @@ end
 
 -- calls its pet when it has none (st: the table the fight keeps its timers in)
 function Pets.ensure(bot, st, target)
-    if not data or not Pets.hasPetJob(bot) or bot:isDead() or petOf(bot) then
-        return
+    if not data or not Pets.hasPetJob(bot) or bot:isDead() or petOf(bot) or released(bot) then
+        return -- (after "release" it is no failed try: the avatar comes when the minute is over)
     end
 
     local t = now()
@@ -789,6 +1104,12 @@ function Pets.command(bot, command)
     end
 
     if command == commands.CALL then
+        -- (2026-12-21) a Summoner resting in a fight let its avatar go for its MP (bots.lua fightPause): none until it is up again
+        local st = job == SMN and xi.bots ~= nil and type(xi.bots.state) == 'function' and xi.bots.state(bot:getID()) or nil
+        if type(st) == 'table' and st.restFight ~= nil then
+            return false
+        end
+
         return pet == nil and callPet(bot, which, target, true) == true
     elseif command == commands.FIGHT then
         if pet == nil or target == nil then
@@ -878,7 +1199,7 @@ function Pets.astralPact(bot, target)
     local name = avatarOut(bot)
     if S.ASTRAL[name or ''] == nil then
         local _, wanted = avatarFor(bot, nil, target)
-        name = wanted
+        name = S.astralAvatar(target, bot:getMainLvl(), avatarHas(bot), wanted)
     end
 
     local pact = S.ASTRAL[name or '']
@@ -889,22 +1210,44 @@ function Pets.astralPact(bot, target)
     return pact
 end
 
+Pets.RULES_FIRST = 3 -- seconds of a fight before a Summoner with a Rule Set calls its own avatar
+
 -- one fighting turn: the pet is out, it goes for the target, and the job's own pet actions
 function Pets.fight(bot, st, target)
     if not data or not Pets.hasPetJob(bot) or not target then
         return
     end
 
-    st.petFightAt = now()
+    st.petFightAt, st.petFoe = now(), target:getID()
     -- (Gambits-only plan) its Rule Set decides the pet (Pets.byRules): nothing of its own here. With a set the built-in Rage
     -- choice is gone too, as for a mate (squad.lua SQUAD_HAS_SET): the set's Blood Pact rules decide the pacts.
     -- Only the pact of an Astral Flow that is on goes in any case.
     local astral = Pets.astralPact(bot, target)
     if astral ~= nil and now() >= bot:getLocalVar('BOT_PACT_AT') + require('modules/custom/lua/squad_summoner').PENDING_SECONDS then
         Pets.usePact(bot, target, astral, 0)
+    else
+        Pets.finishPact(bot, target)
     end
+
     if Pets.byRules(bot) then
         return
+    end
+
+    -- (2026-12-21, the owner's DEV test: an avatar came and was gone the same second) a Summoner with no avatar out leaves the first
+    -- seconds to its rules: one that calls an avatar for its pact (Hastega ...) would only send the chosen one away again
+    if
+        bot:getMainJob() == SMN and
+        petOf(bot) == nil and
+        bot:getGambitsEnabled() and
+        bot:getLocalVar('SQUAD_HAS_SET') == 1
+    then
+        if st.petRulesTarget ~= target:getID() then
+            st.petRulesTarget, st.petRulesUntil = target:getID(), now() + Pets.RULES_FIRST
+        end
+
+        if now() < st.petRulesUntil then
+            return
+        end
     end
 
     Pets.ensure(bot, st, target)
@@ -915,6 +1258,11 @@ function Pets.fight(bot, st, target)
 
     local t = now()
     local tid = target:getID()
+    -- (2026-12-21) put to sleep by somebody else while its avatar fought it (not one it is sent to for a pact)
+    if bot:getMainJob() == SMN and not Pets.pactWaiting(bot, require('modules/custom/lua/squad_summoner')) then
+        pcall(Pets.offSleeper, bot, pet)
+    end
+
     -- (A) its Summoner section: the chosen avatar back after a borrowed pact, Auto's weakness switch, None's release
     local prefs = Pets.smnPrefs(bot)
     if prefs ~= nil then
@@ -933,6 +1281,17 @@ function Pets.fight(bot, st, target)
     -- (A) not with normal attacks turned off in its Summoner section: only its Blood Pacts reach the enemy
     if prefs ~= nil and not prefs.settings.engage then
         st.petTarget = tid
+        -- (2026-12-21) one sent in for the reach of a pact comes back after it
+        if
+            bot:getLocalVar('BOT_PACT_SENT_IN') == 1 and
+            not Pets.pactWaiting(bot, prefs.S) and
+            t >= bot:getLocalVar('BOT_PACT_AT') + Pets.PACT_GRACE
+        then
+            bot:setLocalVar('BOT_PACT_SENT_IN', 0)
+            pcall(function()
+                bot:petRetreat()
+            end)
+        end
     elseif st.petTarget ~= tid or t >= (st.petOrderAt or 0) then
         st.petTarget, st.petOrderAt = tid, t + 10
         pcall(function()
@@ -994,6 +1353,12 @@ function Pets.smnSettle(bot, st, prefs, target)
     -- before a switch is allowed: an avatar borrowed for one pact stayed out for the whole fight
     local swapAt = bot:getLocalVar('BOT_PACT_SWAP_AT')
     if prefs.choice == 0 and target ~= nil and now() >= swapAt then
+        -- Raven: Auto would pay for Shiva at 45 seconds and the piercing rule for Carbuncle
+        -- again at 60. Keep the matching avatar only while that rule still asks on this foe.
+        if st.smnPhysicalFoe == target:getID() and st.smnPhysicalAvatar == current and now() < st.smnPhysicalUntil then
+            return false
+        end
+
         local seen = string.format('%d:%d:%d', target:getID(), bot:getLocalVar('BOT_PACT_AT'), swapAt)
         if st.smnSeen ~= seen then
             local best = S.betterAvatar(target, bot:getMainLvl(), avatarHas(bot), current)
@@ -1014,6 +1379,8 @@ function Pets.idle(bot, st)
     if bot:getMainJob() == SMN and petOf(bot) == nil then
         st.petNoneAt = now() -- (out of a fight with no avatar: one that is out later was called out of a fight, Pets.rest)
     end
+
+    Pets.finishPact(bot, nil)
 
     if bot:getMainJob() ~= SMN or petOf(bot) == nil or Pets.byRules(bot) then
         return
@@ -1037,33 +1404,9 @@ function Pets.idle(bot, st)
 end
 
 -- resting: an avatar costs MP every tick, so a Summoner lets it go
--- (2026-12-11, as squad_summoner.lua S.campRestMpLow does for a trust since v0.4.22, Discord Jaymz D10) a Summoner bot
--- with an avatar out pays its upkeep every tick, so its MP is never full: it does not sit down for MP (with you, at camp
--- or when idle) while its MP is above the line of its "Between pulls" choice. Keep it out (or pets by rules) 25 %,
--- Release when MP < 50% 50 %, Release it: any missing MP (as before). A bot nobody set anything for has Keep (0): 25 %.
--- true = it stays up and keeps the avatar
-function Pets.keepsAvatarUp(bot)
-    if bot:getMainJob() ~= SMN or avatarOut(bot) == nil then
-        return false
-    end
-
-    local prefs = Pets.smnPrefs(bot)
-    local maxMp = bot:getMaxMP()
-    if prefs == nil or maxMp <= 0 then
-        return false
-    end
-
-    local S = prefs.S
-    local between = tonumber(type(prefs.settings) == 'table' and prefs.settings.between) or 0
-    local byRules = bot:getLocalVar('SQUAD_PET_RULES') > 0
-    if between == 1 and not byRules then
-        return false
-    end
-
-    local line = (between == 2 and not byRules) and (S.CAMP_REST_LOW_MPP or 50) or (S.CAMP_REST_KEEP_MPP or 25)
-    return bot:getMP() * 100 >= maxMp * line
-end
-
+-- (2026-12-21, the owner: the player's own rest setting decides, no hidden lines) Pets.keepsAvatarUp is gone: a Summoner with an
+-- avatar out stood up until its MP was under 25 or 50 %, whatever "Rest between fights" said. Now that setting alone says when it
+-- sits (bots.lua xi.bots.restRules), as for every job; "Between pulls" says what the avatar does while no rest is due
 -- (2026-12-17, review) rulesFirst: its rules run while it sits (bots.lua xi.bots.restRules). With a rule that calls an avatar
 -- between fights it let the avatar go, sat, stood up to call it, sat again ...: an avatar its rules called since the last fight is
 -- kept, it sits with it (st.petKept)

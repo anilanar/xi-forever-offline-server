@@ -37,6 +37,8 @@
 #include "alliance.h"
 #include "aman.h"
 #include "battlefield.h"
+#include "conflict_entry.h"
+#include "conflict_instance.h"
 #include "conquest_system.h"
 #include "data/datasets/monstrosity/dataset.h"
 #include "data/enums/mob_mod.h"
@@ -1437,6 +1439,33 @@ void CLuaBaseEntity::StartEventHelper(int32 EventID, sol::variadic_args va, EVEN
     PChar->StatusEffectContainer->DelStatusEffect(xi::StatusEffect::Boost);
 
     PChar->queueEvent(ParseEvent(EventID, va, PChar->eventPreparation, eventType));
+}
+
+/************************************************************************
+ *  Function: prepareEventForZone()
+ *  Purpose : Points the next event's handlers at the zone script
+ *  Example : player:prepareEventForZone()
+ *  Notes   : An event started without an NPC otherwise inherits whichever script the player last
+ *          : interacted with, so its finish is dispatched somewhere unrelated.
+ ************************************************************************/
+
+void CLuaBaseEntity::prepareEventForZone()
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr)
+    {
+        ShowWarningFmt("Invalid entity type calling function ({}).", m_PBaseEntity->getName());
+        return;
+    }
+
+    if (PChar->loc.zone == nullptr)
+    {
+        ShowErrorFmt("{} is not in a zone.", PChar->getName());
+        return;
+    }
+
+    PChar->eventPreparation->targetEntity = nullptr;
+    PChar->eventPreparation->scriptFile   = luautils::GetZoneScriptPath(PChar->loc.zone->getName());
 }
 
 /************************************************************************
@@ -13149,6 +13178,72 @@ auto CLuaBaseEntity::getRegisteredBattlefield() const -> CBattlefield*
 }
 
 /************************************************************************
+ *  Function: useTempItem()
+ *  Purpose : Uses a temporary item the player is holding, by item id
+ *  Example : player:useTempItem(xi.item.HI_POTION)
+ *  Notes   : Temporary storage only, so a match that bars a player's own items cannot be bypassed
+ ************************************************************************/
+
+auto CLuaBaseEntity::useTempItem(const uint16 itemId) const -> bool
+{
+    auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr)
+    {
+        ShowWarningFmt("Invalid entity type calling function ({}).", m_PBaseEntity->getName());
+        return false;
+    }
+
+    const auto* PContainer = PChar->getStorage(xi::Container::TempItems);
+    if (PContainer == nullptr)
+    {
+        return false;
+    }
+
+    for (auto slotId = uint8{ 1 }; slotId <= PContainer->GetSize(); ++slotId)
+    {
+        const auto* PItem = PContainer->GetItem(slotId);
+        if (PItem == nullptr || PItem->getID() != itemId)
+        {
+            continue;
+        }
+
+        return PChar->PAI->UseItem(EntityId(PChar), std::to_underlying(xi::Container::TempItems), slotId);
+    }
+
+    return false;
+}
+
+/************************************************************************
+ *  Function: isInConflict()
+ *  Purpose : Returns true if the entity is fighting for a side in a Ballista match
+ *  Example : if target:isInConflict() then
+ *  Notes   :
+ ************************************************************************/
+
+auto CLuaBaseEntity::isInConflict() const -> bool
+{
+    return m_PBaseEntity->isInConflict();
+}
+
+/************************************************************************
+ *  Function: getConflictEntry()
+ *  Purpose : Returns the player's entry in a Ballista match, or nil
+ *  Example : local entry = player:getConflictEntry()
+ *  Notes   : Only players hold an entry
+ ************************************************************************/
+
+auto CLuaBaseEntity::getConflictEntry() const -> ConflictEntry*
+{
+    const auto* PChar = dynamic_cast<CCharEntity*>(m_PBaseEntity);
+    if (PChar == nullptr)
+    {
+        return nullptr;
+    }
+
+    return PChar->conflictEntry;
+}
+
+/************************************************************************
  *  Function: getBattlefieldID()
  *  Purpose : Returns the integer ID for the battlefield, -1 if not found
  *  Example : local battlefieldId = player:getBattlefieldID()
@@ -19174,6 +19269,18 @@ auto CLuaBaseEntity::getRespawnTime() const -> uint32
 
 void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
 {
+    scheduleRespawn(seconds, true);
+}
+
+// A saved deadline already accounts for the world's rate. Register the exact
+// time left, even when the remainder crosses the one-hour scaling threshold.
+void CLuaBaseEntity::restoreRespawnTime(const uint32 seconds) const
+{
+    scheduleRespawn(seconds, false);
+}
+
+void CLuaBaseEntity::scheduleRespawn(const uint32 seconds, const bool scale) const
+{
     if (m_PBaseEntity->objtype != TYPE_MOB)
     {
         ShowWarning("Attempting to set respawn time for invalid entity type (%s).", m_PBaseEntity->getName());
@@ -19199,7 +19306,7 @@ void CLuaBaseEntity::setRespawnTime(const uint32 seconds) const
     uint32 wait = seconds;
     // (2026-12-01, Gael: Orcish Barricader never came back at Timed NM wait 0.05) many timed NMs are not marked notorious
     // in the zone data; an hour or more between spawns is a timed NM's wait, not an ordinary monster's
-    if ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || seconds >= 3600)
+    if (scale && ((PMob->m_Type & xi::MobType::Notorious) != xi::MobType::Normal || seconds >= 3600))
     {
         const float rate = settings::get<float>("main.NM_TIMED_RESPAWN");
         if (rate > 0.0f && rate != 1.0f)
@@ -21588,6 +21695,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("startEventString", CLuaBaseEntity::startEventString);
     SOL_REGISTER("updateEvent", CLuaBaseEntity::updateEvent);
     SOL_REGISTER("updateEventString", CLuaBaseEntity::updateEventString);
+    SOL_REGISTER("prepareEventForZone", CLuaBaseEntity::prepareEventForZone);
     SOL_REGISTER("getEventTarget", CLuaBaseEntity::getEventTarget);
     SOL_REGISTER("isInEvent", CLuaBaseEntity::isInEvent);
     SOL_REGISTER("release", CLuaBaseEntity::release);
@@ -22078,6 +22186,11 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("getConfrontationEffect", CLuaBaseEntity::getConfrontationEffect);
     SOL_REGISTER("copyConfrontationEffect", CLuaBaseEntity::copyConfrontationEffect);
 
+    // Conflict (Ballista)
+    SOL_REGISTER("useTempItem", CLuaBaseEntity::useTempItem);
+    SOL_REGISTER("isInConflict", CLuaBaseEntity::isInConflict);
+    SOL_REGISTER("getConflictEntry", CLuaBaseEntity::getConflictEntry);
+
     // Battlefields
     SOL_REGISTER("getBattlefield", CLuaBaseEntity::getBattlefield);
     SOL_REGISTER("getRegisteredBattlefield", CLuaBaseEntity::getRegisteredBattlefield);
@@ -22354,6 +22467,7 @@ void CLuaBaseEntity::Register()
     SOL_REGISTER("setSpawn", CLuaBaseEntity::setSpawn);
     SOL_REGISTER("getRespawnTime", CLuaBaseEntity::getRespawnTime);
     SOL_REGISTER("setRespawnTime", CLuaBaseEntity::setRespawnTime);
+    SOL_REGISTER("restoreRespawnTime", CLuaBaseEntity::restoreRespawnTime);
     SOL_REGISTER("getSpawnSlotMobs", CLuaBaseEntity::getSpawnSlotMobs);
 
     SOL_REGISTER("instantiateMob", CLuaBaseEntity::instantiateMob);

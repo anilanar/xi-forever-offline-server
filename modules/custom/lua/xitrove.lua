@@ -1283,9 +1283,19 @@ ops.bmove = function(player, w, answer)
         return answer.add('err', codeFrom or codeTo, '-')
     end
 
-    -- (2026-12-11) a recruit's own bags and the trove or a squad bag (its own overflow too); never two recruits
+    -- (2026-12-11) a recruit's own bags and the trove or a squad bag (its own overflow too)
+    -- (2026-12-21, owner) or straight from one recruit to another ('pass')
     if botFrom and botTo then
-        return answer.add('err', 'badreq', '-')
+        if botFrom == botTo then
+            return answer.add('err', 'badreq', '-')
+        end
+
+        local r = call(answer, 'XiTroveRecruitMove', player, botFrom, scope, id, 'pass', botTo, row, itemId, qty)
+        if r then
+            transferred(answer, 'bmove', id, r)
+        end
+
+        return
     end
 
     if botFrom or botTo then

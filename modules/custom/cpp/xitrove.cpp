@@ -6121,6 +6121,8 @@ auto apiRecruitTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
 
 // The trove or one of the player's squad bags <-> the recruit (dir "in": into the recruit, "out": out of it). Stored
 // rows and the recruit's rows only, as a move between two bags (apiBagMove): no inventory, no generation.
+// (2026-12-21, owner) dir "pass": from the recruit straight to another recruit of the same player, whose character id
+// is then given in place of the bag's mate. One transaction; each of the two may be offline or called.
 auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object botArg, sol::object dirArg, sol::object mateArg, sol::object rowIdArg,
                     sol::object itemIdArg, sol::object qtyArg) -> sol::table
 {
@@ -6137,11 +6139,12 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     const auto rowId  = toUInt(rowIdArg, 1, 0xFFFFFFFF);
     const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
     const auto qty    = toUInt(qtyArg, 1, 0xFFFFFFFF);
-    if (!reqid || !validReqId(*reqid) || !dir || (*dir != "in" && *dir != "out") || !mateId || !rowId || !itemId || !qty)
+    if (!reqid || !validReqId(*reqid) || !dir || (*dir != "in" && *dir != "out" && *dir != "pass") || !mateId || !rowId || !itemId || !qty)
     {
         return refuse("badreq");
     }
     const bool into     = *dir == "in";
+    const bool pass     = *dir == "pass";
     uint8      location = 0;
     uint8      from     = 0;
     if (!into && !recruitSlotOf(*rowId, location, from))
@@ -6160,7 +6163,7 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     }
     Store store;
     store.capacity = view.capacity;
-    if (*mateId != 0)
+    if (*mateId != 0 && !pass)
     {
         if (const auto code = bagStore(PChar, view, *mateId, store); !code.empty())
         {
@@ -6172,8 +6175,20 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse(code);
     }
+    RecruitView taker; // "pass": the recruit that gets it
+    if (pass)
+    {
+        if (const auto code = loadRecruit(PChar, mateArg, taker, false); !code.empty())
+        {
+            return refuse(code);
+        }
+        if (taker.charid == r.charid)
+        {
+            return refuse("badreq");
+        }
+    }
 
-    const auto params = fmt::format("rmove|actor={}|bot={}|dir={}|bag={}|row={}|item={}|qty={}", PChar->id, r.charid, *dir, store.mate, *rowId, *itemId, *qty);
+    const auto params = fmt::format("rmove|actor={}|bot={}|dir={}|bag={}|row={}|item={}|qty={}", PChar->id, r.charid, *dir, pass ? taker.charid : store.mate, *rowId, *itemId, *qty);
     if (!scope || !scopeMatches(PChar->id, *scope))
     {
         return refuse("epoch");
@@ -6191,6 +6206,14 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     if (const auto code = recruitReady(r, PBot); !code.empty())
     {
         return refuse(code);
+    }
+    CCharEntity* PTaker = nullptr;
+    if (pass)
+    {
+        if (const auto code = recruitReady(taker, PTaker); !code.empty())
+        {
+            return refuse(code);
+        }
     }
     if (!view.lockState.empty())
     {
@@ -6276,19 +6299,44 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     {
         return refuse(code);
     }
-    if (into && *qty > PItem->getStackSize())
+    if ((into || pass) && *qty > PItem->getStackSize())
     {
         return refuse("stack"); // never a stack above the template's size in a character's container
     }
 
+    // what a recruit gets: which one, and its character in memory while it is called
+    const RecruitView& getter  = pass ? taker : r;
+    CCharEntity* const PGetter = pass ? PTaker : (into ? PBot : nullptr);
+    const bool         rare    = PItem->hasFlag(xi::ItemFlag::Rare);
+
     // into a called recruit: the item it gets in memory (as a login builds it from the row written below)
     std::unique_ptr<CItem> liveItem;
-    if (PBot != nullptr && into)
+    if (PGetter != nullptr)
     {
         liveItem = hydrate(storedItem, *qty, signature, extra);
         if (liveItem == nullptr)
         {
             return refuse("unknown");
+        }
+    }
+    // a refusal that can be known now comes before a worn piece is taken off (the transaction looks again)
+    if (pass)
+    {
+        try
+        {
+            if (rare && recruitHas(getter.charid, storedItem, PGetter))
+            {
+                return refuse("rare");
+            }
+            if (recruitPlace(getter, PItem.get(), PGetter).second == 0)
+            {
+                return refuse("full");
+            }
+        }
+        catch (const std::exception& e)
+        {
+            ShowErrorFmt("[XITrove] recruit move {} by {}: {}", *reqid, PChar->getName(), e.what());
+            return refuse("busy");
         }
     }
     if (PLive != nullptr)
@@ -6308,7 +6356,6 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     std::optional<FenceIssue> fenceIssue;
     bool                      witnessSent = false;
     const uint32              left        = storedQty - *qty;
-    const bool                rare        = PItem->hasFlag(xi::ItemFlag::Rare);
 
     TxOutcome outcome = TxOutcome::NotCommitted;
     try
@@ -6319,6 +6366,10 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 XITROVE_FAULT(1, "account lock");
                 openAccount(view.accid, PChar->id, *scope, *reqid, fenceIssue);
                 recruitStillSame(r, PBot);
+                if (pass)
+                {
+                    recruitStillSame(taker, PTaker);
+                }
 
                 XITROVE_FAULT(2, "item row lock");
                 std::unique_ptr<db::ResultSet> row;
@@ -6357,13 +6408,13 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 }
 
                 XITROVE_FAULT(3, "capacity");
-                if (into)
+                if (into || pass)
                 {
-                    if (rare && recruitHas(r.charid, storedItem, PBot))
+                    if (rare && recruitHas(getter.charid, storedItem, PGetter))
                     {
                         throw Refusal("rare");
                     }
-                    std::tie(toLocation, toSlot) = recruitPlace(r, PItem.get(), PBot);
+                    std::tie(toLocation, toSlot) = recruitPlace(getter, PItem.get(), PGetter);
                     if (toSlot == 0)
                     {
                         throw Refusal("full");
@@ -6428,9 +6479,9 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
                 }
 
                 XITROVE_FAULT(5, "item insert");
-                if (into)
+                if (into || pass)
                 {
-                    recruitInsert(r.charid, toLocation, toSlot, storedItem, *qty, signature, extra);
+                    recruitInsert(getter.charid, toLocation, toSlot, storedItem, *qty, signature, extra);
                     newRow = recruitRowId(toLocation, toSlot);
                 }
                 else
@@ -6529,16 +6580,16 @@ auto apiRecruitMove(CLuaBaseEntity* player, sol::object scopeArg, sol::object re
     }
     forgetStock(store.mate);
 
-    // known committed: a called recruit's memory follows
-    if (PBot != nullptr)
+    // known committed: the memory of each called recruit follows
+    if (PLive != nullptr && !liveRemove(PBot, location, from, PLive, storedQty, *qty))
     {
-        const bool followed = into ? liveInsert(PBot, toLocation, toSlot, std::move(liveItem)) : liveRemove(PBot, location, from, PLive, storedQty, *qty);
-        if (!followed)
-        {
-            failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, r.name, *dir,
-                                          into ? toLocation : location, into ? toSlot : from));
-            return refuse("halted");
-        }
+        failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, r.name, *dir, location, from));
+        return refuse("halted");
+    }
+    if (PGetter != nullptr && !liveInsert(PGetter, toLocation, toSlot, std::move(liveItem)))
+    {
+        failClosed(PChar, fmt::format("recruit move {} committed but {}'s memory could not follow ({} {}/{})", *reqid, getter.name, *dir, toLocation, toSlot));
+        return refuse("halted");
     }
 
     sol::table out = resultTable(result);

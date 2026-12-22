@@ -360,6 +360,20 @@ check(has(check10, 'Zeid: has its character, called Zeida: it keeps that name fo
 check(has(check10, 'Mira: has its character already.'), 'the check, its own name: as before')
 check(bots[16000215].name == 'Lilisette', '... the check renames nobody')
 
+-- 10b. (2026-12-21, Discord Rambo Commando) made again after its first one was deleted, and called with an "a" since: the
+-- deleted one's character gives way at the next log in
+mates[17] = { charid = 22, slot = 17, name = 'Sheila' }
+character(16000217, 'Sheila', 22, 917, 'Sheila')
+st[16000217].out, st[16000217].off = 0, 1
+character(16000117, 'Sheilaa', 22, 17, 'Sheila')
+clear(p)
+pass()
+check(bots[16000117].name == 'Sheila' and bots[16000217].name == 'Sheilao', 'the deleted one gives way: Sheila, ' .. bots[16000217].name)
+check(has(toldText(p), 'Sheila has its own name again (it was Sheilaa). The character of the deleted squad mate goes by Sheilao now.'), 'told: ' .. toldText(p))
+clear(p)
+pass()
+check(bots[16000117].name == 'Sheila' and #p.told == 0, '... once')
+
 -- 11. called directly (no pcall): no error is swallowed anywhere
 character(16000116, 'Cida', 22, 16, 'Cid')
 mates[16] = { charid = 22, slot = 16, name = 'Cid' }
