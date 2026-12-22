@@ -310,7 +310,8 @@ local function walk(player, d, goal, stop)
         if far <= 0.05 then
             table.remove(d.way, 1)
         else
-            local to, on = d.map:step(d.at, d.way[1], math.min(left, far))
+            local size   = math.min(left, far, 1) -- (small, or it would wait until the client is near and not go up to LEAD)
+            local to, on = d.map:step(d.at, d.way[1], size)
             if not on then
                 d.way = nil -- (a hole in the walking map: another way from here)
                 return true
@@ -320,7 +321,7 @@ local function walk(player, d, goal, stop)
                 return true
             end
 
-            left   = left - math.min(left, far)
+            left   = left - size
             to.rot = bearing(d.at, to)
             d.at   = to
         end
