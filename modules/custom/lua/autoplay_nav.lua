@@ -92,7 +92,12 @@ function Nav.open(path)
         ffi.copy(head, bytes, SET_SIZE)
     end
 
-    if not bytes or #bytes < SET_SIZE or setHead.magic ~= SET_MAGIC or setHead.version ~= SET_VERSION then
+    if
+        not bytes or
+        #bytes < SET_SIZE or
+        setHead.magic ~= SET_MAGIC or
+        setHead.version ~= SET_VERSION
+    then
         file:close()
         return nil, 'not a walking map'
     end
@@ -131,7 +136,11 @@ function Map:index(tiles)
 
         ffi.copy(head, bytes, 8 + TILE_SIZE)
         local size = tileSizes[1]
-        if tileHead.magic ~= TILE_MAGIC or tileHead.version ~= TILE_VERSION or size < TILE_SIZE then
+        if
+            tileHead.magic ~= TILE_MAGIC or
+            tileHead.version ~= TILE_VERSION or
+            size < TILE_SIZE
+        then
             self.count = self.known
             return true, 'a tile of the walking map has another format'
         end

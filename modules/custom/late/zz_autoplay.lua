@@ -409,7 +409,13 @@ local function fight(player, d, mob, still)
 
     -- it came so close that they stand in each other: a step back, or he has it behind him and does not see it
     local gap = dist(d.client, p)
-    if gap < TOO_CLOSE and not runs and not still and d.moved < 0.3 and d.now >= d.backAt then
+    if
+        gap < TOO_CLOSE and
+        not runs and
+        not still and
+        d.moved < 0.3 and
+        d.now >= d.backAt
+    then
         local size = gap > 0.05 and 1.5 / gap or 0
         local away = { x = d.client.x + (d.client.x - p.x) * size, y = d.client.y, z = d.client.z + (d.client.z - p.z) * size }
         if size == 0 then
@@ -666,7 +672,11 @@ end)
 
 local settings = xi.settings.main
 for content, names in pairs(NEAR_ABILITIES) do
-    if content == '' or settings.RESTRICT_CONTENT == 0 or settings[string.format('ENABLE_%s', content)] ~= 0 then
+    if
+        content == '' or
+        settings.RESTRICT_CONTENT == 0 or
+        settings[string.format('ENABLE_%s', content)] ~= 0
+    then
         for _, name in ipairs(names) do
             m:addOverride(string.format('xi.actions.abilities.%s.onAbilityCheck', name), function(player, target, ability)
                 if
