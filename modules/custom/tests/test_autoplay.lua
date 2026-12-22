@@ -265,9 +265,9 @@ local OPEN = { '..........', '..........', '..........', '..........', '........
 do
     local other = world(OPEN, 4, 4)
     other.id, other.name = 3, 'Stranger'
-    for _, line in ipairs({ 'on', 'off', '', 'range 10' }) do send('autoplay', line) end
+    for _, line in ipairs({ 'on', 'off', 'toggle', '', 'range 10' }) do send('autoplay', line) end
     send('letgo')
-    check(#W.said == 5 and saw('Not switched on for this character') and not drives[3] and not other.listener and not W.vars.AUTOPLAY_RANGE, 'a stranger is refused, every command')
+    check(#W.said == 6 and saw('Not switched on for this character') and not drives[3] and not other.listener and not W.vars.AUTOPLAY_RANGE, 'a stranger is refused, every command')
     for _, wrong in ipairs({ { 1, 'Xctltest' }, { 2, 'Owl' }, { 3, 'Owl' }, { 1, 'owl' } }) do
         other.id, other.name = wrong[1], wrong[2]
         send('autoplay', 'on')
@@ -850,6 +850,63 @@ do
     send('autoplay', 'off')
     while drives[2] do last = player.p.x; tick() end
     check(math.abs(player.p.x - last) < 0.1 and W.mode == false, 'it stands when it lets go')
+
+    -- one key for on and off
+    local function press()
+        W.said = {}
+        send('autoplay', 'toggle')
+        return #W.said
+    end
+    player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 40
+    clock = clock + 5
+    check(press() == 1 and drives[2] and saw('On until you end it'), 'the key: on, one line')
+    for i = 1, 20 do -- (held down for 8 seconds)
+        tick()
+        check(press() == 0 and drives[2] and not drives[2].leaving, 'the key repeats: nothing happens')
+    end
+    monster(8, 4).tough = true
+    run(8)
+    check(far(player.p, F.at(3, 4)) > 2 and press() == 1 and drives[2].leaving and saw('Switching off'), 'the key again, on the run: one line at once')
+    check(press() == 0 and drives[2], 'pressed twice quickly')
+    -- impatient, while it still lets go
+    drives[2].leaveBy, W.deaf = clock + 60, true
+    drives[2].stopped, drives[2].at = true, { x = player.p.x + 3, y = 0, z = player.p.z, rot = 0 }
+    run(5)
+    local old = drives[2]
+    check(press() == 1 and drives[2] == old and saw('Still switching off'), 'pressed while it lets go: it says so')
+    W.said = {}
+    send('autoplay', 'on')
+    check(drives[2] == old and saw('Still switching off'), 'nor does on begin again in between')
+    W.said = {}
+    send('autoplay', '')
+    check(saw('switching off'), 'the status says it too')
+    W.deaf, old.at = nil, player:getPos()
+    W.said = {}
+    check(run(5, function() return not drives[2] end) and saw('You have your keys back'), 'and the off line comes')
+    run(3)
+    check(press() == 1 and not drives[2] and saw('just switched off'), 'pressed a moment too late: it stays off')
+    run(5)
+    check(press() == 1 and drives[2] and saw('On until you end it'), 'later the key switches it on again')
+    run(5)
+    player.hp, W.changed = 0, true
+    run(3)
+    check(press() == 1 and saw('Switching off') and run(3, function() return not drives[2] end), 'the key ends it after a death too')
+    run(5)
+    check(press() == 1 and not drives[2] and saw('Not now'), 'and does not start it for a dead one')
+    -- it ended by itself just before the key was pressed
+    player = begun()
+    clock = clock + 5
+    drives[2].till = 0
+    run(6, function() return not drives[2] end)
+    check(press() == 1 and not drives[2] and saw('just switched off'), 'it had ended by itself: the key does not start it by mistake')
+    W.said = {}
+    send('autoplay', 'on')
+    check(drives[2] and saw('On until you end it'), 'the word on does')
+    W.said = {}
+    send('letgo')
+    check(#W.said == 1, 'letgo answers with one line at once')
+    run(15)
 
     -- the client hears nothing any more
     player = begun(40)

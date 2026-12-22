@@ -4,6 +4,7 @@
 -- goes for somebody else, and comes back to camp. What it does in the fight is up to your gambits (!gambits on).
 --   !autoplay on                 the place where you stand becomes the camp
 --   !autoplay off  or  !letgo    you have your keys back as soon as the character stands still
+--   !autoplay toggle             on when it is off, off when it is on. For one key: /bind F10 /say !autoplay toggle
 --   !autoplay                    what it does now, and the settings
 --   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp)
 --   !autoplay levels 3 8         monsters of these levels only | levels off: up to your own level
@@ -53,8 +54,9 @@ local SKIP_SECS      = 60      -- a monster without a way to it is left alone fo
 local TOO_CLOSE      = 0.6     -- yalms
 local TIGHT          = 0.2     -- yalms beside a straight line that must be free in a tight place
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
+local KEY_SECS       = 1.5     -- a key pressed again within so long counts once
 
-local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
+local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off', toggle = 'toggle' }
 
 -- main jobs that rest for MP too
 local MP_JOBS = {}
@@ -75,7 +77,9 @@ local NEAR_ABILITIES =
     ABYSSEA = { 'feather_step', 'despoil', 'spirit_jump', 'soul_jump' },
 }
 
-local drives = {} -- [char id] = what the server does with this character now
+local drives  = {} -- [char id] = what the server does with this character now
+local pressed = {} -- [char id] = when !autoplay toggle came last
+local ended   = {} -- [char id] = when it let go last
 
 xi.autoplay = { drives = drives }
 
@@ -109,6 +113,7 @@ end
 -- at once
 local function finish(player, d, why)
     drives[d.id] = nil
+    ended[d.id]  = os.clock()
     d.map:close()
     player:removeListener('AUTOPLAY')
     if d.told then
@@ -660,10 +665,10 @@ xi.autoplay.again = function(id)
     end
 end
 
-local function start(player)
+local function start(player, short)
     local id = player:getID()
     if drives[id] then
-        return say(player, 'It is on already.')
+        return say(player, drives[id].leaving and 'Still switching off, a moment.' or 'It is on already.')
     elseif
         player:isDead() or
         player:isInEvent() or
@@ -701,7 +706,10 @@ local function start(player)
 
     print(string.format('[autoplay] %s starts at %.1f %.1f %.1f in zone %d', player:getName(), p.x, p.y, p.z, player:getZoneID()))
     say(player, 'On %s, this is the camp. !letgo gives you your keys back.', minutes > 0 and string.format('for %d minutes', minutes) or 'until you end it')
-    say(player, 'It fights on with little health, rests between fights, and waits for a raise after a death.')
+    if not short then
+        say(player, 'It fights on with little health, rests between fights, and waits for a raise after a death.')
+    end
+
     if player:getCharVar('GAMBITS_ON') ~= 1 then
         say(player, 'Your gambits are off, so it only swings its weapon. (!gambits on)')
     end
@@ -713,7 +721,9 @@ local function status(player)
     local what = 'Off.'
     if d then
         local does = 'waiting at the camp'
-        if d.fell then
+        if d.leaving then
+            does = 'switching off'
+        elseif d.fell then
             does = 'waiting for a raise'
         elseif mob then
             does = string.format('fighting %s', (mob:getName():gsub('_', ' ')))
@@ -727,7 +737,7 @@ local function status(player)
 
     local minutes = player:getCharVar('AUTOPLAY_MINUTES')
 
-    say(player, '%s Range %d, levels %d to %d, %s. (!autoplay on | off | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
+    say(player, '%s Range %d, levels %d to %d, %s. (!autoplay on | off | toggle | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
         setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()),
         minutes > 0 and string.format('%d minutes', minutes) or 'no time limit')
 end
@@ -736,10 +746,29 @@ local function stop(player)
     local d = drives[player:getID()]
     if not d then
         say(player, 'It is off already.')
+    elseif d.leaving then
+        say(player, 'Still switching off, a moment.')
     elseif d.told then
+        say(player, 'Switching off, a moment.')
         letGo(d, 'you asked for it')
     else
         finish(player, d, 'you asked for it')
+    end
+end
+
+-- one key for on and off. A key that is held down or pressed twice counts once
+local function toggle(player)
+    local id, now = player:getID(), os.clock()
+    local last    = pressed[id] or -math.huge
+    pressed[id]   = now
+    if now - last < KEY_SECS then
+        return
+    elseif drives[id] then
+        stop(player)
+    elseif now - (ended[id] or -math.huge) < KEY_SECS then -- (meant to switch it off, a moment too late)
+        say(player, 'It has just switched off. Press again to switch it on.')
+    else
+        start(player, true)
     end
 end
 
@@ -766,6 +795,8 @@ xi.module.registerCommand('autoplay',
             return start(player)
         elseif WORDS[word] == 'off' then
             return stop(player)
+        elseif WORDS[word] == 'toggle' then
+            return toggle(player)
         elseif word == 'range' and a and a >= 5 and a <= 40 then
             player:setCharVar('AUTOPLAY_RANGE', a)
         elseif word == 'minutes' and (first == 'off' or a and a >= 0 and a <= 600) then
@@ -781,7 +812,7 @@ xi.module.registerCommand('autoplay',
             player:setCharVar('AUTOPLAY_LOW', 0)
             player:setCharVar('AUTOPLAY_HIGH', 0)
         elseif word ~= '' then
-            return say(player, '!autoplay on | off | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit)')
+            return say(player, '!autoplay on | off | toggle | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit)')
         end
 
         status(player)
