@@ -16,17 +16,27 @@
 -- it rests as the mates do: until full, and not at all after !squad camp rest off.
 -- After a death it waits. It takes no raise and does not return to the home point, that is up to you. Once raised it walks back
 -- to the camp, rests, waits until it is no longer weak and goes on.
+-- It never walks into the area where your game changes the zone. When a monster goes to somebody past a zone line, it does not
+-- follow but goes on with what is on this side, or waits at the camp, until the monster comes back.
 -- It lets go by itself when you change the area, when your game stops answering, after the time limit if you set one, and after an
 -- error in this file.
 --
 -- How: only your game client is told "the server moves you" (lua/autoplay_packets.lua), and every 0.4 seconds where to go. The
 -- client walks there and reports its place as always, so reach, facing and gambits work as when you walk. The way comes from
--- lua/autoplay_nav.lua, because the server gives Lua no way to walk along.
+-- lua/autoplay_nav.lua, because the server gives Lua no way to walk along. Where the zone lines are says lua/autoplay_exits.lua.
 -- Lives in modules/custom/late so server updates keep it. Delete this file (and restart) to remove it.
 -----------------------------------
 require('modules/module_utils')
 local Nav     = require('modules/custom/lua/autoplay_nav')
 local Packets = require('modules/custom/lua/autoplay_packets')
+
+-- the areas in which the game client changes the zone. Without them it plays as if there were none
+local listed, Exits = pcall(require, 'modules/custom/lua/autoplay_exits')
+if not listed or type(Exits) ~= 'table' then
+    print('[autoplay] no list of the zone lines (autoplay_exits.lua): it may walk over them')
+    Exits = {}
+end
+
 -----------------------------------
 local m = Module:new('zz_autoplay')
 
@@ -51,8 +61,12 @@ local POLYGONS       = 150     -- of the walking map, for each tick of a search
 local STALL_SECS     = 4       -- told to walk and standing for so long: plan again
 local STALLS         = 4       -- and after so many: something is wrong, let go
 local SKIP_SECS      = 60      -- a monster without a way to it is left alone for so long
+local PAST_SECS      = 60      -- a monster past a zone line is looked at again after so long,
+local PAST_MOVE      = 3       -- or when it has gone so many yalms and may have come back, but not at once:
+local PAST_WAIT      = 2       -- seconds
 local TOO_CLOSE      = 0.6     -- yalms
 local TIGHT          = 0.2     -- yalms beside a straight line that must be free in a tight place
+local NEAR_LINE      = 4       -- yalms that the camp moves without a word when it was too near to a zone line
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
 local KEY_SECS       = 1.5     -- a key pressed again within so long counts once
 
@@ -161,11 +175,45 @@ local function taken(player, mob)
     return true
 end
 
+-- is it past a zone line, as far as we know?
+local function past(player, d, mob)
+    local known = d.past[mob:getID()]
+    if not known then
+        return false
+    end
+
+    local p = mob:getPos()
+    if
+        dist(p, known.at) >= PAST_MOVE and
+        not d.map:atArea(known.at) and
+        not d.map:atArea(p) and
+        not d.map:barred(known.at, p)
+    then
+        known.at = p -- (it only walks around on the other side)
+    end
+
+    if
+        d.now < known.till and
+        (d.now < known.from or dist(p, known.at) < PAST_MOVE) and
+        dist(d.client, p) > player:getMeleeRange(mob) - 0.4 and
+        not d.map:clear(d.client, p)
+    then
+        return true
+    end
+
+    d.past[mob:getID()] = nil
+    return false
+end
+
 -- the camp's monster, else the nearest that hates somebody of the party
 local function partyFoe(player, d, info)
     local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
     local mob   = focus ~= 0 and player:getEntity(focus) or nil
-    if fightable(mob) and near(d, mob, d.range) then
+    if
+        fightable(mob) and
+        near(d, mob, d.range) and
+        not past(player, d, mob)
+    then
         return mob
     end
 
@@ -177,7 +225,8 @@ local function partyFoe(player, d, info)
                     fightable(foe) and
                     foe:isEngaged() and
                     near(d, foe, d.range) and
-                    (d.skip[foe:getID()] or 0) < d.now
+                    (d.skip[foe:getID()] or 0) < d.now and
+                    not past(player, d, foe)
                 then
                     local far = dist(d.client, foe:getPos())
                     if far < bestAt then
@@ -205,7 +254,8 @@ local function prey(player, d)
             mob:getMainLvl() >= low and
             mob:getMainLvl() <= high and
             near(d, mob, d.range) and
-            (d.skip[mob:getID()] or 0) < d.now
+            (d.skip[mob:getID()] or 0) < d.now and
+            not past(player, d, mob)
         then
             local far = dist(d.client, mob:getPos())
             if far < bestAt then
@@ -221,7 +271,11 @@ local function choose(player, d, info)
     -- your attack order goes before everything
     local ordered = player:getLocalVar('SQUAD_ATTACK_TARGET')
     local mob     = ordered ~= 0 and player:getLocalVar('SQUAD_ATTACK_ZONE') == d.zone and player:getEntity(ordered) or nil
-    if fightable(mob) and near(d, mob, d.range + LEASH) then
+    if
+        fightable(mob) and
+        near(d, mob, d.range + LEASH) and
+        not past(player, d, mob)
+    then
         return mob
     end
 
@@ -230,7 +284,8 @@ local function choose(player, d, info)
     if
         fightable(mob) and
         mob:getID() == d.target.id and
-        near(d, mob, d.range + LEASH)
+        near(d, mob, d.range + LEASH) and
+        not past(player, d, mob)
     then
         if not taken(player, mob) then
             return mob
@@ -249,7 +304,8 @@ local function choose(player, d, info)
     if
         fightable(mob) and
         near(d, mob, d.range + LEASH) and
-        (d.skip[mob:getID()] or 0) < d.now
+        (d.skip[mob:getID()] or 0) < d.now and
+        not past(player, d, mob)
     then
         return mob
     end
@@ -355,10 +411,12 @@ local function aim(d, p)
     return d.map:step(p, ahead, speed * AHEAD), true
 end
 
--- one tick toward goal, up to this distance from it. False when there is no way
-local function walk(player, d, goal, stop)
+-- one tick toward goal, up to this distance from it. False when there is no way, and true with it when that is because of a zone
+-- line. A way that ends at a zone line is taken when it comes this near (reach) to the goal; true, true: it is at that end
+local function walk(player, d, goal, stop, reach)
     if not d.search and (not d.way or dist(d.goal, goal) > 1.5) then
-        d.goal = { x = goal.x, y = goal.y, z = goal.z }
+        d.goal  = { x = goal.x, y = goal.y, z = goal.z }
+        d.short = false
         if d.map:clear(d.at, d.goal) then
             d.way = { d.goal }
         else
@@ -373,16 +431,21 @@ local function walk(player, d, goal, stop)
 
         local search = d.search
         d.search, d.way = nil, search.path
-        if not d.way or search.partial and dist(d.way[#d.way], d.goal) > stop + 0.5 then
+        d.short         = search.barred or false
+        if
+            not d.way or
+            search.partial and
+            dist(d.way[#d.way], d.goal) > (d.short and reach or stop + 0.5)
+        then
             d.way = nil
-            return false
+            return false, d.short
         end
     end
 
     local left = player:getSpeed() * SPEED * d.secs
     while left > 0.01 and d.way[1] do
         local last = #d.way == 1
-        local far  = dist(d.at, d.way[1]) - (last and stop or 0)
+        local far  = dist(d.at, d.way[1]) - (last and not d.short and stop or 0)
         if far <= 0.05 then
             table.remove(d.way, 1)
         else
@@ -405,6 +468,7 @@ local function walk(player, d, goal, stop)
 
     if not d.way[1] then
         d.way = nil
+        return true, d.short
     end
 
     return true
@@ -464,9 +528,12 @@ local function fight(player, d, mob, still)
         player:delStatusEffect(xi.effect.HEALING)
     end
 
+    -- (first a look for the way when a zone line is in between: it may stand past that)
+    local reach   = player:getMeleeRange(mob)
     local engaged = player:isEngaged() and player:getTarget() or nil
     if
         (not engaged or engaged:getID() ~= id) and
+        (d.way or dist(d.client, p) <= reach or not d.map:barred(d.client, p)) and
         d.now >= d.engageAt and
         player:checkDistance(mob) < 28
     then
@@ -476,14 +543,26 @@ local function fight(player, d, mob, still)
 
     drift(d, p)
     local goal, runs = aim(d, p)
-    local reach      = player:getMeleeRange(mob)
     local stop       = runs and 0.5 or math.max(0.8, reach - 2.2)
     local far        = dist(d.at, goal)
     d.chasing        = runs or far > reach - 0.4 or d.chasing and far > stop + 0.1
-    if d.chasing and not still and not walk(player, d, goal, stop) then
-        d.skip[id], d.target = d.now + SKIP_SECS, nil
-        say(player, 'No way to %s, left alone for a minute.', (mob:getName():gsub('_', ' ')))
-        return
+    if d.chasing and not still then
+        local on, line = walk(player, d, goal, stop, reach - 0.4)
+        if on then
+            d.chasing = not line
+        elseif line then
+            d.past[id], d.target = { at = p, from = d.now + PAST_WAIT, till = d.now + PAST_SECS }, nil
+            if not d.saidPast and mob:isEngaged() then
+                d.saidPast = true
+                say(player, '%s is past a zone line. Auto-play does not go there, it waits on this side.', (mob:getName():gsub('_', ' ')))
+            end
+
+            return
+        else
+            d.skip[id], d.target = d.now + SKIP_SECS, nil
+            say(player, 'No way to %s, left alone for a minute.', (mob:getName():gsub('_', ' ')))
+            return
+        end
     end
 
     -- it came so close that they stand in each other: a step back, or he has it behind him and does not see it
@@ -536,8 +615,12 @@ local function goHome(player, d, still)
 
     if dist(d.at, d.camp) > 0.3 then
         d.points = 0
-        if not walk(player, d, d.camp, 0) then
-            d.camp = { x = d.at.x, y = d.at.y, z = d.at.z, rot = d.at.rot }
+        local on, line = walk(player, d, d.camp, 0, NEAR_LINE)
+        if not on or line then -- (on and line: you began right beside a zone line, and it does not go that near again)
+            d.camp = { x = d.at.x, y = d.at.y, z = d.at.z, rot = line and d.camp.rot or d.at.rot }
+        end
+
+        if not on then
             say(player, 'No way back to the camp, so this place is the camp now.')
         end
     else
@@ -687,11 +770,12 @@ local function start(player, short)
         return say(player, 'There is no walking map for this area, so it does not work here.')
     end
 
+    map:keepOut(Exits[player:getZoneID()])
     local p, now, minutes = player:getPos(), os.clock(), player:getCharVar('AUTOPLAY_MINUTES')
     drives[id] =
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = limit(player),
-        range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        range = RANGE, skip = {}, past = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 
