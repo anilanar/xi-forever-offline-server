@@ -137,7 +137,7 @@ function E:inMogHouse() return false end
 function E:getSpeed() return W.speed end
 function E:getBaseSpeed() return 50 end
 function E:getEquippedItem() return nil end
-function E:getPet() return nil end
+function E:getPet() return self.pet end
 function E:isSeekingParty() return false end
 function E:canUseMisc() return true end
 function E:getGender() return 0 end
@@ -1168,6 +1168,267 @@ do -- a zone without data: as before
     send('autoplay', 'on')
     check(run(60, function() return mob.hp <= 0 end), 'without zone line data it plays as before')
     over()
+end
+
+-----------------------------------
+-- adds: the party's fight, as the mates see it (campTarget in lua/bots.lua)
+-----------------------------------
+local first = 0 -- (the log before this case)
+-- at a squad camp where he stands, with a mate dx yalms beside it
+local function atCamp(rows, col, row, fight, dx)
+    local player = world(rows, col, row)
+    local c      = { x = player.p.x, y = 0, z = player.p.z, fight = fight or 20 }
+    first        = #log
+    xi.squad.campInfo = function() return c end
+    local mate = ent(1, 16002000, 'Mate', player.p.x + dx, player.p.z)
+    W.party[2] = mate
+    return player, mate, c
+end
+-- a monster that fights this one and stands so many yalms beside it
+local function on(whom, dx, name)
+    local mob = monster(1, 1, name or 'Goblin_Smithy')
+    mob.p     = { x = whom.p.x + (dx or 0), y = 0, z = whom.p.z, rot = 0 }
+    mob.target, mob.sticky, mob.chases, mob.tough = whom, true, false, true
+    return mob
+end
+local function lines(text)
+    local n = 0
+    for i = first + 1, #log do n = n + (log[i]:find(text, 1, true) and 1 or 0) end
+    return n
+end
+local function done()
+    xi.squad.campInfo, SquadPartyFoes = nil, nil
+    over()
+end
+
+do -- (seen with Owl in Yuhtunga Jungle) a monster runs from him to a mate at a wall. What lies behind the wall is no way to it
+    local player, mate = atCamp({ '........', '...#....', '...#....' }, 2, 3, 20, 14.5)
+    EXITS[100]         = nil
+    F.write(file, { '...#....', '...#....', '...#....' })
+    local mob          = monster(2, 3)
+    mob.tough, mob.sticky, mob.chases = true, true, false
+    W.each = function()
+        local to = mob.target and { x = math.min(23.8, mob.target.p.x), y = 0, z = mob.target.p.z }
+        if to and far(mob.p, to) > 0.1 and mob.target ~= player then toward(mob, to, 2, 0) end
+    end
+    mate.p.x = 23.9
+    send('autoplay', 'on')
+    run(20)
+    for _ = 1, 4 do
+        mob.target = player
+        mob.p.x    = 10
+        run(8)
+        mob.target, mob.hits = mate, 0
+        run(12)
+        check(not saw('No way') and mob.hits > 0, 'a monster runs to a mate at a wall: he follows and does not call it unreachable, hits: ' .. mob.hits)
+    end
+    done()
+end
+
+do -- its own target dies, an add is on a mate a little outside the camp's circle
+    local player, mate = atCamp(OPEN, 2, 4, 20, 24)
+    local first        = monster(2, 4)
+    first.target       = player
+    send('autoplay', 'on')
+    run(4)
+    local add = on(mate, 2)
+    check(run(30, function() return first.hp <= 0 end) and (add.hits or 0) == 0, 'while its own target lives it stays on that')
+    local least = math.huge
+    local n = run(30, function() least = math.min(least, far(player.p, add.p)); return (add.hits or 0) > 2 end)
+    check(n and n < 20, 'then the add on a mate 24 yalms out, at once, ticks: ' .. tostring(n))
+    done()
+    player, mate = atCamp(OPEN, 2, 4, 20, 19)
+    add          = on(mate, 10)
+    send('autoplay', 'on')
+    run(30)
+    check(not player:isEngaged() and far(player.p, drives[2].camp) < 0.5, 'not one out there that is not beside its mate')
+    done()
+end
+
+do -- a small engage distance
+    local player, mate = atCamp(OPEN, 3, 4, 5, 8)
+    local add          = on(mate, 1)
+    send('autoplay', 'on')
+    check(run(30, function() return (add.hits or 0) > 2 end), 'engage distance 5: an add beside a mate 8 yalms out is his fight too')
+    done()
+end
+
+do -- the mates' own ways to know: whom a member fights, and the server's answer
+    local player, mate = atCamp(OPEN, 3, 4, 20, 8)
+    player.getNotorietyList, mate.getNotorietyList = function() return {} end, function() return {} end
+    local add = on(mate, 2)
+    send('autoplay', 'on')
+    run(10)
+    check(not player:isEngaged(), 'nobody knows of it')
+    mate.target = add
+    check(run(20, function() return (add.hits or 0) > 2 end), 'a mate fights it: he does too')
+    mate.target, add.hp = nil, 0
+    run(20)
+    local other, asked = on(mate, 2), {}
+    SquadPartyFoes = function(who, x, _, z, radius)
+        assert(who == player)
+        asked[radius] = true
+        if far(other.p, { x = x, z = z }) <= radius then return 1, other.name, other:getTargID() end
+        return 0, '', 0
+    end
+    check(run(20, function() return (other.hits or 0) > 2 end), 'the server knows of it: he fights it')
+    other.hp = 0
+    other    = on(mate, 2)
+    mate.p.x, other.p.x = player.p.x + 28, player.p.x + 29
+    check(run(30, function() return (other.hits or 0) > 2 end) and asked[20] and asked[40], 'and asked again, further out')
+    SquadPartyFoes = function() error('broken') end
+    run(5)
+    check(drives[2], 'an error in there does not end it')
+    done()
+end
+
+do -- strangers, and the monster that is still being pulled
+    local player, mate, c = atCamp(OPEN, 3, 4, 20, 4)
+    local stranger        = ent(1, 5, 'Stranger', player.p.x + 6, player.p.z)
+    local theirs          = on(stranger, 2)
+    send('autoplay', 'on')
+    run(40)
+    check(theirs.hits == nil and not player:isEngaged(), 'never a monster that fights only strangers')
+    local pulled          = on(mate, 11)
+    c.state, c.targetEnt  = 'pulling', pulled
+    c.pullerBot           = mate.id
+    run(20)
+    check(pulled.hits == nil and not player:isEngaged() and far(player.p, c) < 0.5, 'nobody runs out to the pull')
+    check(lines('goes home') == 0, 'and that is nothing for the log')
+    pulled.p.x = c.x + 8
+    check(run(20, function() return (pulled.hits or 0) > 0 end), 'it is at the camp: now he does')
+    pulled.hp = 0
+    pulled    = on(player, 14)
+    c.targetEnt = pulled
+    check(run(20, function() return (pulled.hits or 0) > 0 end), 'or it has turned to somebody else')
+    done()
+end
+
+do -- a pet of the party holds it: nobody else's
+    local player, mate = atCamp(OPEN, 3, 4, 20, 4)
+    mate.pet           = ent(2, 16003000, 'Wyvern', player.p.x + 6, player.p.z)
+    local mob          = on(mate, 3)
+    send('autoplay', 'on')
+    run(20)
+    mob.target, mob.hits = mate.pet, 0
+    W.each = function() mob.claimed = false end
+    run(20)
+    check(mob.hits > 10 and player.target == mob, 'a mate\'s pet has it and the claim is gone: he fights on')
+    done()
+end
+
+do -- one that he really cannot reach, on a mate: he stands by, and does not sit down
+    local player = world({ '....#...', '....#...', '....#...' }, 2, 2)
+    local c      = { x = player.p.x, y = 0, z = player.p.z, fight = 20 }
+    xi.squad.campInfo = function() return c end
+    local mate   = ent(1, 16002000, 'Mate', 42, player.p.z)
+    W.party[2]   = mate
+    c.fight      = 20
+    c.x          = 24
+    player.hp    = 40
+    local mob    = on(mate, 0)
+    mob.p.x      = 41
+    send('autoplay', 'on')
+    W.sits = 0
+    run(100)
+    check(player.p.x > 28 and not W.zoned, 'he goes as near as he can: ' .. player.p.x)
+    check(W.sits == 0 and drives[2], 'and neither sits down nor goes home while the party fights')
+    local said = 0
+    for _, line in ipairs(W.said) do said = said + (line:find('No way', 1, true) and 1 or 0) end
+    check(said == 1, 'one line about it: ' .. said)
+    local other = on(mate, -14)
+    check(run(20, function() return (other.hits or 0) > 2 end), 'one that he can reach comes first')
+    other.hp, mob.p.x = 0, 27
+    local n = run(40, function() return (mob.hits or 0) > 2 end)
+    check(n and n < 25, 'and this one soon after it comes over, ticks: ' .. tostring(n))
+    mob.hp = 0
+    check(run(60, function() return W.sits > 0 end), 'when all is over he rests')
+    done()
+end
+
+do -- the log says why he goes home
+    local player, mate = atCamp(OPEN, 2, 4, 20, 10)
+    local mob          = on(mate, 2)
+    mob.hp             = 87
+    send('autoplay', 'on')
+    run(20)
+    mate.p.x, mob.p.x = player.p.x + 55, player.p.x + 57
+    run(100)
+    check(far(player.p, drives[2].camp) < 0.5, 'too far out: he goes home')
+    check(lines(string.format('Goblin_Smithy %d is %.0f yalms from the camp, on Mate: too far out', mob.id, mob.p.x - 12)) == 1, 'the log has the monster, where, on whom and why: ' .. log[#log])
+    check(lines('yalms from the camp') == 1, 'in one line, not ' .. lines('yalms from the camp'))
+    done()
+    -- one that he never had
+    player, mate = atCamp(OPEN, 2, 4, 20, 30)
+    mob          = on(mate, 12)
+    send('autoplay', 'on')
+    run(200)
+    check(lines('Xctltest goes home: Goblin_Smithy ' .. mob.id .. ' is 42 yalms') == 1 and lines('yalms from the camp') == 1, 'the same for one he never had, lines: ' .. lines('yalms from'))
+    done()
+end
+
+if real then -- Yuhtunga Jungle, between two rock walls, where Owl left a monster to the others: it goes from one to the next
+    math.randomseed(5)
+    local Nav = dofile(root .. '/modules/custom/lua/autoplay_nav.lua')
+    local map = Nav.open(real .. '/Yuhtunga_Jungle.nav')
+    while not map:index(200) do end
+    local idle, ticks, no = 0, 0, 0
+    for round = 1, 16 do
+        local player = world(OPEN, 1, 1)
+        W.zoneName, player.zone = 'Yuhtunga_Jungle', 123
+        player.p     = round % 2 == 0 and { x = -126.3, y = 0, z = 390, rot = 0 } or { x = -136, y = 0, z = 386, rot = 0 }
+        local c      = { x = player.p.x, y = 0, z = player.p.z, fight = 20 }
+        xi.squad.campInfo = function() return c end
+        local mob    = monster(1, 1)
+        mob.p        = player:getPos()
+        mob.tough, mob.sticky, mob.chases, mob.target = true, true, false, player
+        local function spot(dir, yalms) -- (a mate stands that far from the monster, or at the wall)
+            local p = map:along(mob.p, { x = mob.p.x + math.cos(dir) * yalms, y = 0, z = mob.p.z + math.sin(dir) * yalms }, yalms)
+            return { x = p.x, y = 0, z = p.z, rot = 0 }
+        end
+        for i = 1, 5 do
+            local mate   = ent(1, 16002000 + i, 'Mate', 0, 0)
+            mate.zone, mate.back = 123, i > 2 and 15 or 2
+            mate.p       = spot(math.random() * 6.28, mate.back)
+            W.party[i + 1] = mate
+        end
+
+        local way, last = {}, nil
+        W.each = function()
+            if math.random(20) == 1 then mob.target = W.party[math.random(6)] end
+            local to = mob.target.p
+            if far(mob.p, to) > 3 then
+                if not last or far(last, to) > 1 then
+                    local search = map:search(mob.p, to, 150)
+                    while not search:step(500) do end
+                    way, last = search.path or {}, { x = to.x, z = to.z }
+                end
+                local left = 2
+                while way[1] and left > 0.01 do
+                    left = left - toward(mob, way[1], left)
+                    if far(mob.p, way[1]) < 0.05 then table.remove(way, 1) end
+                end
+            end
+            for i = 2, 6 do
+                local mate = W.party[i]
+                if mob.target ~= mate and math.abs(far(mate.p, mob.p) - mate.back) > 3 and math.random(5) == 1 then
+                    mate.p = spot(math.atan2(mate.p.z - mob.p.z, mate.p.x - mob.p.x) + math.random() - 0.5, mate.back)
+                end
+            end
+        end
+        send('autoplay', 'on')
+        run(4)
+        for _ = 1, 200 do
+            tick()
+            ticks = ticks + 1
+            if not drives[2].target then idle = idle + 1 end
+        end
+        no = no + (saw('No way') and 1 or 0)
+        xi.squad.campInfo = nil
+        send('letgo'); run(15)
+    end
+    check(no == 0, 'he always finds a way to it, not in rounds: ' .. no)
+    check(idle < ticks / 50, string.format('and never leaves the party alone with it: %d of %d ticks', idle, ticks))
 end
 
 if real then -- Yuhtunga Jungle, the zone line to Kazham, where Owl went over it

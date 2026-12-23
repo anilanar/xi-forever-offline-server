@@ -11,6 +11,9 @@
 --   !autoplay minutes 120        it ends by itself after this time, from now on | minutes off: no time limit, as it begins
 -- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
 -- party. Without one it goes for a monster near the camp.
+-- What the party fights is its fight by the same rule as for your mates: within the range of the camp, and up to twice that far
+-- when the monster is beside a member who is out there. As long as there is such a monster it does not go home and does not sit
+-- down. When it does leave one alone, the server log has a line with the monster, the place and the reason.
 -- Nobody has to be at the PC. It fights on with little health and may die. Between fights it sits down at the camp when health
 -- (or MP, for a job that lives on it) is low, and stands up when it has recovered or when something attacks. With a squad camp
 -- it rests as the mates do: until full, and not at all after !squad camp rest off.
@@ -52,15 +55,23 @@ local SIT_SECS       = 4       -- on its feet for so long before it sits down: t
 local VAIN_SECS      = 60      -- resting that brings nothing for so long (a disease, an avatar that is out) is given up
 local VAIN_PAUSE     = 120     -- for so long
 local LEASH          = 20      -- yalms beyond the range at which a monster is given up
+local WIDER          = 2       -- a monster beside a member further out is the party's fight up to so many times the range, as the
+local BESIDE         = 8       -- mates see it, when it is so many yalms from the member (CAMP_LEASH, CAMP_LEASH_SIDE in lua/bots.lua),
+local OWN_LEASH      = 60      -- and what the puller brought up to here (CAMP_OWN_LEASH)
+local PULL_NEAR      = 10      -- a monster that is being pulled is nobody's until it is so near to the camp (CAMP_PULL_NEAR)
 local SPEED          = 0.2     -- yalms a second that the told place goes, for each point of speed: twice what the character runs
 local LEAD           = 7       -- yalms that it is ahead of the client at most. The client runs at full speed only then: in each
                                -- tick it makes about a quarter of the way to the told place (measured)
 local AHEAD          = 1.5     -- seconds that the client is behind: aim so far ahead of a monster that runs away
 local MOST_WAY       = 150     -- yalms of the longest way it takes
+local FAR_WAY        = 12      -- a way that ends so near to a monster that fights the party is taken: rather near than not at all
 local POLYGONS       = 150     -- of the walking map, for each tick of a search
 local STALL_SECS     = 4       -- told to walk and standing for so long: plan again
 local STALLS         = 4       -- and after so many: something is wrong, let go
 local SKIP_SECS      = 60      -- a monster without a way to it is left alone for so long
+local AGAIN_SECS     = 5       -- but one that fights the party only so long
+local PLAIN_SECS     = 1.5     -- no way to where a monster runs: straight to where it is, for so long
+local NOTE_SECS      = 300     -- the same line about a monster in the server log not again for so long
 local PAST_SECS      = 60      -- a monster past a zone line is looked at again after so long,
 local PAST_MOVE      = 3       -- or when it has gone so many yalms and may have come back, but not at once:
 local PAST_WAIT      = 2       -- seconds
@@ -69,6 +80,8 @@ local TIGHT          = 0.2     -- yalms beside a straight line that must be free
 local NEAR_LINE      = 4       -- yalms that the camp moves without a word when it was too near to a zone line
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
 local KEY_SECS       = 1.5     -- a key pressed again within so long counts once
+
+local NO_WAY = 'no way to it'
 
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off', toggle = 'toggle' }
 
@@ -154,25 +167,35 @@ local function fightable(mob)
     return mob ~= nil and mob:getObjType() == xi.objType.MOB and mob:isSpawned() and mob:isAlive() and not mob:getUntargetable()
 end
 
-local function near(d, mob, range)
-    local p = mob:getPos()
-    return dist(p, d.camp) <= range and math.abs(p.y - d.camp.y) < 14
+-- is it so near to the middle of the camp?
+local function near(d, who, range)
+    local p = who:getPos()
+    return dist(p, d.spot) <= range and math.abs(p.y - d.spot.y) < 14
+end
+
+-- whom of the party, or whose pet, does it fight? nil: nobody of them
+local function victim(player, mob)
+    local foe = mob:isEngaged() and mob:getTarget() or nil
+    if not foe then
+        return nil
+    end
+
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        local pet = member:getPet()
+        if member:getID() == foe:getID() or pet and pet:getID() == foe:getID() then
+            return foe
+        end
+    end
+
+    return nil
 end
 
 -- somebody outside the party fights it
 local function taken(player, mob)
-    local foe = mob:isEngaged() and not player:hasClaim(mob) and mob:getTarget() or nil
-    if not foe then
-        return false
-    end
-
-    for _, member in pairs(player:getPartyWithTrusts()) do
-        if member:getID() == foe:getID() then
-            return false
-        end
-    end
-
-    return true
+    return mob:isEngaged() and
+        not player:hasClaim(mob) and
+        mob:getTarget() ~= nil and
+        not victim(player, mob)
 end
 
 -- is it past a zone line, as far as we know?
@@ -205,39 +228,130 @@ local function past(player, d, mob)
     return false
 end
 
--- the camp's monster, else the nearest that hates somebody of the party
-local function partyFoe(player, d, info)
-    local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
-    local mob   = focus ~= 0 and player:getEntity(focus) or nil
+-- the puller is still on its way with it, and it has not turned to somebody else
+local function pulled(d, info, mob)
     if
-        fightable(mob) and
-        near(d, mob, d.range) and
-        not past(player, d, mob)
+        not info or
+        info.state ~= 'pulling' or
+        not info.targetEnt or
+        info.targetEnt:getID() ~= mob:getID() or
+        near(d, mob, PULL_NEAR)
     then
-        return mob
+        return false
     end
 
-    local best, bestAt = nil, math.huge
-    for _, member in pairs(player:getPartyWithTrusts()) do
+    local foe = info.pullerBot and mob:isEngaged() and mob:getTarget() or nil
+    return not foe or foe:getID() == info.pullerBot
+end
+
+-- is it the camp's fight? The mates' rule (campTarget in lua/bots.lua)
+local function ours(player, d, info, mob)
+    if pulled(d, info, mob) then
+        return false
+    elseif near(d, mob, d.range) then
+        return true
+    end
+
+    local foe = victim(player, mob)
+    if not foe then
+        return false
+    elseif info and mob:getTargID() == player:getLocalVar('SQUAD_CAMP_FOCUS') then
+        return near(d, mob, OWN_LEASH)
+    end
+
+    return near(d, mob, math.min(d.range * WIDER, d.range + LEASH)) and
+        (not near(d, foe, d.range) or dist(mob:getPos(), foe:getPos()) <= BESIDE)
+end
+
+-- why he leaves this one alone, nil when he does not
+local function against(player, d, info, mob)
+    local id = mob:getID()
+    if (d.skip[id] or 0) >= d.now then
+        return d.why[id]
+    elseif past(player, d, mob) then
+        return 'past a zone line'
+    elseif pulled(d, info, mob) then
+        return 'still being pulled'
+    elseif not ours(player, d, info, mob) then
+        return 'too far out'
+    end
+
+    return nil
+end
+
+-- the monsters that the party fights, or that fight the party: func(monster) for each until it returns true
+local function eachFoe(player, d, func)
+    local party = player:getPartyWithTrusts()
+    for _, member in pairs(party) do
+        local mob = member:getZoneID() == d.zone and member:isEngaged() and member:getTarget() or nil
+        if fightable(mob) and func(mob) then
+            return
+        end
+    end
+
+    for _, member in pairs(party) do
         if member:getZoneID() == d.zone then
-            for _, foe in ipairs(member:getNotorietyList()) do
-                if
-                    fightable(foe) and
-                    foe:isEngaged() and
-                    near(d, foe, d.range) and
-                    (d.skip[foe:getID()] or 0) < d.now and
-                    not past(player, d, foe)
-                then
-                    local far = dist(d.client, foe:getPos())
-                    if far < bestAt then
-                        best, bestAt = foe, far
-                    end
+            for _, mob in ipairs(member:getNotorietyList()) do
+                if fightable(mob) and mob:isEngaged() and func(mob) then
+                    return
                 end
             end
         end
     end
+end
+
+-- what the mates would fight: the monster the puller brought, then what a member fights, then what fights the party, the nearest
+-- to the camp first and after that further out
+local function partyFoe(player, d, info)
+    local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
+    local mob   = focus ~= 0 and player:getEntity(focus) or nil
+    if fightable(mob) and not against(player, d, info, mob) then
+        return mob
+    end
+
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        mob = member:getZoneID() == d.zone and member:isEngaged() and member:getTarget() or nil
+        if fightable(mob) and not against(player, d, info, mob) then
+            return mob
+        end
+    end
+
+    -- (the map server's own answer, squad.cpp. An older one has none)
+    local ask = rawget(_G, 'SquadPartyFoes')
+    if type(ask) == 'function' then
+        for _, range in ipairs({ d.range, math.min(d.range * WIDER, d.range + LEASH) }) do
+            local ok, count, _, targid = pcall(ask, player, d.spot.x, d.spot.y, d.spot.z, range)
+            mob = ok and count > 0 and player:getEntity(targid) or nil
+            if fightable(mob) and not against(player, d, info, mob) then
+                return mob
+            end
+        end
+    end
+
+    -- (it names only the nearest, and that may be one that he cannot reach)
+    local best, bestAt = nil, math.huge
+    eachFoe(player, d, function(foe)
+        local far = dist(d.client, foe:getPos())
+        if far < bestAt and not against(player, d, info, foe) then
+            best, bestAt = foe, far
+        end
+    end)
 
     return best
+end
+
+-- one line in the server log for a monster of the party that he leaves alone, for each reason one
+local function note(player, d, mob, does, why)
+    local id  = mob:getID()
+    local key = string.format('%d %s', id, why)
+    if (d.noted[key] or 0) > d.now then
+        return
+    end
+
+    d.noted[key] = d.now + NOTE_SECS
+    local foe    = mob:getTarget()
+    print(string.format('[autoplay] %s %s: %s %d is %.0f yalms from the camp, on %s: %s', player:getName(), does, mob:getName(), id,
+        dist(mob:getPos(), d.spot), foe and foe:getName() or 'nobody', why))
 end
 
 -- a free monster near the camp, the nearest one
@@ -283,15 +397,23 @@ local function choose(player, d, info)
     mob = d.target and player:getEntity(d.target.targid) or nil
     if
         fightable(mob) and
-        mob:getID() == d.target.id and
-        near(d, mob, d.range + LEASH) and
-        not past(player, d, mob)
+        mob:getID() == d.target.id
     then
-        if not taken(player, mob) then
+        local why = nil
+        if past(player, d, mob) then
+            why = 'past a zone line'
+        elseif not near(d, mob, d.range + LEASH) and not ours(player, d, info, mob) then
+            why = 'too far out'
+        elseif taken(player, mob) then -- (somebody else was faster)
+            why = 'somebody outside the party fights it'
+            d.skip[d.target.id], d.why[d.target.id] = d.now + SKIP_SECS, why
+        else
             return mob
         end
 
-        d.skip[d.target.id] = d.now + SKIP_SECS -- (somebody else was faster)
+        if mob:isEngaged() then
+            note(player, d, mob, 'leaves it', why)
+        end
     end
 
     mob = partyFoe(player, d, info)
@@ -305,6 +427,7 @@ local function choose(player, d, info)
         fightable(mob) and
         near(d, mob, d.range + LEASH) and
         (d.skip[mob:getID()] or 0) < d.now and
+        not pulled(d, info, mob) and
         not past(player, d, mob)
     then
         return mob
@@ -403,17 +526,22 @@ local function aim(d, p)
     local vx, vz = d.target.vx, d.target.vz
     local speed  = math.sqrt(vx ^ 2 + vz ^ 2)
     local away   = vx * (p.x - d.client.x) + vz * (p.z - d.client.z)
-    if speed < 1 or away < 0.3 * speed * dist(p, d.client) then
+    if
+        speed < 1 or
+        away < 0.3 * speed * dist(p, d.client) or
+        d.now < (d.target.plain or 0)
+    then
         return p, false
     end
 
     local ahead = { x = p.x + vx * AHEAD, y = p.y, z = p.z + vz * AHEAD }
-    return d.map:step(p, ahead, speed * AHEAD), true
+    return d.map:along(p, ahead, speed * AHEAD), true
 end
 
 -- one tick toward goal, up to this distance from it. False when there is no way, and true with it when that is because of a zone
--- line. A way that ends at a zone line is taken when it comes this near (reach) to the goal; true, true: it is at that end
-local function walk(player, d, goal, stop, reach)
+-- line. A way that ends short of the goal is taken when it comes so near: reach at a zone line, else close. true, true: it is at
+-- that end
+local function walk(player, d, goal, stop, reach, close)
     if not d.search and (not d.way or dist(d.goal, goal) > 1.5) then
         d.goal  = { x = goal.x, y = goal.y, z = goal.z }
         d.short = false
@@ -431,14 +559,27 @@ local function walk(player, d, goal, stop, reach)
 
         local search = d.search
         d.search, d.way = nil, search.path
-        d.short         = search.barred or false
-        if
-            not d.way or
-            search.partial and
-            dist(d.way[#d.way], d.goal) > (d.short and reach or stop + 0.5)
-        then
-            d.way = nil
-            return false, d.short
+        d.short         = false
+        if search.partial and not search.barred then -- (it ends where the last piece of ground begins: on, up to its border)
+            local way  = d.way or {}
+            local last = way[#way] or d.at
+            local on   = d.map:along(last, d.goal, MOST_WAY)
+            if dist(on, last) > 0.1 then
+                way[#way + 1] = on
+            end
+
+            d.way = way[1] and way or { last }
+        end
+
+        if not d.way then
+            return false, false
+        elseif search.partial then
+            local left = dist(d.way[#d.way], d.goal)
+            d.short    = search.barred or left > stop + 0.5
+            if left > (search.barred and reach or close) then
+                d.way = nil
+                return false, search.barred or false
+            end
         end
     end
 
@@ -514,6 +655,25 @@ local function standing(player, d)
         player:isInEvent()
 end
 
+-- no way to a monster
+local function noWay(player, d, mob, helps)
+    local id, name = mob:getID(), mob:getName():gsub('_', ' ')
+    d.why[id]      = NO_WAY
+    d.target       = nil
+    if not helps then
+        d.skip[id] = d.now + SKIP_SECS
+        say(player, 'No way to %s, left alone for a minute.', name)
+        return
+    end
+
+    d.skip[id] = d.now + AGAIN_SECS
+    if not d.blocked[id] then
+        d.blocked[id] = true
+        note(player, d, mob, 'stands by', NO_WAY)
+        say(player, 'No way to %s, it waits as near as it gets.', name)
+    end
+end
+
 local function fight(player, d, mob, still)
     local p, id = mob:getPos(), mob:getID()
     if not d.target or d.target.id ~= id then
@@ -547,9 +707,17 @@ local function fight(player, d, mob, still)
     local far        = dist(d.at, goal)
     d.chasing        = runs or far > reach - 0.4 or d.chasing and far > stop + 0.1
     if d.chasing and not still then
-        local on, line = walk(player, d, goal, stop, reach - 0.4)
+        local helps    = victim(player, mob) ~= nil
+        local on, line = walk(player, d, goal, stop, reach - 0.4, helps and FAR_WAY or reach - 0.4)
         if on then
             d.chasing = not line
+            if line and dist(d.at, p) > reach - 0.4 then -- (at the end of the way, and that is not near enough)
+                if not runs then
+                    return noWay(player, d, mob, helps)
+                end
+
+                d.target.plain = d.now + PLAIN_SECS
+            end
         elseif line then
             d.past[id], d.target = { at = p, from = d.now + PAST_WAIT, till = d.now + PAST_SECS }, nil
             if not d.saidPast and mob:isEngaged() then
@@ -558,10 +726,10 @@ local function fight(player, d, mob, still)
             end
 
             return
+        elseif runs then
+            d.target.plain = d.now + PLAIN_SECS
         else
-            d.skip[id], d.target = d.now + SKIP_SECS, nil
-            say(player, 'No way to %s, left alone for a minute.', (mob:getName():gsub('_', ' ')))
-            return
+            return noWay(player, d, mob, helps)
         end
     end
 
@@ -581,7 +749,7 @@ local function fight(player, d, mob, still)
         end
 
         d.backAt = d.now + 3
-        d.at     = d.map:step(d.client, away, 1.5)
+        d.at     = d.map:along(d.client, away, 1.5)
         d.at.rot = d.client.rot
     end
 
@@ -589,6 +757,21 @@ local function fight(player, d, mob, still)
     if gap < 10 and gap > 0.05 then
         d.at.rot = bearing(d.client, p)
     end
+end
+
+-- nothing to fight. Is the party still fighting something that he only cannot reach? Then he stands by, else he goes home
+local function standsBy(player, d, info)
+    local by = false
+    eachFoe(player, d, function(mob)
+        local why = against(player, d, info, mob)
+        if why == NO_WAY and victim(player, mob) then
+            by = true
+        elseif why and why ~= 'still being pulled' and victim(player, mob) then
+            note(player, d, mob, 'goes home', why)
+        end
+    end)
+
+    return by
 end
 
 local function goHome(player, d, still)
@@ -615,7 +798,7 @@ local function goHome(player, d, still)
 
     if dist(d.at, d.camp) > 0.3 then
         d.points = 0
-        local on, line = walk(player, d, d.camp, 0, NEAR_LINE)
+        local on, line = walk(player, d, d.camp, 0, NEAR_LINE, 0.5)
         if not on or line then -- (on and line: you began right beside a zone line, and it does not go that near again)
             d.camp = { x = d.at.x, y = d.at.y, z = d.at.z, rot = line and d.camp.rot or d.at.rot }
         end
@@ -717,10 +900,13 @@ local function tick(player, d)
 
         local info = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
         d.range    = info and info.fight or setting(player, 'AUTOPLAY_RANGE', RANGE)
+        d.spot     = info and info.x and { x = info.x, y = info.y or d.camp.y, z = info.z } or d.camp
         d.tired    = tired(player, d, info)
         local mob  = choose(player, d, info)
         if mob then
             fight(player, d, mob, still)
+        elseif standsBy(player, d, info) then
+            d.idleAt, d.sitAt = now, now + SIT_SECS
         else
             goHome(player, d, still)
         end
@@ -774,8 +960,9 @@ local function start(player, short)
     local p, now, minutes = player:getPos(), os.clock(), player:getCharVar('AUTOPLAY_MINUTES')
     drives[id] =
     {
-        id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = limit(player),
-        range = RANGE, skip = {}, past = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        id = id, zone = player:getZoneID(), map = map, camp = p, spot = p, client = p, at = p, now = now, till = limit(player),
+        range = RANGE, skip = {}, why = {}, past = {}, noted = {}, blocked = {},
+        count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 

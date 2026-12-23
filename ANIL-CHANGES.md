@@ -151,6 +151,11 @@ Auto-play (2026-12-22, coordinator issue 241)
   with `!letgo`. It has no time limit unless one is set (`!autoplay minutes 120`, from then on; `minutes off` takes it away).
   It never walks over a zone line, and keeps 1.5 yalms away from the area where the game changes the zone. When a
   monster goes to somebody past a zone line, it does not follow: it fights what is on this side or waits at the camp.
+  What the party fights is its fight by the mates' rule (2026-12-23, `campTarget` in `bots.lua`, copied because it is
+  local there; compare it after a server update): within the engage distance of the squad camp, and up to twice that far
+  beside a member who is out there. It does not go home or sit down before that is over, and stands by when it cannot
+  reach the monster. When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or
+  `leaves it`).
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
 - `modules/custom/lua/autoplay_exits.lua` (new, 2026-12-23): where those areas are. The server only knows their middle, so
   `modules/custom/tools/gen_autoplay_exits.py` reads them from the game's own zone files. Run it again when a release
