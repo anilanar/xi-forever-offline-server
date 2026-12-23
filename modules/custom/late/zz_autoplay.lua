@@ -11,6 +11,8 @@
 --   !autoplay minutes 120        it ends by itself after this time, from now on | minutes off: no time limit, as it begins
 -- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
 -- party. Without one it goes for a monster near the camp.
+-- As the Tank of the squad (Gambits, Party roles) it walks a monster that is on it to the camp spot and fights it there. One that
+-- does not come (it casts, shoots, sleeps) is fought where it stands.
 -- What the party fights is its fight by the same rule as for your mates: within the range of the camp, and up to twice that far
 -- when the monster is beside a member who is out there. As long as there is such a monster it does not go home and does not sit
 -- down. When it does leave one alone, the server log has a line with the monster, the place and the reason.
@@ -82,6 +84,10 @@ local LOOK_SECS      = 1.5     -- after a fight it looks around for so long befo
 local KEY_SECS       = 1.5     -- a key pressed again within so long counts once
 
 local NO_WAY = 'no way to it'
+
+-- the walk of the tank to the camp spot, when lua/bots.lua has no numbers for it (xi.bots.CAMP_TANK, explained there)
+local TANK = { DEAD_ZONE = 4.5, IN = 2.5, THERE = 1.5, WAIT = 4, GIVE_UP = 15, RETRY = 10 }
+local STAYS = 3                -- yalms. A monster that did not come is not walked home again before it has moved so far
 
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off', toggle = 'toggle' }
 
@@ -674,7 +680,84 @@ local function noWay(player, d, mob, helps)
     end
 end
 
-local function fight(player, d, mob, still)
+-- is it the Tank of Gambits' Party roles? (1, or 16 and the roles as bits. The job alone does not count, as xi.bots.campTank)
+local function isTank(player)
+    local role = player:getCharVar('SQUAD_PROLE_ME')
+    return role == 1 or (role > 16 and role <= 47 and role % 2 == 1)
+end
+
+local function bound(mob)
+    return mob:hasPreventActionEffect() or mob:hasStatusEffect(xi.effect.BIND)
+end
+
+local function tankNumbers()
+    local bots, numbers = xi.bots and xi.bots.CAMP_TANK or {}, {}
+    for key, own in pairs(TANK) do
+        numbers[key] = bots[key] or own
+    end
+
+    return numbers
+end
+
+-- The tank keeps its monster in the middle of the squad camp: with the monster on it and further out, it walks to the camp spot
+-- and the monster comes along. The rules and numbers of the bots (xi.bots.campTankTurn). True: this tick it does that
+local function walkHome(player, d, info, mob, still)
+    local on = info and info.x and isTank(player) and mob:isEngaged() and mob:getTarget() or nil
+    if not on or on:getID() ~= player:getID() then
+        d.home = nil
+        return false
+    end
+
+    local T    = tankNumbers()
+    local p    = mob:getPos()
+    local home = d.home
+    local away = dist(p, d.spot)
+    if not home or home.id ~= mob:getID() then
+        local stays = d.stays and d.stays.id == mob:getID() and dist(d.stays.at, p) < STAYS
+        if
+            away <= T.DEAD_ZONE or
+            d.now < d.homeAt or
+            stays or
+            still or
+            bound(mob) or
+            BUSY[mob:getCurrentAction()]
+        then
+            d.home = nil
+            return false
+        end
+
+        home   = { id = mob:getID(), since = d.now }
+        d.home = home
+    end
+
+    -- it is in, it does not come, or the walk takes too long: it is fought where it is
+    local over = away <= T.IN or
+        d.now - home.since >= T.GIVE_UP or
+        home.there and d.now - home.there >= T.WAIT or
+        bound(mob)
+    if not over and not still then
+        if dist(d.client, d.spot) <= T.THERE then
+            home.there = home.there or d.now
+            d.way      = nil
+            d.at.rot   = bearing(d.client, p)
+        else
+            local go, short = walk(player, d, d.spot, T.THERE - 0.5, 0, 0)
+            over            = not go or short
+        end
+    end
+
+    if over then
+        d.home, d.way, d.search = nil, nil, nil
+        if away > T.DEAD_ZONE then
+            d.homeAt = d.now + T.RETRY
+            d.stays  = not bound(mob) and { id = home.id, at = p } or nil
+        end
+    end
+
+    return not over
+end
+
+local function fight(player, d, info, mob, still)
     local p, id = mob:getPos(), mob:getID()
     if not d.target or d.target.id ~= id then
         d.target, d.way, d.search, d.chasing = { id = id, targid = mob:getTargID() }, nil, nil, false
@@ -702,6 +785,11 @@ local function fight(player, d, mob, still)
     end
 
     drift(d, p)
+    if walkHome(player, d, info, mob, still) then
+        d.chasing = false
+        return
+    end
+
     local goal, runs = aim(d, p)
     local stop       = runs and 0.5 or math.max(0.8, reach - 2.2)
     local far        = dist(d.at, goal)
@@ -904,7 +992,7 @@ local function tick(player, d)
         d.tired    = tired(player, d, info)
         local mob  = choose(player, d, info)
         if mob then
-            fight(player, d, mob, still)
+            fight(player, d, info, mob, still)
         elseif standsBy(player, d, info) then
             d.idleAt, d.sitAt = now, now + SIT_SECS
         else
@@ -962,7 +1050,7 @@ local function start(player, short)
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, spot = p, client = p, at = p, now = now, till = limit(player),
         range = RANGE, skip = {}, why = {}, past = {}, noted = {}, blocked = {},
-        count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        homeAt = 0, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 

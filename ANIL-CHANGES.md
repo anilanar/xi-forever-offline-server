@@ -154,7 +154,8 @@ Auto-play (2026-12-22, coordinator issue 241)
   What the party fights is its fight by the mates' rule (2026-12-23, `campTarget` in `bots.lua`, copied because it is
   local there; compare it after a server update): within the engage distance of the squad camp, and up to twice that far
   beside a member who is out there. It does not go home or sit down before that is over, and stands by when it cannot
-  reach the monster. When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or
+  reach the monster. As the squad's Tank (Gambits, Party roles) it walks a monster that is on it to the camp spot, with the
+  numbers of `xi.bots.CAMP_TANK` (`xi.bots.campTankTurn` does it for a bot). When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or
   `leaves it`).
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
 - `modules/custom/lua/autoplay_exits.lua` (new, 2026-12-23): where those areas are. The server only knows their middle, so
