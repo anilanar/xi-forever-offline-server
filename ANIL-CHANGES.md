@@ -139,6 +139,13 @@ Bot coach (2026-12-13)
   as the bot's party role (`SQUAD_PROLE_<bot id>` / `SQUAD_ROLE`) so TANK and IN_ROLE_* mean the right bot. Roles only
   change after a join, death, near wipe, zone change or an ask; `!coach role <Name> <role>` pins one.
 
+Squad camp: casters (2026-12-23, coordinator issue 241)
+- `late/zz_caster_camp.lua` (new) wraps `xi.bots.casterTurn` and `xi.bots.casterSpot` of `bots.lua` for squad mates that are
+  characters (New), only while a squad camp is on. A caster with a monster on it walks to the camp spot (or to the tank within
+  6 yalms of it) and brings the monster along; a cast under way and a cure on somebody under 40 percent go first. Of the
+  places far enough from the monster it takes the one nearest to the camp spot, inside the engage distance when there is one.
+  Test: `tests/test_caster_camp.lua`.
+
 Auto-play (2026-12-22, coordinator issue 241)
 - `modules/custom/late/zz_autoplay.lua` (new): `!autoplay on` lets the server play your own character at a camp by its
   gambits while you are logged in; `!autoplay off` or `!letgo` ends it. It works for the character in `ALLOWED` at the
