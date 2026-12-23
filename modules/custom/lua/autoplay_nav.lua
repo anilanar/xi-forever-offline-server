@@ -12,6 +12,7 @@
 --   local search = map:search(from, to)
 --   while not search:step(150) do ... next tick ... end
 --   search.path                            -- { {x, y, z}, ... } without the start, or nil. search.partial: ends short of it
+--   map:along(from, to, most)              -- how far one gets in a straight line: up to the wall
 --   map:keepOut(list)                      -- areas that no line, step or way enters. search.barred: ends short because of one
 --
 -- Places go in and out as the game has them. Inside, y and z are turned around, as Detour wants them.
@@ -658,6 +659,23 @@ function Map:step(from, to, most)
     end
 
     return from, false
+end
+
+-- how far one gets from here along a straight line, at most so many yalms: up to the wall, and no further. For places that are not
+-- on a way (Map:step looks for ground a little ahead, and behind a wall there may be some)
+function Map:along(from, to, most)
+    local dx, dz = to.x - from.x, to.z - from.z
+    local long   = sqrt(dx * dx + dz * dz)
+    local part   = long > most and most / long or 1
+
+    local tile, p, x, _, z = self:nearest(from.x, -from.y, -from.z, 0.5, 5)
+    if not tile then
+        return from
+    end
+
+    local _, ax, ay, az = self:ray(tile, p, x, z, from.x + dx * part, -(from.z + dz * part))
+    local place         = { x = ax, y = -ay, z = -az }
+    return self:barred(from, place) and from or place
 end
 
 -----------------------------------
