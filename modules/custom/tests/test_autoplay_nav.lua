@@ -85,6 +85,25 @@ do
 end
 
 -----------------------------------
+-- as far as one gets
+-----------------------------------
+do
+    local map = open({ '...#....', '...#....' })
+    local at  = map:along({ x = 22, y = 0, z = -8 }, { x = 62, y = 0, z = -8 }, 10)
+    check(math.abs(at.x - 24) < 0.01 and math.abs(at.z + 8) < 0.01, 'up to the wall, not to the ground behind it: ' .. at.x)
+    at = map:along({ x = 4, y = 0, z = -8 }, { x = 22, y = 0, z = -8 }, 10)
+    check(math.abs(at.x - 14) < 0.01, 'at most so many yalms: ' .. at.x)
+    at = map:along({ x = 4, y = 0, z = -8 }, { x = 6, y = 0, z = -8 }, 10)
+    check(math.abs(at.x - 6) < 0.01, 'and no further than asked: ' .. at.x)
+    at = map:along({ x = 28, y = 0, z = -8 }, { x = 40, y = 0, z = -8 }, 10)
+    check(at.x == 28, 'from no ground: nowhere')
+    map:keepOut({ { 'zt00', 14, 0, -8, 0, 2, 6, 16 } })
+    at = map:along({ x = 10, y = 0, z = -8 }, { x = 20, y = 0, z = -8 }, 10)
+    check(at.x == 10, 'not through a zone line')
+    map:close()
+end
+
+-----------------------------------
 -- no way, switched off ground, no ground
 -----------------------------------
 do
