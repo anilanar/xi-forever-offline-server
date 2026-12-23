@@ -4,10 +4,11 @@
 -- goes for somebody else, and comes back to camp. What it does in the fight is up to your gambits (!gambits on).
 --   !autoplay on                 the place where you stand becomes the camp
 --   !autoplay off  or  !letgo    you have your keys back as soon as the character stands still
+--   !autoplay toggle             on when it is off, off when it is on. For one key: /bind F10 /say !autoplay toggle
 --   !autoplay                    what it does now, and the settings
 --   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp)
 --   !autoplay levels 3 8         monsters of these levels only | levels off: up to your own level
---   !autoplay minutes 120        it ends by itself after this time
+--   !autoplay minutes 120        it ends by itself after this time, from now on | minutes off: no time limit, as it begins
 -- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
 -- party. Without one it goes for a monster near the camp.
 -- Nobody has to be at the PC. It fights on with little health and may die. Between fights it sits down at the camp when health
@@ -15,8 +16,8 @@
 -- it rests as the mates do: until full, and not at all after !squad camp rest off.
 -- After a death it waits. It takes no raise and does not return to the home point, that is up to you. Once raised it walks back
 -- to the camp, rests, waits until it is no longer weak and goes on.
--- It lets go by itself when you change the area, when your game stops answering, after the time limit and after an error in this
--- file.
+-- It lets go by itself when you change the area, when your game stops answering, after the time limit if you set one, and after an
+-- error in this file.
 --
 -- How: only your game client is told "the server moves you" (lua/autoplay_packets.lua), and every 0.4 seconds where to go. The
 -- client walks there and reports its place as always, so reach, facing and gambits work as when you walk. The way comes from
@@ -32,7 +33,7 @@ local m = Module:new('zz_autoplay')
 -- Who may use it: character id and name. Nobody else can switch it on. (Owl: Anil's own yes, 2026-12-22)
 local ALLOWED = { [1] = 'Owl', [2] = 'Xctltest' }
 
-local RANGE, MINUTES = 20, 120 -- the settings when nothing else is set
+local RANGE          = 20      -- when nothing else is set
 local REST_HPP       = 70      -- sits down between fights below this, and goes for no new monster of its own
 local REST_MPP       = 40      -- the same for MP, for the jobs in MP_JOBS
 local FULL_HPP       = 95      -- recovered: stands up again
@@ -53,8 +54,9 @@ local SKIP_SECS      = 60      -- a monster without a way to it is left alone fo
 local TOO_CLOSE      = 0.6     -- yalms
 local TIGHT          = 0.2     -- yalms beside a straight line that must be free in a tight place
 local LOOK_SECS      = 1.5     -- after a fight it looks around for so long before it walks back
+local KEY_SECS       = 1.5     -- a key pressed again within so long counts once
 
-local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off' }
+local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off', toggle = 'toggle' }
 
 -- main jobs that rest for MP too
 local MP_JOBS = {}
@@ -75,7 +77,9 @@ local NEAR_ABILITIES =
     ABYSSEA = { 'feather_step', 'despoil', 'spirit_jump', 'soul_jump' },
 }
 
-local drives = {} -- [char id] = what the server does with this character now
+local drives  = {} -- [char id] = what the server does with this character now
+local pressed = {} -- [char id] = when !autoplay toggle came last
+local ended   = {} -- [char id] = when it let go last
 
 xi.autoplay = { drives = drives }
 
@@ -97,12 +101,19 @@ local function setting(player, name, default)
     return value > 0 and value or default
 end
 
+-- when it ends by itself: so many minutes from now, or never
+local function limit(player)
+    local minutes = player:getCharVar('AUTOPLAY_MINUTES')
+    return minutes > 0 and GetSystemTime() + minutes * 60 or math.huge
+end
+
 -----------------------------------
 -- letting go
 -----------------------------------
 -- at once
 local function finish(player, d, why)
     drives[d.id] = nil
+    ended[d.id]  = os.clock()
     d.map:close()
     player:removeListener('AUTOPLAY')
     if d.told then
@@ -574,8 +585,10 @@ local function tick(player, d)
 
     if player:getZoneID() ~= d.zone then
         return finish(player, d, 'you left the area')
-    elseif player:isDead() then -- (also in the two seconds in which it gets up)
+    elseif player:getHP() <= 0 or player:getAnimation() == xi.animation.DEATH then -- (also in the two seconds in which it gets up)
         return lie(player, d)
+    elseif player:isDead() then -- (on its way over a zone line: the server calls that dead too. The new area ends it)
+        return
     elseif d.fell then
         rise(player, d, p)
     end
@@ -654,10 +667,10 @@ xi.autoplay.again = function(id)
     end
 end
 
-local function start(player)
+local function start(player, short)
     local id = player:getID()
     if drives[id] then
-        return say(player, 'It is on already.')
+        return say(player, drives[id].leaving and 'Still switching off, a moment.' or 'It is on already.')
     elseif
         player:isDead() or
         player:isInEvent() or
@@ -674,10 +687,10 @@ local function start(player)
         return say(player, 'There is no walking map for this area, so it does not work here.')
     end
 
-    local p, now, minutes = player:getPos(), os.clock(), setting(player, 'AUTOPLAY_MINUTES', MINUTES)
+    local p, now, minutes = player:getPos(), os.clock(), player:getCharVar('AUTOPLAY_MINUTES')
     drives[id] =
     {
-        id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = GetSystemTime() + minutes * 60,
+        id = id, zone = player:getZoneID(), map = map, camp = p, client = p, at = p, now = now, till = limit(player),
         range = RANGE, skip = {}, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
@@ -694,8 +707,11 @@ local function start(player)
     end)
 
     print(string.format('[autoplay] %s starts at %.1f %.1f %.1f in zone %d', player:getName(), p.x, p.y, p.z, player:getZoneID()))
-    say(player, 'On for %d minutes, this is the camp. !letgo gives you your keys back.', minutes)
-    say(player, 'It fights on with little health, rests between fights, and waits for a raise after a death.')
+    say(player, 'On %s, this is the camp. !letgo gives you your keys back.', minutes > 0 and string.format('for %d minutes', minutes) or 'until you end it')
+    if not short then
+        say(player, 'It fights on with little health, rests between fights, and waits for a raise after a death.')
+    end
+
     if player:getCharVar('GAMBITS_ON') ~= 1 then
         say(player, 'Your gambits are off, so it only swings its weapon. (!gambits on)')
     end
@@ -707,7 +723,9 @@ local function status(player)
     local what = 'Off.'
     if d then
         local does = 'waiting at the camp'
-        if d.fell then
+        if d.leaving then
+            does = 'switching off'
+        elseif d.fell then
             does = 'waiting for a raise'
         elseif mob then
             does = string.format('fighting %s', (mob:getName():gsub('_', ' ')))
@@ -715,21 +733,44 @@ local function status(player)
             does = 'resting'
         end
 
-        what = string.format('On for another %d minutes, %s.', math.ceil((d.till - GetSystemTime()) / 60), does)
+        local left = d.till < math.huge and string.format(' for another %d minutes', math.ceil((d.till - GetSystemTime()) / 60)) or ''
+        what = string.format('On%s, %s.', left, does)
     end
 
-    say(player, '%s Range %d, levels %d to %d, %d minutes. (!autoplay on | off | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
-        setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()), setting(player, 'AUTOPLAY_MINUTES', MINUTES))
+    local minutes = player:getCharVar('AUTOPLAY_MINUTES')
+
+    say(player, '%s Range %d, levels %d to %d, %s. (!autoplay on | off | toggle | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
+        setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()),
+        minutes > 0 and string.format('%d minutes', minutes) or 'no time limit')
 end
 
 local function stop(player)
     local d = drives[player:getID()]
     if not d then
         say(player, 'It is off already.')
+    elseif d.leaving then
+        say(player, 'Still switching off, a moment.')
     elseif d.told then
+        say(player, 'Switching off, a moment.')
         letGo(d, 'you asked for it')
     else
         finish(player, d, 'you asked for it')
+    end
+end
+
+-- one key for on and off. A key that is held down or pressed twice counts once
+local function toggle(player)
+    local id, now = player:getID(), os.clock()
+    local last    = pressed[id] or -math.huge
+    pressed[id]   = now
+    if now - last < KEY_SECS then
+        return
+    elseif drives[id] then
+        stop(player)
+    elseif now - (ended[id] or -math.huge) < KEY_SECS then -- (meant to switch it off, a moment too late)
+        say(player, 'It has just switched off. Press again to switch it on.')
+    else
+        start(player, true)
     end
 end
 
@@ -756,10 +797,16 @@ xi.module.registerCommand('autoplay',
             return start(player)
         elseif WORDS[word] == 'off' then
             return stop(player)
+        elseif WORDS[word] == 'toggle' then
+            return toggle(player)
         elseif word == 'range' and a and a >= 5 and a <= 40 then
             player:setCharVar('AUTOPLAY_RANGE', a)
-        elseif word == 'minutes' and a and a >= 1 and a <= 600 then
-            player:setCharVar('AUTOPLAY_MINUTES', a)
+        elseif word == 'minutes' and (first == 'off' or a and a >= 0 and a <= 600) then
+            player:setCharVar('AUTOPLAY_MINUTES', a or 0)
+            local d = drives[player:getID()]
+            if d then
+                d.till = limit(player)
+            end
         elseif word == 'levels' and a and b and a >= 1 and a <= b and b <= 99 then
             player:setCharVar('AUTOPLAY_LOW', a)
             player:setCharVar('AUTOPLAY_HIGH', b)
@@ -767,7 +814,7 @@ xi.module.registerCommand('autoplay',
             player:setCharVar('AUTOPLAY_LOW', 0)
             player:setCharVar('AUTOPLAY_HIGH', 0)
         elseif word ~= '' then
-            return say(player, '!autoplay on | off | range 5-40 | levels 3 8 | levels off | minutes 1-600')
+            return say(player, '!autoplay on | off | toggle | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit)')
         end
 
         status(player)

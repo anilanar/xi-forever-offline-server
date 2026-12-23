@@ -44,6 +44,7 @@ xi =
     zoneMisc   = { TREASURE = 0x100 },
     effectFlag = { INVISIBLE = 0x400 },
     effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252, LEAVEGAME = 74, WEAKNESS = 1 },
+    animation  = { DEATH = 3 },
     job        = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, PLD = 7, DRK = 8, SMN = 15, BLU = 16, SCH = 20, GEO = 21, RUN = 22 },
     squad      = {},
     settings   = { main = { RESTRICT_CONTENT = 1, ENABLE_ROTZ = 1, ENABLE_TOAU = 1, ENABLE_WOTG = 0, ENABLE_ABYSSEA = 0 }, map = { HEALING_TICK_DELAY = 10 } },
@@ -67,7 +68,7 @@ function E:getZone() return { getName = function() return W.zoneName end, getMob
 function E:getPos() return { x = self.p.x, y = self.p.y, z = self.p.z, rot = self.p.rot } end
 function E:isSpawned() return not self.gone end
 function E:isAlive() return self.hp > 0 end
-function E:isDead() return self.hp <= 0 end
+function E:isDead() return self.hp <= 0 or self.zoning == true or self.rising == true end
 function E:getHPP() return self.hp end
 function E:getHP() return self.hp end
 function E:getMP() return self.mp or 0 end
@@ -135,7 +136,7 @@ function E:getGender() return 0 end
 function E:getSize() return 1 end
 function E:getVisibleGMLevel() return 0 end
 function E:getWallhack() return false end
-function E:getAnimation() return self.hp <= 0 and 3 or self.type == 1 and W.effects[33] and 33 or self.target and 1 or 0 end
+function E:getAnimation() return (self.hp <= 0 or self.rising) and 3 or self.type == 1 and W.effects[33] and 33 or self.target and 1 or 0 end
 function E:getNewPlayer() return false end
 function E:getMentor() return false end
 function E:getCostume() return 0 end
@@ -265,9 +266,9 @@ local OPEN = { '..........', '..........', '..........', '..........', '........
 do
     local other = world(OPEN, 4, 4)
     other.id, other.name = 3, 'Stranger'
-    for _, line in ipairs({ 'on', 'off', '', 'range 10' }) do send('autoplay', line) end
+    for _, line in ipairs({ 'on', 'off', 'toggle', '', 'range 10' }) do send('autoplay', line) end
     send('letgo')
-    check(#W.said == 5 and saw('Not switched on for this character') and not drives[3] and not other.listener and not W.vars.AUTOPLAY_RANGE, 'a stranger is refused, every command')
+    check(#W.said == 6 and saw('Not switched on for this character') and not drives[3] and not other.listener and not W.vars.AUTOPLAY_RANGE, 'a stranger is refused, every command')
     for _, wrong in ipairs({ { 1, 'Xctltest' }, { 2, 'Owl' }, { 3, 'Owl' }, { 1, 'owl' } }) do
         other.id, other.name = wrong[1], wrong[2]
         send('autoplay', 'on')
@@ -293,10 +294,15 @@ do
     world(OPEN, 4, 4)
     send('autoplay', 'levels 3 8'); send('autoplay', 'range 30'); send('autoplay', 'minutes 1')
     check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_HIGH == 8 and W.vars.AUTOPLAY_RANGE == 30 and saw('Range 30, levels 3 to 8, 1 minutes'), 'settings')
-    for _, line in ipairs({ 'levels 8 3', 'range 999', 'range', 'minutes 0', 'dance' }) do send('autoplay', line) end
-    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_RANGE == 30 and saw('levels off'), 'wrong settings change nothing')
+    for _, line in ipairs({ 'levels 8 3', 'range 999', 'range', 'minutes', 'minutes 601', 'minutes x', 'dance' }) do send('autoplay', line) end
+    check(W.vars.AUTOPLAY_LOW == 3 and W.vars.AUTOPLAY_RANGE == 30 and W.vars.AUTOPLAY_MINUTES == 1 and saw('minutes 0-600'), 'wrong settings change nothing')
     send('autoplay', 'levels off')
     check(saw('levels 1 to 10'), 'levels off')
+    for _, word in ipairs({ 'off', '0' }) do
+        W.vars.AUTOPLAY_MINUTES, W.said = 5, {}
+        send('autoplay', 'minutes ' .. word)
+        check(W.vars.AUTOPLAY_MINUTES == 0 and saw('no time limit'), 'minutes ' .. word)
+    end
     W.zoneName = 'Nowhere'
     send('autoplay', 'on')
     check(not drives[2] and saw('no walking map'), 'no map, no start')
@@ -317,7 +323,7 @@ do
     monster(6, 4, 'Notorious').nm = true
     monster(9, 8)
     send('autoplay', 'on')
-    check(drives[2] and saw('On for 120 minutes'), 'on')
+    check(drives[2] and saw('On until you end it') and not saw('minutes'), 'on, without a time limit')
     run(4)
     check(W.mode == true, 'the client is told that the server moves it')
     check(run(40, function() return mob.hp <= 0 end), 'it goes to the monster and kills it')
@@ -708,7 +714,10 @@ do
     check(drives[2] and #W.course == sent and not W.mode and player.hp == 0, 'for minutes, and tells the client nothing')
     -- raised, with a tenth of its health
     local mob = monster(4, 4)
-    player.hp, W.effects[1], W.changed = 10, true, true
+    player.hp, W.effects[1], W.changed, player.rising = 10, true, true, true
+    run(5)
+    check(drives[2].fell and not W.mode, 'it waits until it has got up')
+    player.rising, W.changed = nil, true
     check(run(20, function() return W.mode end), 'raised: the server moves it again')
     check(run(150, function() return far(player.p, camp) < 0.4 end), 'it walks back to the camp, around the wall')
     check(run(30, function() return W.effects[33] end), 'and rests')
@@ -733,6 +742,7 @@ do
     check(run(3, function() return not drives[2] end) and not player.listener, 'letgo while it lies there')
 
     player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_MINUTES = 120
     send('autoplay', 'on')
     run(4)
     fall(player, 4, 4)
@@ -792,13 +802,56 @@ local function begun(range)
 end
 do
     local player
+    -- (seen with Owl: for the server somebody on the way over a zone line is as good as dead)
+    player = begun()
+    W.said = {}
+    player.zoning = true
+    run(5)
+    check(drives[2] and not drives[2].fell and #W.said == 0, 'over a zone line: that is no fall')
+    player.zoning = nil
+    run(5)
+    check(drives[2] and W.mode, 'the server refused the zone line: it goes on')
+    player.zoning = true
+    run(2)
+    overrides['xi.player.onGameIn'](player, false, true)
+    check(not drives[2] and saw('you changed the area') and not saw('You fell'), 'and the area change ends it')
+
     player = begun()
     overrides['xi.player.onGameIn'](player, false, true)
     check(not drives[2] and not player.listener and saw('you changed the area'), 'another area')
 
     begun()
+    clock = clock + 100000
+    run(20)
+    check(drives[2] and W.mode, 'no time limit when none is set')
+    W.said = {}
+    send('autoplay', '')
+    check(saw('On, waiting at the camp') and saw('no time limit'), 'and it says so')
+    -- set while it runs: from now on
+    W.said = {}
+    send('autoplay', 'minutes 10')
+    check(saw('On for another 10 minutes, '), 'a limit set while it runs counts from then')
+    clock = clock + 590
+    run(5)
+    check(drives[2] and not drives[2].leaving, 'not before')
+    send('autoplay', 'minutes 1')
+    clock = clock + 50
+    run(5)
+    check(drives[2] and not drives[2].leaving, 'a new one counts from then again')
+    send('autoplay', 'range 7')
+    clock = clock + 10
+    check(run(6, function() return not drives[2] end) and saw('the time is up'), 'the time limit, another setting does not move it')
+
+    world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_MINUTES = 30
+    send('autoplay', 'on')
+    run(4)
+    check(saw('On for 30 minutes'), 'a limit from before')
+    send('autoplay', 'minutes off')
     clock = clock + 7200
-    check(run(6, function() return not drives[2] end) and saw('the time is up'), 'the time limit')
+    run(10)
+    check(drives[2] and not drives[2].leaving, 'and it can be taken away while it runs')
+    send('letgo'); run(15)
 
     begun()
     xi.autoplay.tick, W.keep = function() error('100% broken') end, xi.autoplay.tick
@@ -815,6 +868,63 @@ do
     send('autoplay', 'off')
     while drives[2] do last = player.p.x; tick() end
     check(math.abs(player.p.x - last) < 0.1 and W.mode == false, 'it stands when it lets go')
+
+    -- one key for on and off
+    local function press()
+        W.said = {}
+        send('autoplay', 'toggle')
+        return #W.said
+    end
+    player = world(OPEN, 3, 4)
+    W.vars.AUTOPLAY_RANGE = 40
+    clock = clock + 5
+    check(press() == 1 and drives[2] and saw('On until you end it'), 'the key: on, one line')
+    for i = 1, 20 do -- (held down for 8 seconds)
+        tick()
+        check(press() == 0 and drives[2] and not drives[2].leaving, 'the key repeats: nothing happens')
+    end
+    monster(8, 4).tough = true
+    run(8)
+    check(far(player.p, F.at(3, 4)) > 2 and press() == 1 and drives[2].leaving and saw('Switching off'), 'the key again, on the run: one line at once')
+    check(press() == 0 and drives[2], 'pressed twice quickly')
+    -- impatient, while it still lets go
+    drives[2].leaveBy, W.deaf = clock + 60, true
+    drives[2].stopped, drives[2].at = true, { x = player.p.x + 3, y = 0, z = player.p.z, rot = 0 }
+    run(5)
+    local old = drives[2]
+    check(press() == 1 and drives[2] == old and saw('Still switching off'), 'pressed while it lets go: it says so')
+    W.said = {}
+    send('autoplay', 'on')
+    check(drives[2] == old and saw('Still switching off'), 'nor does on begin again in between')
+    W.said = {}
+    send('autoplay', '')
+    check(saw('switching off'), 'the status says it too')
+    W.deaf, old.at = nil, player:getPos()
+    W.said = {}
+    check(run(5, function() return not drives[2] end) and saw('You have your keys back'), 'and the off line comes')
+    run(3)
+    check(press() == 1 and not drives[2] and saw('just switched off'), 'pressed a moment too late: it stays off')
+    run(5)
+    check(press() == 1 and drives[2] and saw('On until you end it'), 'later the key switches it on again')
+    run(5)
+    player.hp, W.changed = 0, true
+    run(3)
+    check(press() == 1 and saw('Switching off') and run(3, function() return not drives[2] end), 'the key ends it after a death too')
+    run(5)
+    check(press() == 1 and not drives[2] and saw('Not now'), 'and does not start it for a dead one')
+    -- it ended by itself just before the key was pressed
+    player = begun()
+    clock = clock + 5
+    drives[2].till = 0
+    run(6, function() return not drives[2] end)
+    check(press() == 1 and not drives[2] and saw('just switched off'), 'it had ended by itself: the key does not start it by mistake')
+    W.said = {}
+    send('autoplay', 'on')
+    check(drives[2] and saw('On until you end it'), 'the word on does')
+    W.said = {}
+    send('letgo')
+    check(#W.said == 1, 'letgo answers with one line at once')
+    run(15)
 
     -- the client hears nothing any more
     player = begun(40)
