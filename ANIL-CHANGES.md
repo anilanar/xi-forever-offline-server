@@ -139,6 +139,12 @@ Bot coach (2026-12-13)
   as the bot's party role (`SQUAD_PROLE_<bot id>` / `SQUAD_ROLE`) so TANK and IN_ROLE_* mean the right bot. Roles only
   change after a join, death, near wipe, zone change or an ask; `!coach role <Name> <role>` pins one.
 
+Squad camp: pulls wait for Provoke (2026-12-23, coordinator issue 241)
+- `late/zz_provoke_wait.lua` (new), `!provokewait on | off | 0-29`, off by default, kept per character (`PROVOKE_WAIT`,
+  `PROVOKE_WAIT_SECS`): the puller holds the next pull, early ones too, until the tank's Provoke is ready or has so many
+  seconds left (10). Wraps `SQUAD_CAMPX.ready` of `squad.lua` and overrides `provoke.onUseAbility` to count the seconds from the
+  use. No tank with Provoke at the camp, or 45 seconds of waiting: pulls go on. Test: `tests/test_provoke_wait.lua`.
+
 Squad camp: casters (2026-12-23, coordinator issue 241)
 - `late/zz_caster_camp.lua` (new) wraps `xi.bots.casterTurn` and `xi.bots.casterSpot` of `bots.lua` for squad mates that are
   characters (New), only while a squad camp is on. A caster with a monster on it walks to the camp spot (or to the tank within
