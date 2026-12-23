@@ -116,9 +116,9 @@ function E:printToPlayer(text)
 end
 function E:addListener(event, name, func) assert(event == 'TICK' and name == 'AUTOPLAY'); self.listener = func end
 function E:removeListener(name) assert(name == 'AUTOPLAY'); self.listener = nil end
-function E:getCurrentAction() return W.casting and 30 or 1 end
-function E:hasPreventActionEffect() return W.asleep == true end
-function E:hasStatusEffect(id) return W.effects[id] == true end
+function E:getCurrentAction() if self.type == 4 then return self.casting and 30 or 1 end return W.casting and 30 or 1 end
+function E:hasPreventActionEffect() if self.type == 4 then return self.asleep == true end return W.asleep == true end
+function E:hasStatusEffect(id) if self.type == 4 then return id == 11 and self.bound == true end return W.effects[id] == true end
 function E:delStatusEffect(id)
     if id == 33 and W.effects[33] then W.stood = clock end
     W.effects[id], W.changed = nil, true
@@ -1364,6 +1364,126 @@ do -- the log says why he goes home
     send('autoplay', 'on')
     run(200)
     check(lines('Xctltest goes home: Goblin_Smithy ' .. mob.id .. ' is 42 yalms') == 1 and lines('yalms from the camp') == 1, 'the same for one he never had, lines: ' .. lines('yalms from'))
+    done()
+end
+
+-----------------------------------
+-- the tank walks a monster that is on it to the camp spot (xi.bots.campTankTurn in lua/bots.lua does it for a bot)
+-----------------------------------
+local function tankCamp(row, fight, dx)
+    local player, mate, c = atCamp(OPEN, 3, row or 4, fight, dx or 14)
+    W.vars.SQUAD_PROLE_ME = 1
+    return player, mate, c
+end
+-- how often he turns around in so many ticks
+local function turns(ticks)
+    local n, way, from = 0, 0, W.player.p.x
+    run(ticks, function()
+        local by = W.player.p.x - from
+        if math.abs(by) > 1.5 then
+            local now = by > 0 and 1 or -1
+            if way ~= 0 and now ~= way then n = n + 1 end
+            way, from = now, W.player.p.x
+        end
+    end)
+    return n
+end
+
+for _, role in ipairs({ 1, 17, 0, 2, 18, 'no camp' }) do -- (17: tank and more, as the menu stores it. 18: other roles)
+    local player, mate, c = tankCamp()
+    local tank            = role == 1 or role == 17
+    W.vars.SQUAD_PROLE_ME = role == 'no camp' and 1 or role
+    if role == 'no camp' then xi.squad.campInfo = nil end
+    local mob             = on(mate, 1)
+    mob.chases            = nil
+    send('autoplay', 'on')
+    check(run(30, function() return (mob.hits or 0) > 3 end) and far(player.p, c) > 8, 'on a mate it is fought where it is')
+    run(10)
+    check(far(player.p, c) > 8, 'and as long as it is on the mate')
+    mob.target = player
+    run(12)
+    if tank then
+        check(far(player.p, c) < 2 and far(mob.p, c) < 4.5, string.format('on him it comes to the camp: he %.1f, it %.1f yalms from it', far(player.p, c), far(mob.p, c)))
+        mob.hits = 0
+        check(turns(40) == 0 and mob.hits > 35, 'and is fought there, he stands: ' .. mob.hits)
+    else
+        check(far(player.p, c) > 8, 'nothing of that with role ' .. tostring(role))
+    end
+    done()
+end
+
+do -- one that does not come, and one that cannot
+    local player, _, c = tankCamp()
+    local mob          = on(player, 12)
+    send('autoplay', 'on')
+    run(60)
+    mob.hits = 0
+    check(turns(300) == 0 and mob.hits > 280, 'one that does not come is fought where it stands: ' .. mob.hits)
+    mob.p.x, mob.chases = mob.p.x + 5, nil
+    check(run(60, function() return far(mob.p, c) < 4.5 end), 'when it moves on its own he tries again')
+    done()
+
+    for _, what in ipairs({ 'casting', 'asleep', 'bound' }) do
+        player, _, c = tankCamp()
+        mob          = on(player, 12)
+        mob[what]    = true
+        send('autoplay', 'on')
+        run(25)
+        mob.hits = 0
+        check(turns(60) == 0 and mob.hits > 55, what .. ': he stays with it, hits: ' .. mob.hits)
+        done()
+    end
+end
+
+do -- it falls asleep on the way, and wakes up
+    local player, _, c = tankCamp()
+    local mob          = on(player, 14)
+    send('autoplay', 'on')
+    run(8)
+    mob.asleep = true
+    run(40)
+    check(far(player.p, mob.p) < 3.5, 'asleep on the way: he goes to it')
+    mob.asleep, mob.chases = false, nil
+    check(run(40, function() return far(mob.p, c) < 4.5 end), 'and walks on with it when it is awake')
+    done()
+end
+
+do -- the numbers of the bots (one is missing: his own)
+    xi.bots = { CAMP_TANK = { DEAD_ZONE = 9, IN = 2.5, THERE = 1.5, GIVE_UP = 15, RETRY = 10 } }
+    local player, mate, c = tankCamp(4, 20, 8)
+    local mob             = on(player, 8)
+    mob.chases            = false
+    send('autoplay', 'on')
+    run(15)
+    mob.hits, mob.chases = 0, nil
+    run(30)
+    check(mob.hits > 25 and far(player.p, c) > 3, 'the distances are read from xi.bots.CAMP_TANK')
+    xi.bots = nil
+    done()
+end
+
+do -- a camp spot that he cannot get to
+    local player, _, c = tankCamp()
+    EXITS[100]         = { { 'zt00', 32, 0, -32, 0, 2, 6, 64 } }
+    c.x                = 40
+    local mob          = on(player, 3)
+    mob.chases         = nil
+    send('autoplay', 'on')
+    run(100)
+    check(not W.zoned and mob.hits > 60, 'the camp spot past a zone line: he fights on this side, hits: ' .. tostring(mob.hits))
+    done()
+end
+
+do -- a cast under way is not broken off
+    local player, mate = tankCamp()
+    local mob          = on(mate, 1)
+    send('autoplay', 'on')
+    run(30)
+    mob.target, W.casting = player, true
+    local at = player:getPos()
+    run(6)
+    check(far(player.p, at) < 0.3, 'first the cast, then the walk')
+    W.casting = false
     done()
 end
 
