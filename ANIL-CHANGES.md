@@ -1,8 +1,36 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.5.6** (commit `5f8c61e`, the version the launcher installed; merged 2026-12-22)
+This branch is upstream XI: Forever Offline server **v0.5.8** (commit `60122eb9f5`, the version the launcher installed; merged 2026-12-26)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## v0.5.8 merge (2026-12-26): one conflict (`bots_craft.lua`), one fix of our own (`zz_caster_camp.lua`)
+
+Upstream v0.5.8 (`60122eb9f5`) merged; v0.5.7 (`769ab0ed`) is part of it and was never merged by itself. The launcher
+overwrote the same 17 files on the PC as before; they were copied back from this branch (old PC copies in
+`backups\server-update-v0.5.8`) and unslot was run again (Valkurm Dunes: 8 freed, 50 kept).
+
+- Conflict in `bots_craft.lua`: upstream's new launcher page for the bots' auction house (`bots_economy.lua`,
+  `main.BOT_AH_*`, `BOT_*_RATE`) met our crafting by profit and our supply and demand prices.
+  - Buying craft materials (`buyMaterials`) stays ours: real listings first, then an NPC shop, nothing made up. So "buy only
+    what is for sale" always holds there, and switching off "shop at the auction house" or changing what bots will pay
+    does not touch it. Those settings do work for gear and for the bargains of a market visit.
+  - How often bots visit and buy and how many listings they put up follow the launcher. Our "no caps" with the simulator off
+    stays, except that a listing rate of 0 stops listings. The asking rate works with the simulator on; with it off our prices
+    (`bots_pricing.lua`) decide. All settings at 1 (as on the PC): as before.
+- `xi.bots.casterSpot` has a new last argument: a caster that stands at the right range but does not see the monster (a pillar)
+  looks for a place that does. `late/zz_caster_camp.lua` did not hand it on; now it does, only takes places with a line of
+  sight then, and never brings a caster in from outside the circle to a place without one (it walked to and fro).
+- Our other wraps still fit: `campTarget` differs only in how it looks up a monster by its number (`xi.bots.mobByTargid`),
+  `campTankTurn`, `CAMP_TANK`, `CASTER`, `SQUAD_CAMPX.ready` and `provoke.lua` are unchanged, and so are the two packets
+  auto-play sends (`char_status.cpp`, `char_update.cpp`).
+- New in upstream's squads: away from a camp, mates without a target take the monster most of the party fights, before the
+  nearest. With alliance plans they also leave their monster for yours when you engage another one. At a squad camp the
+  choice is as before, and so is auto-play's.
+- A rule that names a weapon skill now finds it even when it is not on the preferred list.
+- New monsters "WotG-era NMs in older areas" (`custom/data/wotg_nms`) are off unless the launcher's Rules > Expansions
+  switch is on. Zone mob data did not change, so `addons/trackid/data` and `bots_nm_data.lua` were not regenerated.
+- Rule Sets: `squad_rulesets.lua` did not change upstream and `squad_rulesets_data.lua` is untouched.
 
 ## v0.5.6 merge (2026-12-22): no conflicts, all of Anil's changes kept
 
@@ -207,7 +235,7 @@ GitHub no longer loads the scripts in a real server for such a change, so our ow
 
 ## After an upstream server update
 
-1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5 and v0.5.6, listed above).
+1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, v0.5.6 and v0.5.8, listed above).
 2. Bring this branch up to date with upstream:
    ```
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
