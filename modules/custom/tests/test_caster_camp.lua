@@ -74,6 +74,10 @@ function E:hasPreventActionEffect() return self.asleep == true end
 function E:hasStatusEffect(id) return id == 11 and self.bound == true end
 function E:getHitboxSize() return 1 end
 function E:playsBySquadRules() return true end
+-- what is in the way of the eyes (W.sees, only where a test sets it), as zone:lineOfSight since server v0.5.8
+function E:getZone()
+    return W.sees and { lineOfSight = function(_, from, to) return W.sees(from, to) end } or nil
+end
 function E:getNotorietyList()
     local list = {}
     for _, mob in ipairs(W.mobs) do if mob.alive and mob.target then list[#list + 1] = mob end end
@@ -269,6 +273,54 @@ do
     W.orders = 0
     run(60)
     check(far(blm.p, mob.p) >= 8 and W.orders == 0, 'no place inside: outside, and it stands, orders: ' .. W.orders)
+end
+
+do -- a pillar between the caster and the monster (the server's casterSpot looks for a clear place since v0.5.8)
+    -- is the pillar, a circle at x, z, on the line between the two?
+    local function pillar(x, z, size)
+        return function(from, to)
+            local dx, dz = to.x - from.x, to.z - from.z
+            local along  = math.max(0, math.min(1, ((x - from.x) * dx + (z - from.z) * dz) / math.max(0.01, dx * dx + dz * dz)))
+            return far({ x = from.x + dx * along, z = from.z + dz * along }, { x = x, z = z }) > size
+        end
+    end
+
+    -- at a camp
+    local you, mob = world(10)
+    mob.still      = true
+    W.sees         = pillar(2, 0, 2)
+    local blm      = mate(2, 4, -5, 0)
+    run(12)
+    check(W.sees(blm.p, mob.p) and far(blm.p, you.camp) <= 20, string.format('at a camp: from behind a pillar to a place that sees the monster, %.1f yalms from the camp', far(blm.p, you.camp)))
+    check(W.orders == 1, 'in one walk, orders: ' .. W.orders)
+    W.orders = 0
+    run(60)
+    check(W.orders == 0, 'and there it stands, orders: ' .. W.orders)
+    -- without a camp, where this file must not be in the way
+    you, mob  = world(10)
+    you.camp  = nil
+    mob.still = true
+    W.sees    = pillar(2, 0, 2)
+    blm       = mate(2, 4, -5, 0)
+    run(12)
+    check(W.sees(blm.p, mob.p) and W.orders == 1, 'without a camp too, in one walk, orders: ' .. W.orders)
+    -- the only places inside the circle do not see it: outside, and no walking to and fro
+    you, mob       = world(16)
+    mob.still      = true
+    W.sees         = function(from) return from.x > 21 end
+    blm            = mate(2, 4, 30, 0)
+    run(12)
+    check(W.sees(blm.p, mob.p), 'it does not come in to a place without sight')
+    W.orders = 0
+    run(60)
+    check(W.orders == 0, 'and stands, orders: ' .. W.orders)
+    -- nowhere to see it from: it stays where it is
+    you, mob  = world(10)
+    mob.still = true
+    W.sees    = function() return false end
+    blm       = mate(2, 4, -5, 0)
+    run(30)
+    check(blm.p.x == -5 and W.orders == 0, 'no place sees it: it stays, as released')
 end
 
 do -- the fight does not wander off: the hate goes round for ten minutes

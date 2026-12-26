@@ -7,7 +7,8 @@
 --   * a monster comes for a caster: it walks to the camp spot, or to the tank when that one stands near it, and the monster comes
 --     along. There it stands and casts, and it stays for a few seconds after the monster has left it.
 --   * its place in a fight: of the places that are far enough from the monster, the one nearest to the camp spot, and one within
---     the engage distance of the camp when there is one.
+--     the engage distance of the camp when there is one. When it cannot see the monster from where it stands (a pillar; the server
+--     asks since v0.5.8), only places that see it count, and it never comes in from outside to a place that does not.
 -- Nothing changes without a camp, for a player with plans (alliance_stand.lua places those), for invited bot players and for the
 -- world's bots. Only for squad mates that are characters (New), the map server places the Classic ones itself.
 -- Lives in modules/custom/late so server updates keep it. Delete this file (and restart) to undo it.
@@ -177,8 +178,18 @@ local function carries(bot, st, target, camp, player)
     return true
 end
 
--- the places around the monster (as casterSpot finds them), best first
-local function places(sp, target, fp, me, camp)
+-- the zone to ask for a line of sight, as casterTurn does. nil: an older server, or not one of the squad's characters
+local function sightOf(bot)
+    if type(bot.playsBySquadRules) ~= 'function' or not bot:playsBySquadRules() or type(bot.getZone) ~= 'function' then
+        return nil
+    end
+
+    local zone = bot:getZone()
+    return zone and type(zone.lineOfSight) == 'function' and zone or nil
+end
+
+-- the places around the monster (as casterSpot finds them), best first. sight (optional): the zone, for only those that see it
+local function places(sp, target, fp, me, camp, sight)
     local C        = xi.bots.CASTER
     local furthest = rawget(_G, 'GetFurthestValidPosition')
     if type(furthest) ~= 'function' then
@@ -211,7 +222,10 @@ local function places(sp, target, fp, me, camp)
             away  = dist(p, camp),
         }
         spot.inside = spot.away <= fight
-        if sp.skip[spot.key] then
+        if
+            sp.skip[spot.key] or
+            sight and (spot.reach < sp.low or not sight:lineOfSight(p, fp))
+        then
             return nil
         end
 
@@ -290,7 +304,7 @@ local function comeIn(bot, st, target, camp)
 
     st.casterMoveAt = now + xi.bots.CASTER.every
     local fp        = target:getPos()
-    local spots     = places(sp, target, fp, me, camp)
+    local spots     = places(sp, target, fp, me, camp, sightOf(bot))
     if spots[1] and spots[1].rank <= 2 then
         goTo(bot, sp, fp, me, { spots[1] })
     end
@@ -344,11 +358,12 @@ then
         end
     end
 
-    -- (with center, a place of its own rules in one boss fight: as released)
-    xi.bots.casterSpotAtCamp = function(bot, sp, target, fp, me, center)
-        local spots = current and not center and try(places, sp, target, fp, me, current) or {}
+    -- (with center, a place of its own rules in one boss fight: as released. blocked: the zone, when it does not see the monster
+    -- from where it stands)
+    xi.bots.casterSpotAtCamp = function(bot, sp, target, fp, me, center, blocked)
+        local spots = current and not center and try(places, sp, target, fp, me, current, blocked) or {}
         if #spots == 0 then
-            return firstSpot(bot, sp, target, fp, me, center)
+            return firstSpot(bot, sp, target, fp, me, center, blocked)
         end
 
         return goTo(bot, sp, fp, me, spots)
