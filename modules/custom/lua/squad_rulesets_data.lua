@@ -3044,13 +3044,13 @@ return {
                     conds = { {
                         [1] = "IN_ROLE_TANK",
                         of = "ENEMY_TARGET",
-                    }, { "NOT_SC_AVAILABLE" }, { "HPP_LT", 85 }, {
+                    }, { "NOT_SC_AVAILABLE" }, { "HATE_LT", 70 }, {
                         [1] = "MPP_GTE",
-                        [2] = 40,
+                        [2] = 30,
                         of = "SELF",
                     } },
                     action = { "nuke" },
-                    retry = 10,
+                    retry = 5,
                 },
                 {
                     id = "r6",
