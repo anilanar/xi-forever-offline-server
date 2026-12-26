@@ -158,6 +158,9 @@ public:
     auto getObjType() const -> uint8;
 
     auto isPC() const -> bool;
+    auto isClientVersionBefore(const std::string& version, sol::optional<bool> inclusive) const -> bool;
+    auto isClientVersion(const std::string& version) const -> bool;
+    auto isClientVersionAfter(const std::string& version, sol::optional<bool> inclusive) const -> bool;
     auto isNPC() const -> bool;
     auto isMob() const -> bool;
     auto isPet() const -> bool;

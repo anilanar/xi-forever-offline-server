@@ -149,11 +149,23 @@ namespace
 constexpr uint32 BotAccBase     = 21000000;
 constexpr uint32 BotCharBase    = 16000000;
 constexpr uint32 BotCharEnd     = 0x01000000;
-float            g_runYalmsPerSec = 4.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)
+float            g_runYalmsPerSec = 5.0f;  // a player running at normal speed (BotSetRunSpeed; measured against yours by bots.lua)
 constexpr auto   StepInterval   = std::chrono::milliseconds(200);
 // How often a walking bot sends its position. The zone's own logic tick is 400 ms, far too coarse for a player
 // character (a real client sends about ten position packets a second): at that rate a bot jumps 1.6 yalms at a time.
 constexpr auto   MoveInterval   = std::chrono::milliseconds(100);
+// The scheduler never replays missed movement ticks, so the time a late tick could not walk is kept as debt and walked
+// over the next updates. (With a 0.2 s cap that time was lost and bots ran at 3.1 to 3.8 yalms/s instead of 4; walked
+// in one go, a bot moved up to 2 yalms in one update after a stall: a visible hop.)
+constexpr float TickSeconds = std::chrono::duration<float>(MoveInterval).count();
+// One update walks at most this many intervals of time, so a bot catching up moves at most 1.5 times its usual step.
+constexpr float CatchUpFactor = 1.5f;
+// At most this much debt is kept, so a long stall never leaves a bot hurrying for long.
+constexpr float MaxDebtSeconds = 1.0f;
+// One ground-checked step at most this long, so a longer step (mounted, or catching up) still follows walls and slopes.
+constexpr float MaxSubStepYalms = 0.5f;
+// Counts movement ticks, so a bot's debt is kept only while it walks on consecutive ticks.
+uint64 g_moveTick = 0;
 
 struct Bot
 {
@@ -169,6 +181,11 @@ struct Bot
     // walking
     std::vector<position_t>     path;
     size_t                      pathIdx   = 0;
+    // catching up after late movement ticks (stepMovement)
+    float                       moveDebt  = 0.0f; // seconds of walking that late ticks could not walk yet
+    uint64                      moveTick  = 0;    // the movement tick it last walked on and kept walking after
+    xi::ZoneId                  moveZone{};
+    position_t                  movePos{};        // where that tick left it
     // following an entity
     uint32                      followId  = 0;
     uint16                      followTarg = 0;
@@ -1508,22 +1525,53 @@ void stepMovement(Bot* b, float dt)
 
         return static_cast<float>(PChar->GetSpeed());
     }();
-    float      budget = g_runYalmsPerSec * (paceUnits / 50.0f) * std::min(dt, 0.2f);
-    position_t pos    = PChar->loc.p;
-    uint8      rot    = pos.rotation;
+    // Debt is kept only while the bot walks on from where its last tick left it, on consecutive ticks: it is dropped
+    // when it stopped (arrived, cast, rested, died, speed 0) or was placed elsewhere (Lua, a teleport, a zone change).
+    const bool continuing = b->moveTick != 0 && b->moveTick + 1 == g_moveTick && b->moveZone == PChar->getZone() &&
+                            distance(PChar->loc.p, b->movePos) <= 0.05f;
+    // the walking time owed: one interval when it sets off, else this tick's time and what earlier ticks could not walk
+    const float owed = [&]
+    {
+        if (!continuing)
+        {
+            return std::min(dt, TickSeconds);
+        }
+
+        return b->moveDebt + dt;
+    }();
+    // One update walks at most CatchUpFactor intervals; the rest waits for the next ones. (A cap per update, not per
+    // second: under load the timer runs in bunches, a long gap then short ones, and a cap scaled by each gap fell behind.)
+    const float stepSeconds = std::min(owed, TickSeconds * CatchUpFactor);
+    float       budget      = g_runYalmsPerSec * (paceUnits / 50.0f) * stepSeconds;
+    position_t  pos         = PChar->loc.p;
+    uint8       rot         = pos.rotation;
     while (budget > 0 && b->pathIdx < b->path.size())
     {
         const position_t& next = b->path[b->pathIdx];
-        const float       d    = distance(pos, next);
-        rot                    = rotationTowards(pos, next);
+        // measured flat: the ground check sets the height, so a waypoint a little above or below the ground counts as
+        // reached (in 3D a short step never got closer than that height, and the bot stood still with its path left)
+        const float       d    = distance(pos, next, true);
+        if (d > 0.05f)
+        {
+            // (straight above or below, the direction is undefined: keep the facing it had)
+            rot = rotationTowards(pos, next);
+        }
+
         position_t wanted = pos;
-        const float step = std::min(d, budget);
+        const float step = std::min({ d, budget, MaxSubStepYalms });
         if (d > 0.001f)
         {
             const float f = step / d;
             wanted.x += (next.x - pos.x) * f;
             wanted.y += (next.y - pos.y) * f;
             wanted.z += (next.z - pos.z) * f;
+        }
+        else
+        {
+            // straight above or below it: step onto it, the ground check sets the height
+            wanted.x = next.x;
+            wanted.y = next.y;
+            wanted.z = next.z;
         }
         position_t checked = pos;
         auto* nav = PChar->loc.zone->navMesh();
@@ -1571,13 +1619,30 @@ void stepMovement(Bot* b, float dt)
         }
     }
 
-    if (distance(PChar->loc.p, pos) > 0.001f)
+    const bool moved = distance(PChar->loc.p, pos) > 0.001f;
+    if (moved)
     {
-        sendPosition(b, pos, rot, true, std::min(dt, 0.2f));
+        sendPosition(b, pos, rot, true, stepSeconds);
     }
     if (b->pathIdx >= b->path.size())
     {
         b->path.clear();
+    }
+
+    // (review) the debt is kept only when the server took the step: a refused position (charmed, disappearing, a
+    // placement pending) leaves loc.p where it was, and a standing bot must not run up debt
+    const bool taken = moved && distance(PChar->loc.p, pos) <= 0.001f;
+    if (taken && !b->path.empty())
+    {
+        b->moveDebt = std::min(owed - stepSeconds, MaxDebtSeconds);
+        b->moveTick = g_moveTick;
+        b->moveZone = PChar->getZone();
+        b->movePos  = PChar->loc.p;
+    }
+    else
+    {
+        b->moveDebt = 0.0f;
+        b->moveTick = 0;
     }
 }
 
@@ -1587,8 +1652,9 @@ void stepWalkingBots()
 {
     static timer::time_point last = timer::now();
     const auto               now  = timer::now();
-    const float              dt   = std::min(0.5f, std::chrono::duration<float>(now - last).count());
+    const float              dt   = std::min(TickSeconds * CatchUpFactor + MaxDebtSeconds, std::chrono::duration<float>(now - last).count());
     last                          = now;
+    ++g_moveTick;
 
     {
     for (auto& [id, b] : g_bots)
@@ -2863,6 +2929,66 @@ class BotsModule : public CPPModule
                            {
                                auto taken = db::preparedStmt("SELECT charid FROM chars WHERE charname = ? AND accid <> 0 LIMIT 1", name);
                                return !taken || taken->rowsCount() > 0;
+                           });
+
+        // (2026-12-23, Discord Blastinrails "Squad Names some gain +a") is another player's squad mate's character left behind
+        // for good? Asked of the tables themselves, because Lua cannot tell: a character deleted in the game keeps its row
+        // AND its own name (view_session.cpp only sets accid 0), so the proof by name (_<charid>, Del<charid><name>) never
+        // saw it; and GetSquad reads as empty for "no cards" and for a failed query alike, so a deleted card of a player
+        // with no other cards could not be told from a table that was away. A character that travels keeps an account
+        // (the away account) and its cards, so it is never taken for one of these.
+        // -> 1 its owner was deleted (accid 0) or has no row, 2 its owner lives and has no such squad card (mateId 0: not
+        // asked), 0 neither, or a table could not be asked (then nothing is concluded)
+        ::lua.set_function("BotLeftBehind",
+                           [](uint32 ownerId, uint32 mateId) -> int32
+                           {
+                               auto owner = db::preparedStmt("SELECT accid FROM chars WHERE charid = ? LIMIT 1", ownerId);
+                               if (!owner)
+                               {
+                                   return 0;
+                               }
+
+                               if (!owner->next() || owner->get<uint32>("accid") == 0)
+                               {
+                                   return 1;
+                               }
+
+                               if (mateId == 0)
+                               {
+                                   return 0;
+                               }
+
+                               auto card = db::preparedStmt("SELECT id FROM squad_mate WHERE id = ? AND charid = ? LIMIT 1", mateId, ownerId);
+                               return (card && card->rowsCount() == 0) ? 2 : 0;
+                           });
+
+        // (2026-12-24, Discord Shadow73: "Squads body size always at small") a squad mate's character takes the body size
+        // picked for it in the squad menu. A character is drawn at the size of its own look (char_look.size: 0 small,
+        // 1 medium, 2 large), and every bot character is made small (insertBotCharacter), so the choice was never seen on
+        // a New squadmate. Written to the table, which a log in reads, and to the character when it is in the game (the
+        // game draws a character's size when it appears, so one already on screen shows it at its next appearance).
+        // -> true when it was saved
+        ::lua.set_function("BotSetSize",
+                           [](uint32 charId, uint8 size) -> bool
+                           {
+                               Bot* b = botOf(charId);
+                               if (b == nullptr || size > 2)
+                               {
+                                   return false;
+                               }
+
+                               if (!db::preparedStmt("UPDATE char_look SET size = ? WHERE charid = ?", size, charId))
+                               {
+                                   return false;
+                               }
+
+                               if (CCharEntity* PChar = charOf(b))
+                               {
+                                   PChar->look.size = size;
+                                   PChar->updatemask |= UPDATE_HP;
+                               }
+
+                               return true;
                            });
 
         ::lua.set_function("BotIsBot", [](uint32 charId) -> bool

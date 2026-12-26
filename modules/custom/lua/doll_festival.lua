@@ -163,6 +163,22 @@ local function isBot(entity)
     return BotIsBot ~= nil and entity ~= nil and BotIsBot(entity:getID()) == true
 end
 
+-- (2026-12-23, the New Year's bot lines said by squad mates, Discord Hasuko: the same here) a squad mate's character (New
+-- squad mates) is a bot to the game and no bot player: xi.v2.member.cardOf, the one place that knows
+-- (modules/custom/v2/member.lua). It eats no rice cake by itself (a costume for an hour on a mate about to fight), and it
+-- notices the festival as a squad mate does (D.mateNotice)
+local function isMateBody(entity)
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and v2.member or nil
+    if type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
+        return false
+    end
+
+    local ok, mateId = pcall(member.cardOf, entity)
+    return ok and mateId ~= nil
+end
+D.isMateBody = isMateBody
+
 local function year()
     return tonumber(os.date('%Y')) or 0
 end
@@ -589,6 +605,7 @@ local SQUAD_CHAT_DIR = (function()
     return 'C:/FFXISOLO/squad-chat/'
 end)()
 local AI_WAIT_MS = 8000
+D.NOTICE_AT = { 5000, 25000 } -- ms after you arrive: a squad mate's look at the festival (the second for one that comes late)
 
 local function sidecarOffset()
     local handle = io.open(SQUAD_CHAT_DIR .. 'state.json', 'r')
@@ -601,6 +618,8 @@ local function sidecarOffset()
     return tonumber(text:match('"in_offset"%s*:%s*(%d+)')) or -1
 end
 
+-- the names of the squad mates that are out with this player, as the squad (and its chat AI) knows them: a Classic mate
+-- (a Trust with a squad id) and, (2026-12-23) a New one, out as its character (squad_recruits.lua R.matesOut)
 local function squadMates(player)
     local mates = {}
     local ok, party = pcall(function()
@@ -608,12 +627,21 @@ local function squadMates(player)
     end)
     for _, e in ipairs(ok and party or {}) do
         if e:getID() ~= player:getID() and e:getLocalVar('SQUAD_ID') ~= 0 then
-            table.insert(mates, e)
+            table.insert(mates, e:getPacketName())
+        end
+    end
+
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        for _, name in ipairs((okR and type(out) == 'table') and out or {}) do
+            table.insert(mates, name)
         end
     end
 
     return mates
 end
+D.squadMates = squadMates
 
 local function clean(text)
     return (tostring(text or ''):gsub('[\t\r\n|]', ' '))
@@ -636,8 +664,7 @@ D.mateNotice = function(player)
     end
 
     player:setCharVar('[Doll]MateDay', today)
-    local mate = pick(mates)
-    local name = mate:getPacketName()
+    local name = pick(mates)
     local city = CITY_NAME[player:getZoneID()]
     local line = fill(pick(LINES.mate), { name = player:getName(), city = city })
     local moment = string.format('The Doll Festival is on in %s: cherry blossoms, screens and parasols, and moogles giving out rice cakes', city)
@@ -680,7 +707,7 @@ D.botTick = function(now)
             return zone and zone:getPlayers() or {}
         end)
         for _, p in pairs(ok and players or {}) do
-            if isBot(p) and not p:hasStatusEffect(xi.effect.COSTUME) and math.random() < BOT_CAKE_CHANCE then
+            if isBot(p) and not isMateBody(p) and not p:hasStatusEffect(xi.effect.COSTUME) and math.random() < BOT_CAKE_CHANCE then
                 local cake = randomCake()
                 p:addStatusEffect(xi.effect.COSTUME, { power = cake.power, duration = 3600, origin = p })
                 ate = ate + 1
@@ -908,9 +935,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         sys(player, LINES.notice)
     end
 
-    player:timer(5000, function(p)
-        pcall(D.mateNotice, p)
-    end)
+    -- (2026-12-23) a New squad mate comes into the area a few seconds after you do: a second look for it. Once a
+    -- Vana'diel day either way (D.mateNotice keeps the day)
+    for _, wait in ipairs(D.NOTICE_AT) do
+        player:timer(wait, function(p)
+            pcall(D.mateNotice, p)
+        end)
+    end
 end)
 
 return m

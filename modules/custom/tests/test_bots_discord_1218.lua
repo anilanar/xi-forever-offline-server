@@ -31,13 +31,17 @@ MOBS = {}
 
 xi = { objType = { MOB = 2 }, bots = { isCasting = function(b) return b.casting == true end, planned = function() return false end,
     defends = function() return true end, fightsBack = function() return true end } }
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 assert(loadstring(cut('xi.bots.ENGAGE_REACH = ', '\n-- Thief bots ')))()
 assert(loadstring(cut('xi.bots.fightsNow = function', '\n-- (2026-12-')))()
 xi.bots.FIGHT_ON_RADIUS = 25
 xi.bots.ORDER_LEASH = 60
 xi.effect = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
 assert(loadstring(cut('xi.bots.awakeFoe = function', '\n-- (2026-12-06, parity audit gap 6)')))()
-assert(loadstring(cut('xi.bots.fightOnTarget = function', '\n-- (2026-12-06, parity audit gap 5) its gambit engine holds')))()
+assert(loadstring(cut('xi.bots.foeIsFree = function', '\n-- (2026-12-06, parity audit gap 5) its gambit engine holds')))()
+assert(loadstring(cut('xi.bots.campTank = function', '\n-- true: this turn the tank')))()
+xi.bots.state = function() return nil end
+xi.v2 = { party = { alliancesOn = function() return false end } }
 assert(loadstring(cut('xi.bots.ITEM_BUSY = ', '\nxi.bots.fightPause = function')))()
 local campStuck = assert(loadstring(cut('local function campStuck(', '\n-- (2026-12-16, the owner, Discord Jaymz') .. '\nreturn campStuck'))()
 
@@ -58,6 +62,7 @@ local function unit(id, x)
     function u:getGambitsEnabled() return true end
     function u:hasPreventActionEffect() return false end
     function u:getZoneID() return 0 end
+    function u:getPartyWithTrusts() return self.party or { self } end
     MOBS[id] = u
     return u
 end
@@ -80,6 +85,16 @@ FOES = { next1 }
 xi.bots.defends = function() return false end
 check(not xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true), '"Defend the party" off: no')
 xi.bots.defends = function() return true end
+
+-- (2026-12-22) what another member fights already comes before the nearest, while it is in reach
+local mate, other = unit(30), unit(31, 9)
+bot.party, mate.target, other.target = { bot, mate }, other, mate
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == other:getID(),
+    'another member fights one already: that one, not the nearest')
+other.x = 40
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == next1:getID(),
+    '... not when it is out of reach')
+bot.party, mate.target, SENT = nil, nil, {}
 
 -- A quick retarget after a kill must respect the same sleep protection as a normal turn.
 local ally, awake = unit(20), unit(21, 7)

@@ -1092,7 +1092,8 @@ function A.liftOf(member)
     -- (a !squad attack without plans: the members of the other parties carry no order of their own)
     local owner = A.controllerOf(member)
     local targid = owner ~= nil and owner:getLocalVar('SQUAD_ATTACK_TARGET') or 0
-    if targid ~= 0 and 0x1000000 + owner:getZoneID() * 4096 + targid == st.lift then
+    local ordered = targid ~= 0 and xi.bots.mobByTargid(owner, targid) or nil
+    if ordered ~= nil and ordered:getID() == st.lift then
         return st.lift
     end
 

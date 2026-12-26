@@ -608,6 +608,16 @@ S.aim = function(bot, st, leader, m, mobId, who, direction, rows, low, high, gap
         return (who == 'melee' and not far and math.abs(turned(rel)) > S.FRONT_CONE) and 'stay' or nil
     end
 
+    -- S.room checks a new destination, but spacing can leave a member behind
+    -- cover when it arrives. Recheck the actual spot before accepting it.
+    local blocked = false
+    if who == 'back' and not far and not BotIsMoving(id) then
+        local zone = bot:getZone()
+        if zone and type(zone.lineOfSight) == 'function' and not zone:lineOfSight(me, m.pos) then
+            blocked, far = true, true
+        end
+    end
+
     local mine = m.places[id]
     if mine ~= nil then
         mine.at = now
@@ -650,7 +660,7 @@ S.aim = function(bot, st, leader, m, mobId, who, direction, rows, low, high, gap
     local left = apart(me, goal.ground)
     -- (as near as its place was free: bots.cpp puts two that would stand on one spot side by side)
     local inFront = direction ~= 'front' and direction ~= 'any' and math.abs(turned(rel)) < S.FRONT_CONE and math.abs(turned(goal.a)) >= S.FRONT_CONE
-    if not BotIsMoving(id) and (left <= 0.3 or (left <= S.NEAR[who] and not far and not inFront)) then
+    if not blocked and not BotIsMoving(id) and (left <= 0.3 or (left <= S.NEAR[who] and not far and not inFront)) then
         local out = direction ~= 'any' and offFrom(direction, goal.a) > S.ARC[who][direction] + 0.01
         s.goal, s.wrong, s.settled, s.a, s.r, s.tries = nil, nil, true, out and goal.a or nil, goal.r, 0
         s.again = s.turned and now + S.AGAIN or nil

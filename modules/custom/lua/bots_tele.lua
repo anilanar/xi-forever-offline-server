@@ -97,10 +97,13 @@ end
 
 -- (2026-12-21, Minx: "why are our own squadmates now charging for teleports?") a squadmate or recruit has an owner:
 -- it is somebody's party member, not a white mage for hire, so it never answers a teleport shout
+-- (2026-12-23) asked through xi.v2.member.heldBy, the one place that knows whose a character is (modules/custom/v2/member.lua):
+-- the recruit record was read here directly, which test_v2_boundaries.lua refuses in the bots' code. The answer is the same.
 local function owned(id)
-    local R = rawget(xi, 'recruits')
-    if type(R) == 'table' and type(R.ownerOf) == 'function' then
-        local ok, owner = pcall(R.ownerOf, id)
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and v2.member or nil
+    if type(member) == 'table' and type(member.heldBy) == 'function' then
+        local ok, owner = pcall(member.heldBy, id)
         if ok and owner ~= nil then
             return true
         end

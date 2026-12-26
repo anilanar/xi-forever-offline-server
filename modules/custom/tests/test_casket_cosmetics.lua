@@ -15,7 +15,8 @@ local function freshWorld()
     }
     xi = {
         objType = { PC = 1, NPC = 2 }, status = { NORMAL = 0 }, effect = { INVISIBLE = 69 },
-        animationString = {}, settings = { main = { CASKET_DROP_RATE = 1 } },
+        item = { POTION = 4112, HI_POTION = 4116, X_POTION = 4120 },
+        caskets = {}, animationString = {}, settings = { main = { CASKET_DROP_RATE = 1 } },
         module = { registerCommand = function(name, cmd) commands[name] = cmd end },
     }
     utils = { randomEntry = function(t) return t[1] end, clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end }
@@ -23,6 +24,7 @@ local function freshWorld()
     math.randomInt = function(a) return a end
     GetSystemTime = function() return 100 end
     super = function() end
+    npcUtil = { giveItem = function() return true end }
     return overrides, commands
 end
 
@@ -44,6 +46,7 @@ local function person(id, owned, leader)
     p.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
     p.getZoneID = function() return 90 end
     p.addGil = function() end
+    p.getFreeSlotsCount = function() return 10 end
     return p
 end
 

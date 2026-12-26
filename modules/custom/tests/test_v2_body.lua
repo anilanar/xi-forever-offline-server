@@ -111,6 +111,7 @@ local function newBody(id, name, main, sub, levels)
     b.changesJob = function(_, job) b.sub = job end
     b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
     -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
+    b.updateHealth = function() end
     b.levelRestriction = function(_, n)
         if n == nil then return b.restrict or 0 end
         local own = (b.jobs[b.main] or { level = 1 }).level

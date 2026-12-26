@@ -50,6 +50,11 @@ era/data/abyssea
 # Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
 era/data/abyssea/pieujes_decision
 
+# WotG-era notorious monsters in older areas (Nov 2009): a data patch that loads them while ENABLE_WOTG is off
+# (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
+# and sets main.ENABLE_WOTG_NMS for their recipes (custom/sql/wotg_nms_recipes.sql).
+# custom/data/wotg_nms
+
 # Sql
 phoenix/sql
 era/sql/rov
@@ -190,20 +195,23 @@ custom/lua/starlight_smilebringers.lua
 # Doll Festival (Feb 23 - Mar 14): festival moogles and rice cakes, decorations, the 2007 delivery (!dollpeek checks the decorations)
 custom/lua/doll_festival.lua
 
+# (2026-12-23, Hurami: "replace our New Year event with Phoenix's") Phoenix's 2007 New Year event runs instead
+# (modules/phoenix/lua/events/new_year_2007.lua, loaded with phoenix/lua; custom/late/new_year_phoenix.lua gives it the
+# launcher's switches and !newyear). Our own New Year, kept here switched off:
 # New Year (Dec 31 - Jan 15): the year's zodiac family, built in phases (!newyear shows it, the launcher's New Year switch)
-custom/lua/new_year.lua
+# custom/lua/new_year.lua
 # New Year phase 1: the year's lucky creature family walks each of the 25 field zones; trade it anything (!newyear where)
-custom/lua/new_year_creatures.lua
+# custom/lua/new_year_creatures.lua
 # New Year phase 2: a New Year's Gift to Jeanparmand, Bunta or Pyru-Copyru for a Battledore; Dilauriome's Hoary Spire
-custom/lua/new_year_gifts.lua
+# custom/lua/new_year_gifts.lua
 # New Year phase 3: the Tenshodo card hunt (Overturned Soil, Goblin Riders, card moogles in the three nations; !newyear soil)
-custom/lua/new_year_cards.lua
+# custom/lua/new_year_cards.lua
 # New Year phase 4: the towns (New Year stall, Ake and Ome, Chacharoon's New Year's Pouch, Macchi Gazlitah's cowbells)
-custom/lua/new_year_towns.lua
+# custom/lua/new_year_towns.lua
 # New Year phase 5: town talk, squad mates, bot players, the chat AIs and a New Year's Day package
-custom/lua/new_year_world.lua
+# custom/lua/new_year_world.lua
 # New Year phase 6: the Snake's tokens and the town decorations (!newyear peek)
-custom/lua/new_year_extras.lua
+# custom/lua/new_year_extras.lua
 
 # Goblin Bounty Hunters on or off for the world (!bountyhunters on | off, saved; default on)
 custom/lua/bounty_hunters.lua
@@ -271,6 +279,8 @@ custom/sql/foxi_polo.sql
 # Shelved gear comes off every squad (the FOXI Polo, 2026-11-29)
 custom/sql/shelved_gear.sql
 custom/sql/era_automaton_recipes.sql
+# WotG-era NM recipes: tagged WOTG_NMS, so main.ENABLE_WOTG_NMS (launcher, Rules > Expansions) opens them
+custom/sql/wotg_nms_recipes.sql
 # Every job can wear the level-1 crossbow and bolts, to pull (2026-12-09)
 custom/sql/all_jobs_crossbow.sql
 # Cosmetic pieces get the stats their item text promises: DEF, Poroggo Coat +1's rain bonus and a few more (2026-12-17)

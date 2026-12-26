@@ -8,6 +8,8 @@
 --   * Forge Your Destiny (SAM, Mumeito): era = three Vana'diel days at the forge (about 2.9 hours); short = 1 hour.
 --   * Yomi Okuri (SAM AF2, 2026-12-04): era = the next Japanese midnight after The Sacred Katana; short = a zone.
 --   * Relic weapons (Switchstix, 2026-12-04): era = Japanese midnight / 7 days / 84 hours; short = under an hour / 2 h / 1 h.
+--     His pause after handing back a second or third stage weapon (2026-12-24, Zellious): era = until the next conquest
+--     tally; short = an hour. He says how long it is either way.
 --   * ENMs (2026-12-05, Phenomffxi): era = 5 days before the same key item again (Monarch Beard, Censers, Zephyr Fan,
 --     Miasma Filter, Astral Covenant, Gate Dial / Operating Lever); short = 1 hour.
 --   * A Thief in Norg!? (SAM AF3, 2026-12-07, Jaymz): era = the helm is repaired at Japanese midnight; short = 1 minute.
@@ -24,6 +26,8 @@
 --     (checked at log in and at each zone change).
 --   * Cosmo-Cleanse (2026-12-21, Sethy): era = 71 hours between two Limbus entries (as Phoenix); short = 1 hour, the
 --     same as Rhapsody in Mauve gives. Sagheera and the alliance entry ask xi.questWaits.cosmoCleanseHours().
+--   * Lamian Fang Key (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes): era = one key from the ??? in Caedarva Mire
+--     per conquest tally; short = one per Vana'diel day, the wait retail has had since March 2012.
 -- Both store the wait as a real time (seconds), so switching mid-quest never leaves anyone stuck.
 -----------------------------------
 require('modules/module_utils')
@@ -492,6 +496,32 @@ m:addOverride('xi.zones.South_Gustaberg.npcs.qm2.onTrigger', function(player, np
     return super(player, npc)
 end)
 
+-- (2026-12-23, Trinn, FalconX51, Albe; Hurami: yes) Lamian Fang Key: the era module (modules/era/lua/zones/
+-- caedarva_mire/npcs/qm8.lua) gives one key per conquest tally: a flag of 1 that expires at the tally. With short waits
+-- it is one key per Vana'diel day, as on retail since March 2012: a flag left by an earlier day is cleared before the
+-- era copy looks at it, and the day a key was taken is kept beside it. Off, the flag stands and the era wait holds.
+-- custom/late loads after era/lua, so super() is the era copy.
+local LAMIAN_FLAG, LAMIAN_DAY = '[TIMER]Lamian_Fang_Key', '[QW]Lamian_Fang_Key'
+
+m:addOverride('xi.zones.Caedarva_Mire.npcs.qm8.onTrigger', function(player, npc)
+    if not shortWaits() then
+        return super(player, npc)
+    end
+
+    local today = VanadielUniqueDay()
+    if player:getCharVar(LAMIAN_FLAG) ~= 0 and player:getCharVar(LAMIAN_DAY) ~= today then
+        player:setCharVar(LAMIAN_FLAG, 0)
+    end
+
+    local before = player:getCharVar(LAMIAN_FLAG)
+    local result = super(player, npc)
+    if before == 0 and player:getCharVar(LAMIAN_FLAG) ~= 0 then
+        player:setCharVar(LAMIAN_DAY, today) -- (a key was given just now)
+    end
+
+    return result
+end)
+
 -- (2026-12-17, mark devlin) Missionary Man: the era module (modules/era/lua/zones/northern_san_doria/npcs/
 -- mulaujeant.lua) makes Mulaujeant carve the statue until the next Japanese midnight (retail has waited a minute since
 -- September 2014). With short waits it is the minute again, and a statue already waiting on the era clock is done the
@@ -547,18 +577,70 @@ m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrade', function(
     return result
 end)
 
+-- (2026-12-24, Zellious, shamwow_guy: "can't get the cs to start", "locked out for all final upgrades") After
+-- Switchstix hands back a second or third stage weapon he takes no new commission, for any relic weapon, until the
+-- next conquest tally (RELIC_CONQUEST_WAIT): up to a week in which he only says his usual line. With short waits the
+-- upgrade took an hour or two and then he seemed to stop working for days. With short waits that pause is an hour,
+-- like the other tally waits in this file, and one already running on the era clock ends at the next talk. Either way
+-- he now says how long it is: his own words give no sign of it.
+local RELIC_TALLY_SHORT = 3600
+
+local function relicPauseWords(seconds)
+    if seconds >= 2 * 86400 then
+        return string.format('about %d days', math.floor(seconds / 86400 + 0.5))
+    elseif seconds >= 2 * 3600 then
+        return string.format('about %d hours', math.floor(seconds / 3600 + 0.5))
+    elseif seconds > 90 then
+        return string.format('about %d minutes', math.floor(seconds / 60 + 0.5))
+    end
+
+    return 'about a minute'
+end
+
 -- a weapon already waiting on the era clock when short waits are on: anything more than the longest short wait
 -- away is ready now (it has already waited longer than a short wait would have asked)
 m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onTrigger', function(player, npc)
-    if shortWaits() then
+    local short = shortWaits()
+    if short then
         pcall(function()
             if player:getCharVar('RELIC_DUE_AT') > GetSystemTime() + RELIC_SHORT_MAX then
                 player:setCharVar('RELIC_DUE_AT', GetSystemTime())
             end
+
+            if player:getCharVar('RELIC_CONQUEST_WAIT') > GetSystemTime() + RELIC_TALLY_SHORT then
+                player:setCharVar('RELIC_CONQUEST_WAIT', GetSystemTime())
+            end
         end)
     end
 
-    return super(player, npc)
+    local result = super(player, npc)
+
+    pcall(function()
+        local left = player:getCharVar('RELIC_CONQUEST_WAIT') - GetSystemTime()
+        if left > 0 and player:getCharVar('RELIC_IN_PROGRESS') == 0 then
+            local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
+            player:printToPlayer(string.format('Switchstix takes his next relic weapon %sin %s.',
+                short and '' or 'after the next conquest tally, ', relicPauseWords(left)), channel)
+        end
+    end)
+
+    return result
+end)
+
+m:addOverride('xi.zones.Castle_Zvahl_Baileys.npcs.Switchstix.onEventFinish', function(player, csid, option, npc)
+    local before = player:getCharVar('RELIC_CONQUEST_WAIT')
+    local result = super(player, csid, option, npc)
+
+    if shortWaits() then
+        pcall(function()
+            local wait = player:getCharVar('RELIC_CONQUEST_WAIT')
+            if wait ~= before and wait > GetSystemTime() + RELIC_TALLY_SHORT then
+                player:setCharVar('RELIC_CONQUEST_WAIT', GetSystemTime() + RELIC_TALLY_SHORT)
+            end
+        end)
+    end
+
+    return result
 end)
 
 m:addOverride('xi.zones.Sauromugue_Champaign.mobs.Old_Sabertooth.onMobSpawn', function(mob)

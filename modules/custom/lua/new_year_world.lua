@@ -10,6 +10,9 @@
 --    says something about it in party chat (the squad chat AI answers it when that is on, else a written line).
 --  * Bot players: now and then a bot player in a field where the family walks, or in a nation town, says something
 --    about the New Year. (Bots are not sent after the families: their own routines steer where they go.)
+--    (2026-12-23, Discord Hasuko: "DonQuixote : trading crystals to the Horse family, free buffs") never a squad mate:
+--    a New squad mate is a character too (a bot to the game), so it said the bot players' lines, in a voice that is not
+--    its own, while its own line above looked for Trusts and never came. A squad mate speaks as a squad mate only.
 --  * New Year's Day package: the first time you log in during each New Year, the Mog House Management Union sends
 --    fireworks to your delivery box (and a Galette des Rois with the later years' prizes on). Bot players get none.
 --
@@ -31,6 +34,7 @@ W.CHAT_SHARE  = 0.25
 W.BOT_TICK    = 150   -- seconds between bot chatter rounds
 W.BOT_CHANCE  = 0.04  -- per bot in a New Year zone, each round
 W.AI_WAIT_MS  = 8000
+W.NOTICE_AT   = { 6000, 25000 } -- ms after you arrive: a squad mate's look at the New Year (the second for one that comes late)
 W.NOW_FILE    = 'modules/custom/lua/festival_now.txt'
 W.NOW_MARK    = 'It is the New Year in Vana\'diel'
 W.PACKAGE     =
@@ -70,6 +74,19 @@ end
 local function isBot(entity)
     return BotIsBot ~= nil and entity ~= nil and BotIsBot(entity:getID()) == true
 end
+
+-- a squad mate's character (New squad mates): xi.v2.member.cardOf, the one place that knows (modules/custom/v2/member.lua)
+local function isMateBody(entity)
+    local v2 = rawget(xi, 'v2')
+    local member = type(v2) == 'table' and v2.member or nil
+    if type(member) ~= 'table' or type(member.cardOf) ~= 'function' then
+        return false
+    end
+
+    local ok, mateId = pcall(member.cardOf, entity)
+    return ok and mateId ~= nil
+end
+W.isMateBody = isMateBody
 
 local function animal()
     return N.animal and N.animal() or { name = 'Sheep', key = 'sheep', family = { 'Fortune Ram' } }
@@ -175,6 +192,8 @@ local function sidecarOffset()
     return tonumber(text:match('"in_offset"%s*:%s*(%d+)')) or -1
 end
 
+-- the names of the squad mates that are out with this player, as the squad (and its chat AI) knows them: a Classic mate
+-- (a Trust with a squad id) and, (2026-12-23) a New one, out as its character (squad_recruits.lua R.matesOut)
 local function squadMates(player)
     local mates = {}
     local ok, party = pcall(function()
@@ -182,12 +201,21 @@ local function squadMates(player)
     end)
     for _, e in ipairs(ok and party or {}) do
         if e:getID() ~= player:getID() and e:getLocalVar('SQUAD_ID') ~= 0 then
-            table.insert(mates, e)
+            table.insert(mates, e:getPacketName())
+        end
+    end
+
+    local recruits = rawget(xi, 'recruits')
+    if type(recruits) == 'table' and type(recruits.matesOut) == 'function' then
+        local okR, out = pcall(recruits.matesOut, player)
+        for _, name in ipairs((okR and type(out) == 'table') and out or {}) do
+            table.insert(mates, name)
         end
     end
 
     return mates
 end
+W.squadMates = squadMates
 
 local function clean(text)
     return (tostring(text or ''):gsub('[\t\r\n|]', ' '))
@@ -210,8 +238,7 @@ W.mateNotice = function(player)
     end
 
     player:setCharVar('[NewYear]MateDay', today)
-    local mate = pick(mates)
-    local name = mate:getPacketName()
+    local name = pick(mates)
     local line = fill(pick(LINES.mate), vars({ name = player:getName() }))
     local a = animal()
     local moment = string.format('It is the New Year, the Year of the %s, and the lucky %s family is out in the fields', a.name, a.name)
@@ -266,7 +293,7 @@ W.botTick = function(now)
             return zone and zone:getPlayers() or {}
         end)
         for _, p in pairs(ok and players or {}) do
-            if isBot(p) and math.random() < W.BOT_CHANCE then
+            if isBot(p) and not isMateBody(p) and math.random() < W.BOT_CHANCE then
                 local line = fill(pick(kind == 'town' and LINES.botTown or LINES.botField), vars())
                 pcall(BotChat, p:getID(), 0, line)
                 said = said + 1
@@ -340,9 +367,13 @@ m:addOverride('xi.player.onGameIn', function(player, firstLogin, zoning)
         pcall(W.deliver, player)
     end
 
-    player:timer(6000, function(p)
-        pcall(W.mateNotice, p)
-    end)
+    -- (2026-12-23) a New squad mate comes into the area a few seconds after you do: a second look for it. Once a
+    -- Vana'diel day either way (W.mateNotice keeps the day)
+    for _, wait in ipairs(W.NOTICE_AT) do
+        player:timer(wait, function(p)
+            pcall(W.mateNotice, p)
+        end)
+    end
 end)
 
 return m

@@ -536,6 +536,77 @@ GetSquad = realSquad
 GetPlayerIDByName = nil
 check(R.leftOver({ owner = 85, on = 'Tenth', mate = 1 }, 83) == false, 'a map server without the lookup: as before')
 
+-- 19. (2026-12-23, Discord Blastinrails "Squad Names some gain +a") the tables themselves (bots.cpp BotLeftBehind): the
+-- squad of a character deleted in the game (its row keeps its own name: no proof by name), and a card another character
+-- that is still there deleted, its last one too (its squad reads as empty then, which alone says nothing)
+GetPlayerIDByName = function(name) return gone[name] or 0 end
+local deletedInGame, tablesAway, asked = {}, false, 0
+BotLeftBehind = function(owner, mate)
+    asked = asked + 1
+    if tablesAway then return 0 end
+    if deletedInGame[owner] then return 1 end
+    if mate == 0 then return 0 end
+    return (mates[mate] ~= nil and mates[mate].charid == owner) and 0 or 2
+end
+local p10 = newPlayer(93, 'Eleventh')
+local function card10(id, slot, name)
+    mates[id] = { charid = 93, slot = slot, name = name, race = 1, face = 2, mjob = 1, sjob = 0 }
+end
+local function callAs10(slot)
+    for i = #p10.told, 1, -1 do p10.told[i] = nil end
+    local before = #made
+    return R.enlist(p10, tostring(slot)) == true and #made == before + 1 and made[#made] or nil
+end
+
+-- another character that is still there, with its card: keeps its name, as before
+mates[920] = { charid = 94, slot = 1, name = 'Maat', race = 1, face = 2, mjob = 1, sjob = 0 }
+left(16000100, 'Maat', 94, 920)
+card10(100, 1, 'Maat')
+check(callAs10(1) == 'Maata' and bots[16000100].name == 'Maat', 'another character with its card: keeps its name')
+-- deleted in the game: accid 0, its row keeps its own name and its cards (no _<id>, no Del<id><name>)
+deletedInGame[95] = true
+mates[921] = { charid = 95, slot = 1, name = 'Aldo', race = 1, face = 2, mjob = 1, sjob = 0 }
+left(16000101, 'Aldo', 95, 921)
+card10(101, 2, 'Aldo')
+check(callAs10(2) == 'Aldo' and bots[16000101].name == 'Aldoa', 'its owner deleted in the game: gives way')
+check(has(table.concat(p10.told, '\n'), 'Aldo keeps its name: the character of the deleted squad mate is called Aldoa now.'), '... and the player is told: ' .. table.concat(p10.told, ' | '))
+-- a card another character deleted: its last one (that squad reads as empty), and one of several
+left(16000102, 'Verena', 96, 922)
+card10(102, 3, 'Verena')
+check(#GetSquad(96) == 0 and callAs10(3) == 'Verena' and bots[16000102].name == 'Verenaa', 'another character deleted its last card: gives way')
+mates[923] = { charid = 97, slot = 1, name = 'Excenmille', race = 1, face = 2, mjob = 1, sjob = 0 }
+left(16000103, 'Halver', 97, 924)
+card10(103, 4, 'Halver')
+check(callAs10(4) == 'Halver' and bots[16000103].name == 'Halvera', '... one card of several: gives way')
+-- set aside by another character (no squad mate at all, discharged): gives way; its recruit in service does not
+left(16000104, 'Rainemard', 94, 0, { off = 1 })
+card10(104, 5, 'Rainemard')
+check(callAs10(5) == 'Rainemard' and bots[16000104].name == 'Rainemarda', 'set aside by another character: gives way')
+left(16000105, 'Curilla', 94, 0)
+card10(105, 6, 'Curilla')
+check(callAs10(6) == 'Curillaa' and bots[16000105].name == 'Curilla', 'another character\'s recruit in service: keeps its name')
+-- never a visitor's or a recruited bot player's, whatever the tables say of its owner
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921, g = 1 }, 93) == false, 'a visitor\'s: never, its owner deleted or not')
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921, rec = 1 }, 93) == false, 'a recruited bot player: by its own rule')
+-- its own squad is read as before, the tables are not asked
+local askedBefore = asked
+check(R.leftOver({ owner = 93, mate = 100 }, 93) == false and R.leftOver({ owner = 93, mate = 999 }, 93) == true and asked == askedBefore, 'its own: by its squad, as before')
+-- the tables could not be asked, the question fails, an older map server: nothing is concluded
+tablesAway = true
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921 }, 93) == false and R.leftOver({ owner = 96, on = 'Tenth', mate = 922 }, 93) == false, 'the tables could not be asked: not left over')
+tablesAway = false
+local realLeftBehind = BotLeftBehind
+BotLeftBehind = function() error('the database is away') end
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921 }, 93) == false, 'the question fails: not left over')
+BotLeftBehind = nil
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921 }, 93) == false, 'an older map server: as before')
+gone['_95'] = 95
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921 }, 93) == true, '... where the proof by name still counts')
+gone['_95'] = nil
+BotLeftBehind = realLeftBehind
+check(R.leftOver({ owner = 95, on = 'Tenth', mate = 921 }, 93) == true, 'asked again: left over')
+BotLeftBehind, GetPlayerIDByName = nil, nil
+
 if storyBefore then put(STORY, storyBefore) else os.remove(STORY) end
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp', RENAMES }) do os.remove(p) end
 io.write(string.format('test_squad_recruits_giveway: %d passed, %d failed\n', passed, failed))

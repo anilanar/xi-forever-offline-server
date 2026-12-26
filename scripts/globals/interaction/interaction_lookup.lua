@@ -408,6 +408,9 @@ local function onHandler(data, secondLevelKey, thirdLevelKey, args, fallbackHand
         return result or fallbackResult
     end
 
+    -- A lone, opted-in default can wait for the legacy quest handler to decline.
+    local preferFallback = priority == Action.Priority.Default and #actions == 1 and actions[1].preferFallback
+
     -- Prioritize important actions from the handler system if applicable
     if
         not fallbackHandler or
@@ -415,7 +418,7 @@ local function onHandler(data, secondLevelKey, thirdLevelKey, args, fallbackHand
             #actions > 0 and                      -- only prioritize if there's actually actions to do
             (secondLevelKey == 'onZoneIn' or      -- play onZoneIn cs if given
             priority > Action.Priority.Event or   -- prioritize this if event is important enough
-            player:getLocalVar(fallbackVar) == 0) -- alternate between trying handler system and fallback handler
+            (not preferFallback and player:getLocalVar(fallbackVar) == 0))
         )
     then
         player:setLocalVar(fallbackVar, priority <= Action.Priority.Event and 1 or 0)

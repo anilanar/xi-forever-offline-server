@@ -170,6 +170,32 @@ describe('Module: phoenix fishing hooks', function()
         assert(player:getAnimation() == xi.animation.NONE, 'The release did not finish the cast')
     end)
 
+    -- Whitegate has two regular items. Without the quest weight in the draw, the last item in the map cannot win.
+    it('can land all three Whitegate items during the Corsair quest', function()
+        local player = spawnAngler(xi.zone.AHT_URHGAN_WHITEGATE)
+        player:addQuest(xi.questLog.AHT_URHGAN, xi.quest.id.ahtUrhgan.NAVIGATING_THE_UNFRIENDLY_SEAS)
+
+        for _ = 1, maxCasts do
+            castAndCheck(player)
+            if hasBite(player) then
+                endFight(player, reeledIn)
+            end
+
+            releaseLine(player)
+            if
+                player:hasItem(xi.item.HYDROGAUGE) and
+                player:hasItem(xi.item.RUSTY_SUBLIGAR) and
+                player:hasItem(xi.item.DENIZANASI)
+            then
+                break
+            end
+        end
+
+        assert(player:hasItem(xi.item.HYDROGAUGE), 'Missing quest catch')
+        assert(player:hasItem(xi.item.RUSTY_SUBLIGAR), 'Missing Rusty Subligar')
+        assert(player:hasItem(xi.item.DENIZANASI), 'Missing Denizanasi')
+    end)
+
     it('does not record a catch the inventory cannot hold', function()
         local player = spawnItemAngler()
         local before = catchLog(player)

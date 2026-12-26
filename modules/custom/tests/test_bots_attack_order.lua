@@ -183,6 +183,7 @@ xi.bots.defends = function()
 end
 
 local src = readAll(root .. '/modules/custom/lua/bots.lua')
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 compile(cut(src, 'xi%.bots%.ORDER_LEASH, xi%.bots%.ORDER_STALE', '\nend\n', 'orderedTarget'), 'bots.lua orderedTarget')()
 compile(cut(src, 'xi%.bots%.orderProblem = function', '\nend\n', 'orderProblem'), 'bots.lua orderProblem')()
 compile(cut(src, 'xi%.bots%.planned = function', '\n%-%- %(alliances, 2026%-12%-13, soak: "attack <t>" in party chat', 'plans: stop and the end of an attack'), 'bots.lua stop')()
@@ -412,6 +413,67 @@ do
     xi.v2.party.alliancesOn = function()
         return true
     end
+end
+
+-- (2026-12-23, Discord Hasuko "Squad no longer responds to squad attack": Horro's slimes in South Gustaberg) a monster made while
+-- the server runs: targid 0x700 to 0x8FF, its id 0x100 further on. The order was looked up without that: from 0x800 on it was
+-- dropped at the members' next turn (they drew their weapons and put them away), and "Defend the party" missed the monster too
+do
+    local realLookup, ids = GetMobByID, {}
+    -- zoneutils.cpp GetEntity: from the id to the targid; instance.cpp reads the targid from the low 12 bits
+    GetMobByID = function(id, instance)
+        local low = id % 4096
+        if instance ~= nil then
+            return instance[low]
+        end
+
+        return ids[low >= 0x800 and low % 0x800 + 0x700 or low]
+    end
+
+    local function made(targid)
+        local mob = newMob(targid, 5, 0)
+        mob.getID = function()
+            return 0x1000000 + zoneId * 4096 + targid + 0x100
+        end
+
+        ids[targid] = mob
+        return mob
+    end
+
+    leader.engaged, leader.target = false, nil
+    campPick = nil
+    for _, targid in ipairs({ 0x700, 0x7FF, 0x800, 0x802, 0x8FF }) do
+        local slime = made(targid)
+        order(slime)
+        check(choose(bot, leader, nil, {}) == slime and leader.vars.SQUAD_ATTACK_TARGET == targid,
+            string.format('36. an order on a monster made while the server runs holds (targid 0x%X)', targid))
+    end
+
+    -- 0x802 looked up without the 0x100 is 0x702: never that other one
+    local other = made(0x702)
+    order(ids[0x802])
+    check(choose(bot, leader, nil, {}) == ids[0x802] and choose(bot, leader, nil, {}) ~= other, '37. and not another monster 0x100 before it')
+
+    ids[lizard1.targid] = lizard1
+    order(lizard1)
+    check(choose(bot, leader, nil, {}) == lizard1, '38. a monster of the area itself: as before')
+    check(xi.bots.mobByTargid(leader, 0) == nil and xi.bots.mobByTargid(leader, nil) == nil, '39. no targid: no monster')
+
+    local inside = { [0x20] = made(0x710), [0x802] = made(0x711) }
+    leader.getInstance = function()
+        return inside
+    end
+
+    check(xi.bots.mobByTargid(leader, 0x20) == inside[0x20] and xi.bots.mobByTargid(leader, 0x802) == inside[0x802],
+        '40. in an instance: looked up there, by the targid itself')
+    inside[0x802].getZoneID = function()
+        return zoneId - 1
+    end
+
+    check(xi.bots.mobByTargid(leader, 0x802) == nil, '41. its instance is set but it is still in the area before it: no monster of the instance')
+    leader.getInstance = nil
+    leader.vars.SQUAD_ATTACK_TARGET = 0
+    GetMobByID = realLookup
 end
 
 io.write(string.format('test_bots_attack_order: %d passed, %d failed\n', passed, failed))

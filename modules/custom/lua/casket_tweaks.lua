@@ -28,6 +28,15 @@ local BLUE_GIL  = { 10, 20 }
 local BROWN_GIL = { 15, 30 }                       -- brown (locked) caskets pay half as much again
 local SUPER_GIL = { 30, 60 }
 local GIL_SCALE = 1.0                              -- multiplies everything (2.0 = double)
+
+-- (2026-12-23, Hurami: "add some potions in there, 10% of the time an appropriate potion") a potion on top of the rest
+local POTION_CHANCE = 0.10                         -- 0.10 = 1 casket in 10
+local POTIONS =                                    -- by the monster's level: up to this level, this potion
+{
+    { 25, xi.item.POTION },
+    { 50, xi.item.HI_POTION },
+    { 99, xi.item.X_POTION },
+}
 -----------------------------------------------------------------------------
 
 local ITEM_LOOT_TYPE = 2 -- the game's own "items" chest type (1 = temporary items)
@@ -102,6 +111,32 @@ local function fillChest(npc, items, gil)
 
     npc:setLocalVar('[caskets]ITEMS_SET', 1)
     npc:setLocalVar('[caskets]GIL', gil)
+end
+
+-- Potions: rolled when a casket appears, handed to whoever opens it (extra_caskets.lua uses the same two)
+xi.caskets.rollPotion = function(level)
+    if math.randomFloat(0, 1) >= POTION_CHANCE then
+        return 0
+    end
+
+    for _, tier in ipairs(POTIONS) do
+        if level <= tier[1] then
+            return tier[2]
+        end
+    end
+
+    return POTIONS[#POTIONS][2]
+end
+
+xi.caskets.givePotion = function(player, npc, itemId)
+    if itemId == nil or itemId == 0 then
+        return
+    end
+
+    -- into the bag of whoever opened it; with a full bag it goes to the treasure pool, so it is never lost
+    if player:getFreeSlotsCount() == 0 or not npcUtil.giveItem(player, itemId) then
+        player:addTreasure(itemId, npc)
+    end
 end
 
 -- (2026-11-23) a Randomized character's casket holds random items of the area instead (custom/late/hardcore.lua)
@@ -203,6 +238,7 @@ local function tweakNewCaskets(player, zone, since)
             npc:setLocalVar('[caskets]TWEAKED', 1)
 
             local level  = npc:getLocalVar('[caskets]MOBLVL')
+            npc:setLocalVar('[caskets]POTION', xi.caskets.rollPotion(level))
             local locked = npc:getLocalVar('[caskets]LOCKED') == 1
 
             local cosmetic = #loot.cosmetics > 0 and math.randomFloat(0, 1) < SUPER_CHANCE and newCosmeticFor(openersOf(player))
@@ -235,14 +271,15 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
     tweakNewCaskets(player, mob:getZone(), since)
 end)
 
--- The casket was touched: after the game has handled it, pay out the gil the first time it is open
-m:addOverride('xi.caskets.onTrigger', function(player, npc)
+-- Before a casket's items are shown or handed over: a golden casket's costume piece is one the opener doesn't own
+xi.caskets.checkContents = function(player, npc)
     if npc:getLocalVar('[caskets]SUPER') == 1 and player:getLeaderID() == npc:getLocalVar('[caskets]PARTYID') then
         checkCosmeticFor(player, npc)
     end
+end
 
-    super(player, npc)
-
+-- The gil and the potion, paid once, when the casket is open (late/casket_take_all.lua calls it too)
+xi.caskets.payExtras = function(player, npc)
     if
         npc:getLocalVar('[caskets]SPAWNSTATUS') == STATUS_OPEN and
         npc:getLocalVar('[caskets]GIL_PAID') == 0 and
@@ -256,7 +293,16 @@ m:addOverride('xi.caskets.onTrigger', function(player, npc)
             local channel = (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 0
             player:printToPlayer(string.format('You find %d gil inside.', gil), channel)
         end
+
+        xi.caskets.givePotion(player, npc, npc:getLocalVar('[caskets]POTION'))
     end
+end
+
+-- The casket was touched: after the game has handled it, pay out the gil the first time it is open
+m:addOverride('xi.caskets.onTrigger', function(player, npc)
+    xi.caskets.checkContents(player, npc)
+    super(player, npc)
+    xi.caskets.payExtras(player, npc)
 end)
 
 return m

@@ -130,6 +130,43 @@ describe('Squad casters and Wreaker', function()
         assert(not goal)
     end)
 
+    it('walks around a pillar even at the requested range', function()
+        target.pool = 0
+        caster.z = -35
+        local zone = {}
+
+        function zone:lineOfSight(from, to)
+            return math.abs(from.x - to.x) > 1
+        end
+
+        function caster:getZone()
+            return zone
+        end
+
+        function caster:playsBySquadRules()
+            return true
+        end
+
+        local state = {}
+        busy = true
+        xi.bots.casterTurn(caster, state, target, 15)
+        assert(not goal)
+        busy = false
+        xi.bots.casterTurn(caster, state, target, 15)
+        assert(goal and zone:lineOfSight(goal, target:getPos()))
+        assert(math.abs(goal.x ^ 2 + (goal.z - target.z) ^ 2 - 225) < 0.01)
+        goal = nil
+        xi.bots.casterTurn(caster, state, target, 15)
+        assert(not goal)
+
+        function zone:lineOfSight()
+            return false
+        end
+
+        xi.bots.casterTurn(caster, {}, target, 15)
+        assert(not goal)
+    end)
+
     it('does not interrupt a spell', function()
         busy = true
         xi.bots.casterTurn(caster, {}, target, 15)

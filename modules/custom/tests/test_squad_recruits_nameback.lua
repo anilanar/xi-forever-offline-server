@@ -374,6 +374,50 @@ clear(p)
 pass()
 check(bots[16000117].name == 'Sheila' and #p.told == 0, '... once')
 
+-- 10c. (2026-12-23, Discord Blastinrails "Squad Names some gain +a": a second character's squad with the names of the
+-- first one's, every one called with an "a", and deleting the first squad's cards did not help) what holds the name is
+-- left behind by another character: the tables say so (bots.cpp BotLeftBehind), and it gives way at the next log in
+local deletedInGame = {}
+BotLeftBehind = function(owner, mate)
+    if owner < 61 or owner > 63 then return 0 end -- (the earlier cases stay as they were)
+    if deletedInGame[owner] then return 1 end
+    if mate == 0 then return 0 end
+    return (mates[mate] ~= nil and mates[mate].charid == owner) and 0 or 2
+end
+local pb = newPlayer(60, 'Blast')
+pb.vars[R.BODY_VAR] = 2
+local function others(id, name, owner, mateId)
+    bots[id] = { name = name }
+    st[id] = { owner = owner, at = 1, out = 0, name = name, ws = {}, mate = mateId, built = 1, off = 0, snap = '', g = 0, on = 'First', mn = name, lk = 257 }
+end
+-- another character that is still there deleted its cards (all of them: its squad reads as empty)
+mates[601] = { charid = 60, slot = 1, name = 'Zazarg' }
+others(16000611, 'Zazarg', 61, 701)
+character(16000601, 'Zazarga', 60, 601, 'Zazarg')
+-- another character deleted in the game: its row keeps its own name, its cards stay
+deletedInGame[62] = true
+mates[702] = { charid = 62, slot = 1, name = 'Hopaq' }
+mates[602] = { charid = 60, slot = 2, name = 'Hopaq' }
+others(16000612, 'Hopaq', 62, 702)
+character(16000602, 'Hopaqa', 60, 602, 'Hopaq')
+-- another character that still has the card keeps the name
+mates[703] = { charid = 63, slot = 1, name = 'Tohka' }
+mates[603] = { charid = 60, slot = 3, name = 'Tohka' }
+others(16000613, 'Tohka', 63, 703)
+character(16000603, 'Tohkaa', 60, 603, 'Tohka')
+R.saveState()
+pass()
+check(bots[16000601].name == 'Zazarg' and bots[16000611].name == 'Zazargo', 'a card another character deleted: Zazarg again, the old one ' .. bots[16000611].name)
+check(bots[16000602].name == 'Hopaq' and bots[16000612].name == 'Hopaqo', 'a character deleted in the game: Hopaq again, the old one ' .. bots[16000612].name)
+check(bots[16000603].name == 'Tohkaa' and bots[16000613].name == 'Tohka', 'another character with its card: both as they were')
+check(has(toldText(pb), 'Zazarg has its own name again (it was Zazarga). The character of the deleted squad mate goes by Zazargo now.') and
+    has(toldText(pb), 'Hopaq has its own name again (it was Hopaqa). The character of the deleted squad mate goes by Hopaqo now.') and
+    not has(toldText(pb), 'Tohka'), 'told of the two: ' .. toldText(pb))
+clear(pb)
+pass()
+check(#pb.told == 0 and bots[16000601].name == 'Zazarg' and bots[16000602].name == 'Hopaq', '... once')
+BotLeftBehind = nil
+
 -- 11. called directly (no pcall): no error is swallowed anywhere
 character(16000116, 'Cida', 22, 16, 'Cid')
 mates[16] = { charid = 22, slot = 16, name = 'Cid' }

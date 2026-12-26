@@ -1163,7 +1163,7 @@ local function partyThreat(bot, h, t, anchor)
     if type(f) == 'function' then
         local ok, n, _, targ = pcall(f, bot, a.x, a.y or 0, a.z, THREAT_REACH)
         if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
-            mob = GetMobByID(0x1000000 + bot:getZoneID() * 4096 + targ)
+            mob = xi.bots.mobByTargid(bot, targ)
         end
     else
         local ids = {}

@@ -63,6 +63,7 @@ local function character(id, name, job, hpp, mpp)
     function c:getPacketName() return '' end -- (a character's packet name is not its name)
     function c:getObjType() return xi.objType.PC end
     function c:getZoneID() return 116 end
+    function c:getInstance() return nil end -- (0 from the stand-in below would read as an instance)
     function c:getMainJob() return job end
     function c:getMainLvl() return 75 end
     function c:getSubJob() return self.sub end
@@ -107,6 +108,7 @@ local function world(members, puller)
     function p:getPartyWithTrusts() return all end
     function p:isEngaged() return false end
     function p:getZoneID() return self.zone end
+    function p:getInstance() return nil end
     function p:getHP() return 100 end
     function p:getMaxHP() return 100 end
     function p:getMP() return 0 end
@@ -158,6 +160,7 @@ local function part(from, to)
     local b = assert(src:find(to, a, true), 'bots.lua: not found: ' .. to)
     return src:sub(a, b - 1)
 end
+assert((loadstring or load)(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 local campOf, campTarget, campPullTurn = assert((loadstring or load)('local TALK = ...\nlocal function chat(_, _, t) TALK[#TALK + 1] = t end\nlocal partyPlay = nil\n' ..
     part('local CAMP_FIGHT = 20', '-- what to fight at camp') .. part('local function campTarget(', '-- its own spot around the camp') ..
     part('-- the bot puller, once a second', '\nlocal think\n'):gsub('^', function() return src:find('local function campPullOver', 1, true)

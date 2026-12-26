@@ -29,7 +29,7 @@ end
 
 -- ---------------------------------------------------------------- Cure to fit
 -- The constants of scripts/actions/spells/white/cure.lua ... cure_vi.lua (the formula used when
--- main.USE_OLD_CURE_FORMULA is off, the default): for a cure power below `under`, base = (power - base) / div + const,
+-- main.USE_OLD_CURE_FORMULA is off): for a cure power below `under`, base = (power - base) / div + const,
 -- never less than `min`. A copy: modules/custom/tests/test_squad_smart.lua reads those scripts and fails when they differ.
 S.CURE_TIERS =
 {
@@ -40,6 +40,28 @@ S.CURE_TIERS =
     { spell = 'CURE_V',   min = 450, steps = { { 150, 0.70, 450, 80 }, { 190, 1.25, 550, 150 }, { 260, 70 / 38, 582, 190 }, { 300, 2, 620, 260 }, { 500, 2.5, 640, 300 }, { 700, 10 / 3, 720, 500 } }, top = 780 },
     { spell = 'CURE_VI',  min = 600, steps = { { 210, 1.5, 600, 90 }, { 300, 0.9, 680, 210 }, { 400, 10 / 7, 780, 300 }, { 500, 2.5, 850, 400 }, { 700, 5 / 3, 890, 500 } }, top = 1010 },
 }
+
+-- Classic Cure I through V use the first row whose threshold the power exceeds.
+-- Each row holds the threshold, divisor and constant from the corresponding spell.
+-- Cure VI always uses the newer table for healing players.
+local classicCures =
+{
+    CURE     = { { 100, 57, 29.125 },      {  60, 2, 5 },     { 0, 1, -10 } },
+    CURE_II  = { { 170, 35.6666, 87.62 },  { 110, 2, 47.5 },  { 0, 1, 20 } },
+    CURE_III = { { 300, 15.6666, 180.43 }, { 180, 2, 115 },   { 0, 1, 70 } },
+    CURE_IV  = { { 460, 6.5, 354.6666 },   { 220, 2, 275 },   { 0, 0.6666, 165 } },
+    CURE_V   = { { 560, 2.8333, 591.2 },   { 320, 1, 410 },   { 0, 0.6666, 330 } },
+}
+
+local function classicBase(tier, power)
+    for _, step in ipairs(classicCures[tier.spell]) do
+        if power > step[1] then
+            return math.max(power / 2 / step[2] + step[3], tier.min)
+        end
+    end
+
+    return tier.min
+end
 
 -- How far past the missing HP a tier may go and still "fit" (10 %: a Cure that tops the target off is not waste)
 S.FIT_SLACK = 1.10
@@ -57,11 +79,11 @@ function S.baseCure(tier, power)
     return math.max(base, tier.min)
 end
 
--- the caster's cure power, as scripts/globals/magic.lua getCurePower
+-- the caster's cure power, as scripts/globals/magic.lua getCurePower and getCurePowerOld
 function S.curePower(caster)
     local mnd, vit = caster:getStat(xi.mod.MND), caster:getStat(xi.mod.VIT)
     local skill = caster:getSkillLevel(xi.skill.HEALING_MAGIC)
-    return math.floor(mnd / 2) + math.floor(vit / 4) + skill
+    return math.floor(mnd / 2) + math.floor(vit / 4) + skill, 3 * mnd + vit + 3 * math.floor(skill / 5)
 end
 
 -- what multiplies the base: cure potency (capped as getCureFinal caps it), Divine Seal, the server's CURE_POWER and the
@@ -72,17 +94,34 @@ function S.cureFactor(caster, target)
     local seal = (xi.effect.DIVINE_SEAL and caster:hasStatusEffect(xi.effect.DIVINE_SEAL)) and 2 or 1
     local rcvd = xi.mod.CURE_POTENCY_RCVD and (target:getMod(xi.mod.CURE_POTENCY_RCVD) or 0) / 100 or 0
     local server = (xi.settings and xi.settings.main and tonumber(xi.settings.main.CURE_POWER)) or 1
-    return (1 + pot + pot2) * seal * (1 + rcvd) * server
+    local potency = 1 + pot + pot2
+    return potency * seal * (1 + rcvd) * server, potency, seal, rcvd, server
 end
 
 -- { { id = spell id, heals = estimate }, ... } for every tier, lowest first
 function S.cureEstimates(caster, target)
     local out = {}
-    local power, factor = S.curePower(caster), S.cureFactor(caster, target)
+    local classic = xi.settings and xi.settings.main and xi.settings.main.USE_OLD_CURE_FORMULA
+    local power, classicPower = S.curePower(caster)
+    local factor, potency, seal, rcvd, server = S.cureFactor(caster, target)
     for _, tier in ipairs(S.CURE_TIERS) do
         local id = xi.magic.spell[tier.spell]
         if id ~= nil then
-            out[#out + 1] = { id = id, heals = math.floor(S.baseCure(tier, power) * factor) }
+            local heals
+            if classic and classicCures[tier.spell] then
+                -- The spell's own order: getCureFinal floors the base, potency and Divine Seal in turn, then the
+                -- spell adds the received bonus (final + final * rcvd) and multiplies by the server setting.
+                -- Folding these into one factor rounds differently (180 * 2.3 is 206.999..., the spell heals 207).
+                local final = math.floor(classicBase(tier, classicPower))
+                final = math.floor(final * potency)
+                final = math.floor(final * seal)
+                final = final + final * rcvd
+                heals = final * server
+            else
+                heals = S.baseCure(tier, power) * factor
+            end
+
+            out[#out + 1] = { id = id, heals = math.floor(heals) }
         end
     end
 
@@ -99,10 +138,8 @@ function S.cureFit(caster, target)
     end
 
     local estimates = S.cureEstimates(caster, target)
-    -- (the older formula computes its tiers another way: no estimate here, the highest tier first, as "Best Cure")
-    local old = xi.settings and xi.settings.main and xi.settings.main.USE_OLD_CURE_FORMULA == true
     for i = #estimates, 1, -1 do
-        if old or estimates[i].heals <= missing * S.FIT_SLACK then
+        if estimates[i].heals <= missing * S.FIT_SLACK then
             list[#list + 1] = estimates[i].id
         end
     end

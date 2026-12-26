@@ -1038,7 +1038,7 @@ end
 function M.tellNoSleep(member)
     local noted = member:getLocalVar('GAMBIT_NOSLEEP')
     member:setLocalVar('GAMBIT_NOSLEEP', 0)
-    local target = noted ~= 0 and GetMobByID(0x1000000 + member:getZoneID() * 4096 + math.floor(noted / 2)) or nil
+    local target = noted ~= 0 and xi.bots.mobByTargid(member, math.floor(noted / 2)) or nil
     if target ~= nil and target:isAlive() then
         M.sayNoSleep(member, target, noted % 2 == 0 and 'DARK' or 'LIGHT')
     end

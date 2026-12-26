@@ -21,6 +21,8 @@
 
 #include "map_engine.h"
 
+#include "map_progress.h"
+
 #include "common/debug.h"
 #include "common/huffman.h"
 #include "common/ipp.h"
@@ -72,6 +74,8 @@
 #include "utils/synthutils.h"
 #include "utils/trustutils.h"
 #include "utils/zoneutils.h"
+
+#include <magic_enum/magic_enum.hpp>
 
 #include <cstdlib>
 #include <thread>
@@ -297,6 +301,7 @@ auto MapEngine::init() -> Task<void>
     {
         scheduler_.postToMainThread(watchdogUpdater());
         scheduler_.postToWorkerThread(watchdogWatcher());
+        scheduler_.postToWorkerThread(sampleProgress());
     }
 
     // If this was a "--rebuild-navmeshes" run, we're using xi_map more like a tool. So, bail
@@ -319,6 +324,33 @@ auto MapEngine::init() -> Task<void>
     application_.markLoaded();
 }
 
+// Observe independently of the kill timer. The eventual crash stack can show
+// normal work that resumed while the watchdog was flushing the log.
+auto MapEngine::sampleProgress() -> Task<void>
+{
+    map_progress::Sampler sampler{ timer::now(), {} };
+    while (!scheduler_.closeRequested())
+    {
+        co_await scheduler_.yieldFor(1s);
+        if (scheduler_.closeRequested())
+        {
+            co_return;
+        }
+
+        const auto now       = timer::now();
+        const auto heartbeat = watchdogLastUpdate_.load();
+        const auto previous  = sampler.previous;
+        if (heartbeat != timer::time_point{} && sampler.due(now, heartbeat))
+        {
+            const auto point = map_progress::read();
+            const auto age   = std::chrono::duration_cast<std::chrono::milliseconds>(now - heartbeat).count();
+            const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
+            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={}",
+                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone);
+        }
+    }
+}
+
 auto MapEngine::watchdogUpdater() -> Task<void>
 {
     // Run "forever"
@@ -328,6 +360,7 @@ auto MapEngine::watchdogUpdater() -> Task<void>
         // will kill the server from a worker thread.
         // We do this because if the main thread is blocked severely enough to trigger the watchdog,
         // your server is degraded - likely beyond repair.
+        map_progress::mark(map_progress::Step::Heartbeat);
         watchdogLastUpdate_ = timer::now();
         co_await scheduler_.yieldFor(kMainThreadBacklogThreshold);
     }
@@ -364,6 +397,8 @@ auto MapEngine::watchdogWatcher() -> Task<void>
             {
                 ShowCriticalFmt("!!! INACTIVITY WATCHDOG HAS TRIGGERED !!!");
                 ShowCriticalFmt("Process main tick has taken {}ms or more.", period);
+                const auto point = map_progress::read();
+                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={}", point.sequence, magic_enum::enum_name(point.step), point.zone);
                 ShowCriticalFmt("Killing Process!!!");
 
                 // Allow some time for logging to flush
@@ -382,6 +417,7 @@ void MapEngine::sessionCleanup() const
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Sessions);
     networking().sessions().cleanupSessions(networking().ipp());
 
     zoneutils::ForEachZone(
@@ -395,6 +431,7 @@ void MapEngine::garbageCollect() const
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Collect);
     luautils::garbageCollectFull();
 }
 
@@ -402,6 +439,7 @@ auto MapEngine::persistSweep() -> Task<void>
 {
     TracyZoneScoped;
 
+    map_progress::mark(map_progress::Step::Persistence);
     PersistBatch batch;
 
     zoneutils::ForEachZone(

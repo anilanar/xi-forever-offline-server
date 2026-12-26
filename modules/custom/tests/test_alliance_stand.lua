@@ -1290,6 +1290,44 @@ F.zone.canReach = canReach
 A.clearCall(me, { paku }, 'away')
 F.noWay[paku.id], F.noWay[mira.id] = nil, nil
 
+-- A Plan member at Near range has stopped next to a pillar. Keep its
+-- distance, but reject both a blind spot and a nearby blind arrival.
+do
+    start(koten)
+    rows('front', 'behind', 'any', 3)
+    dragon.hitbox = 1
+    F.put(dragon, 0, 0)
+    F.put(koten, 0, 2)
+    F.put(paku, 15, 0)
+    local state = states[paku.id]
+    local function aim()
+        return S.aim(paku, state, me, S.watch(me, dragon), dragon.id, 'back', 'any', { 15 }, 11, 19, 3, false)
+    end
+
+    check(aim() == 'stay', 'a Plan caster stays at its range with a clear view')
+    function F.zone:lineOfSight(from, to)
+        return math.abs(from.z - to.z) > 1
+    end
+
+    S.back(paku, state, me, dragon, 15)
+    local point = F.moves[paku.id]
+    check(point and F.zone:lineOfSight(point, dragon:getPos()), 'a pillar at 15 yalms sends the caster to a visible spot')
+    F.moving[paku.id] = false
+    local goal = state.stand.goal
+    if goal then
+        F.put(paku, goal.ground.x, goal.ground.z)
+        function F.zone:lineOfSight()
+            return false
+        end
+
+        check(aim() ~= 'stay' and state.stand.goal == nil, 'an arrival that lost sight is refused')
+        check(aim() == nil, 'no visible alternative leaves the Plan fallback in charge')
+    end
+
+    F.zone.lineOfSight = nil
+    dragon.hitbox = 4.2
+end
+
 -----------------------------------
 -- without plans the release's ways
 -----------------------------------

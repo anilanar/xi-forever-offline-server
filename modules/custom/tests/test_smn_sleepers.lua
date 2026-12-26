@@ -45,7 +45,7 @@ local function monster(id)
     function m:isAlive() return self.alive end
     function m:isMob() return true end
     function m:getMod() return 0 end
-    function m:getModelSize() return 0.5 end
+    function m:getHitboxSize() return 0.5 end
     function m:getZoneID() return 1 end
     function m:getTarget() return self.foe end
     function m:hasStatusEffect(e) return self.fx[e] == true end
@@ -82,7 +82,7 @@ local function body(id)
     function b:isMob() return false end
     function b:isEngaged() return true end
     function b:getZoneID() return 1 end
-    function b:getModelSize() return 0.5 end
+    function b:getHitboxSize() return 0.5 end
     function b:getAnimation() return self.anim end
     function b:canUseMisc() return true end
     function b:hasRecast() return clock < self.rec end
@@ -105,7 +105,7 @@ local function body(id)
         function p:getHPP() return 100 end
         function p:getTarget() return self.target end
         function p:getCurrentAction() return self.target and 1 or 16 end
-        function p:getModelSize() return 0.5 end
+        function p:getHitboxSize() return 0.5 end
         function p:checkDistance() return 1 end
         function p:getMaster() return b end
         function p:addListener(event, name, fn) self.listeners[event .. name] = fn end

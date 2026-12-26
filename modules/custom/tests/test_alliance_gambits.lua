@@ -676,6 +676,8 @@ do
     local other = ent(true)
     other.name, other.mods[1165], other.hasImmunity = 'Fallen_Major', 11, bones.hasImmunity
     GetMobByID = function(id) return id == 0x1000000 + 4096 + 7 and other or nil end
+    xi.bots = type(xi.bots) == 'table' and xi.bots or {}
+    xi.bots.mobByTargid = function(who, targid) return GetMobByID(0x1000000 + who:getZoneID() * 4096 + targid) end -- (bots.lua)
     ally.vars.GAMBIT_NOSLEEP = 7 * 2
     GM.tellNoSleep(ally)
     check(#said == 3 and ally.vars.GAMBIT_NOSLEEP == 0, 'a second one of the same name: not said again')

@@ -83,12 +83,14 @@ local TOPICS =
         '!rse <race | own>  |  !rse day  |  shout "need tele holla" and a bot White Mage may answer',
     } },
     { 'me', 'your character', {
-        '!newyear  check the New Year event and this year\'s animal',
+        '!newyear  check the New Year event (on | off | auto to force it)',
         '!hardcore  your run: mode, rates and milestones  |  /hcicons  the mode shields beside names',
         '!mounts  the mounts you have and how to earn the rest  |  /mount  ride one',
+        '!helm  your gathering skills and where they can rise  |  !helm mining  every mining area',
         '!choco  call your raised chocobo or send it home  |  !choco ride | stable | home',
         '!dropsub  Randomized only: take your support job off (Mog House or a Nomad Moogle)',
         '!deliverybox  everything waiting in your delivery box at once',
+        '!app  a pairing code for the XIFO app, for characters made on a PS2, New 3DS or phone (PC: the launcher\'s PAIR APP)',
         '!merits up <name> [n]  |  !merits down <name>  |  !merits <name>  raise past the era limits with Expanded merit caps (Mog House)',
         '!squadgearfix [yes]  after "Squad gets all gear" was on: take off what your squad wears but was never given',
         '!betagifts  any Forever gift you are missing (shirt, patch, track pants, gloves)',
@@ -106,6 +108,8 @@ local TOPICS =
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
     { 'new', 'recent commands', {
+        '!app  XIFO app code for Hub characters  |  xiforever.com/my-hub  your PS2, 3DS and phone characters in one place',
+        '!helm  your gathering skills, HELM points and where to go  (Gathering skills, on by default: RULES > Skills & crafting)',
         '!newyear  New Year event status  |  /tell <Name> leave the ls  ask a bot to leave your linkshell',
         '/trove  use the Craft tab for materials and crystals when crafting from storage',
         'Stinkshell add-on  Equip the green pearl from login in LS1 (/l) or LS2 (/l2). Public across worlds, Discord, app and web.',
@@ -119,6 +123,7 @@ local TOPICS =
     { 'gm', 'GM commands (GM characters only)', {
         'GM commands start with ! too, e.g. !pos, !zone, !additem, !addkeyitem, !setplayerlevel, !exec.',
         '!homepoints [name] [all]  unlock every Home Point crystal for a character (all: also expansions switched off)',
+        '!helmspots next  walk through the gathering spots of the new areas and keep, move or drop them',
         'The full list with examples is in the Discord\'s #gm-commands channel.',
         'A Limit Break done by command: !exec player:setLevelCap(55)  (60, 65, 70, 75 for the later ones)',
     }, gmOnly = true },

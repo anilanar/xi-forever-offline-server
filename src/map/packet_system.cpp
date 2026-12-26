@@ -27,6 +27,7 @@
 #include "common/lua.h"
 #include "common/tracy.h"
 
+#include "compatibility/guards.h"
 #include "entities/char_entity.h"
 #include "map_session.h"
 #include "packets/basic.h"
@@ -205,6 +206,7 @@ void ValidatedPacketHandler(MapSession* const PSession, CCharEntity* const PChar
                        actualSize,
                        minSize,
                        maxSize);
+        compatibility::guards::onRejected(PSession, PChar, data);
         return;
     }
 
@@ -225,6 +227,7 @@ void ValidatedPacketHandler(MapSession* const PSession, CCharEntity* const PChar
     else
     {
         ShowWarningFmt("Invalid {} packet from {}: {}", T::name, PChar->getName(), result.errorString());
+        compatibility::guards::onRejected(PSession, PChar, data);
     }
 }
 

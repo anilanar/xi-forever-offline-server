@@ -52,6 +52,7 @@
 #include "ai/states/range_state.h"
 #include "ai/states/weaponskill_state.h"
 
+#include "compatibility/profile.h"
 #include "packets/c2s/0x077_group_change2.h"
 #include "packets/char_status.h"
 #include "packets/char_sync.h"
@@ -7231,6 +7232,19 @@ auto SendToZone(CCharEntity* PChar, const xi::ZoneId zoneId) -> bool
     {
         ShowInfoFmt("charutils::SendToZone : zone {} at player cap, denying {} (gm={})", zoneId, PChar->name, PChar->m_GMlevel);
         return false;
+    }
+
+    // An older client's install has no files for some zones: it goes to its home point instead
+    const auto homeZone = static_cast<uint16>(PChar->profile.home_point.destination);
+    if (!compatibility::zoneAvailable(PChar->PSession, static_cast<uint16>(zoneId)) && static_cast<uint16>(zoneId) != homeZone &&
+        compatibility::zoneAvailable(PChar->PSession, homeZone))
+    {
+        ShowInfoFmt("charutils::SendToZone : {}'s client ({}) has no data for zone {}; sending them to their home point", PChar->name, PChar->PSession->client.describe(), zoneId);
+        PChar->pushPacket<GP_SERV_COMMAND_SYSTEMMES>(0, 0, MsgStd::CouldNotEnter);
+        PChar->loc.boundary    = 0;
+        PChar->loc.p           = PChar->profile.home_point.p;
+        PChar->loc.destination = PChar->profile.home_point.destination;
+        return SendToZone(PChar, PChar->loc.destination);
     }
 
     db::preparedStmt("UPDATE chars "

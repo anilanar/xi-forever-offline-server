@@ -1,7 +1,8 @@
 local ID = zones[xi.zone.WINDURST_WALLS]
 
 return {
-    ['_6n2']                 = { messageSpecial = ID.text.DOORS_SEALED_SHUT },
+    -- Let Class Reunion and Carbuncle Debacle try before playing the sealed-door line.
+    ['_6n2']                 = { messageSpecial = ID.text.DOORS_SEALED_SHUT, preferFallback = true },
     ['Anini']                = { event = 319 },
     ['Aromu-Oromu']          = { event = 300 },
     ['Augu-Maugu']           = { event = 260 },
