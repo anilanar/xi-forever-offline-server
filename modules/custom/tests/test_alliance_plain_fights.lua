@@ -42,6 +42,7 @@ local code = table.concat({
     part('local CAMP_FIGHT = 20', '-- what to fight at camp'),
     part('xi.bots.ORDER_LEASH, xi.bots.ORDER_STALE', '-- (2026-12-06, parity audit gap 5) its gambit engine holds'),
     part('local function campTarget(', '-- its own spot around the camp'),
+    part('xi.bots.campTank = function', '-- true: this turn the tank'),
     part('xi.bots.CHOICE = 5', '-- (alliances, 2026-12-14, soak: with sleep rows'),
     part('xi.bots.raiseWait = function', '-- a member of the player\'s party (a character or a squad mate) by id'),
     part('xi.bots.stayOrFollow = function', '-- (2026-12-14, the owner: each "pt2 stay"'),
@@ -49,6 +50,7 @@ local code = table.concat({
     part('        local target = xi.bots.orderedTarget(leader)', '        -- (2026-12-06, parity audit) the squad\'s skillchain wait'),
     '\n        return target\nend',
 })
+assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bots.lua mobByTargid'))() -- (2026-12-23) the lookup by targid
 local choose = compile(code, 'bots.lua what it fights')()
 
 -- you; Oriel (PLD), Mira (WHM, stays back)
@@ -471,6 +473,87 @@ check(xi.bots.raiseNear(oriel, me, true), 'a Raise is offered: it does not go to
 coming = true
 check(xi.bots.raiseNear(oriel, me, false) and not xi.bots.raiseNear(mira, me, false), 'nor while one is being cast on it')
 check(src:find('if xi.bots.raiseNear(bot, leader, okR and offered, st) then\n            wait = math.huge', 1, true) ~= nil, '(asked before it goes)')
+
+-----------------------------------
+-- (2026-12-22, Discord tealeah_ / FalconX51 "WHM casting Dia on adds") the party on one monster, and on yours when you engage it
+-----------------------------------
+local bram = F.character(21000003, 'Bram', 1, true)
+bram.getGambitsEnabled = function() return true end
+bram.getNotorietyList = function() return hate[bram] or {} end
+states[bram:getID()] = { mode = 'follow' }
+F.party(me, oriel, mira, bram)
+A.register(me, bram, 1)
+A.setCall(me, { bram }, 'engage', 1)
+A.setCall(me, { bram }, 'defend', 'on')
+local function adds()
+    fresh()
+    states[bram:getID()] = { mode = 'follow' }
+    engage(bram, nil)
+    oriel.vars.SQUAD_ROLE = 1 -- (the Tank)
+    F.put(crab, 5, 0)
+    F.put(orc, 8, 0)
+    F.put(bat, 10, 0)
+    for _, mob in ipairs({ crab, orc, bat }) do
+        mob.alive = true
+        attacks(mob, oriel)
+    end
+end
+
+adds()
+engage(bram, bat)
+check(fights(mira) == bat, 'three on the party, Bram fights the Bat: Mira too, not the nearest')
+check(fights(oriel) == crab, '... the Tank takes the nearest')
+adds()
+engage(oriel, orc)
+engage(bram, bat)
+check(fights(mira) == bat, 'the Tank on one, Bram on another: Mira goes with Bram')
+adds()
+engage(oriel, orc)
+check(fights(mira) == orc, 'only the Tank fights: Mira fights with the Tank')
+adds()
+states[bram:getID()].order = bat:getID()
+engage(bram, bat)
+check(fights(mira) == crab, 'Bram has his own order: Mira does not follow it')
+adds()
+states[bram:getID()].markHold = true
+engage(bram, bat)
+check(fights(mira) == crab, 'Bram holds a place of his own: nor there')
+adds()
+states[mira:getID()].markHold = true
+engage(bram, bat)
+check(fights(mira) == crab, 'Mira holds a place of her own: the nearest')
+adds()
+F.put(bat, 40, 0)
+engage(bram, bat)
+check(fights(mira) == crab, 'the one Bram fights is beyond the Engage distance: not that one')
+
+adds()
+engage(oriel, orc)
+engage(mira, crab)
+engage(bram, crab)
+check(fights(mira) == crab, 'I fight nothing: Mira keeps hers')
+engage(me, bat)
+check(fights(mira) == bat and fights(bram) == bat, 'I engage the Bat: they leave theirs for mine')
+check(fights(oriel) == orc, '... the Tank keeps its own')
+states[mira:getID()].markHold = true
+check(fights(mira) == crab, '... and so does one that holds a place of its own')
+states[mira:getID()].markHold = nil
+F.put(bat, 40, 0)
+check(fights(mira) == crab, '... mine is beyond the Engage distance: they stay')
+F.put(bat, 10, 0)
+bat.vars.ALLY_SLEPT, bat.effects[xi.effect.SLEEP_I] = 1, true
+check(fights(mira) == crab, 'the group put mine to sleep: nobody leaves an awake one to wake it')
+bat.vars.ALLY_SLEPT, bat.effects[xi.effect.SLEEP_I] = nil, nil
+camp = { x = 0, z = 0, zone = 100, fight = 20 }
+check(fights(mira) == bat and fights(oriel) == orc, 'the same at a camp')
+camp = nil
+oriel.vars.SQUAD_ROLE = nil
+engage(bram, nil)
+for _, mob in ipairs({ crab, orc, bat }) do
+    mob.target = nil
+end
+
+F.party(me, oriel, mira)
 
 -----------------------------------
 -- without plans: the release's way

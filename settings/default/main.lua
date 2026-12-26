@@ -37,6 +37,7 @@ xi.settings.main =
     ENABLE_ROV       = 1,
     ENABLE_TVR       = 1,
     ENABLE_VOIDWATCH = 1, -- Not an expansion, but has its own storyline. (Not Implemented)
+    ENABLE_WOTG_NMS  = 0, -- (XI: Forever Offline) 1 = the recipes for the drops of the WotG-era NMs in older areas (content_tag WOTG_NMS). Keep it 1 whenever ENABLE_WOTG = 1 (the launcher does). The NMs: modules/init.txt custom/data/wotg_nms.
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.
@@ -126,6 +127,12 @@ xi.settings.main =
     GIL_RATE            = 1.000, -- Multiplies gil earned from quests.  Won't always display in game.
     AH_PRICE_RATE       = 1.000, -- XI: Forever Offline: auction house prices (the simulator's listings and bot players' sales). 1 = as they are.
     AH_OUT_OF_ERA       = 0,     -- XI: Forever Offline: 1 = the auction house simulator also stocks items newer than the era (ah_sim.py reads it from the launcher's rates.json).
+    BOT_AH_SHOPPING     = 1,     -- XI: Forever Offline: 1 = bot players buy gear and craft materials from real auction house listings first (yours too), 0 = as before (modules/custom/lua/bots_economy.lua).
+    BOT_AH_ONLY         = 0,     -- XI: Forever Offline: 1 = bot players buy only what is really for sale (listings and NPC shops).
+    BOT_BUY_RATE        = 1.000, -- XI: Forever Offline: how often and how much bot players buy on the auction house (0-5).
+    BOT_PAY_RATE        = 1.000, -- XI: Forever Offline: how much over the usual price bot players accept (0.5-3).
+    BOT_LIST_RATE       = 1.000, -- XI: Forever Offline: how many listings each bot player puts up (0-5; 0 = none).
+    BOT_ASK_RATE        = 1.000, -- XI: Forever Offline: what bot players ask for their own listings (0.5-3).
     FAME_RATE           = 1.000, -- XI: Forever Offline: multiplies fame earned from quests and other rewards.
     BAYLD_RATE          = 1.000, -- Multiples bayld earned from quests.
     -- Note: EXP rates are also influenced by conf setting
@@ -268,7 +275,7 @@ xi.settings.main =
     -- SPELL SPECIFIC SETTINGS
     STONESKIN_CAP                   = 350,   -- Soft cap for hp absorbed by stoneskin
     SNEAK_INVIS_DURATION_MULTIPLIER = 1,     -- multiplies duration of sneak, invis, deodorize to reduce player torture. 1 = retail behavior.
-    USE_OLD_CURE_FORMULA            = false, -- true/false. if true, uses older cure formula (3*MND + VIT + 3*(healing skill/5)) // cure 6 will use the newer formula
+    USE_OLD_CURE_FORMULA            = true, -- true/false. if true, uses older cure formula (3*MND + VIT + 3*(healing skill/5)) // cure 6 will use the newer formula
     USE_OLD_MAGIC_DAMAGE            = false, -- true/false. if true, uses older magic damage formulas
     USE_OLD_COUNTERSTANCE           = false, -- true/false. if true, Counterstance DEF = 1 + VIT/2 (+ Minne); gear/Protect ignored
 
@@ -358,6 +365,8 @@ xi.settings.main =
     GUILD_SHOP_HOLIDAYS          = false, -- true/false. Close each guild shop on its weekly holiday.
     ENABLE_COSMETIC_WARDROBE     = false, -- true/false. Mog Wardrobe 8 opens at 80 slots and only accepts the cosmetic item list. Requires the cosmetic_wardrobe modules.
     GUILD_SHOP_PERSISTENCE       = false, -- true/false. Guild shop stock and prices survive server restarts. Requires the guild_shop_persistence module.
+    NEW_YEAR_YEAR                = 0,     -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
+    NEW_YEAR_YEAR_ROUND          = 0,     -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
@@ -367,10 +376,14 @@ xi.settings.main =
     LINK_CONCIERGE_AGE_REQ       = 0,     -- days a character must be old before it can list its linkshell with a Linkshell Concierge (Phoenix: 45). 0 = at once (2026-12-17, the owner). The concierge's own text still says 45.
     TRADEABLE_DROPS              = 0,     -- 1 = on, 0 = off (as before). A drop that was later made Rare/Ex comes as its tradeable original (Bounding Boots -> Leaping Boots).
     HELM_REMEDY                  = 0,     -- 1 = on, 0 = off (the era). Fitting monsters can drop one extra mining, logging, harvesting, excavation, digging, gardening or fishing item (no real fish; not for Hardcore, Randomized or Era characters). modules/custom/late/helm_remedy.lua
+    HELM_SKILLS                  = 1,     -- 1 = on, 0 = off (the era). Mining, logging, harvesting and excavation become skills from 0 to 100: areas ask for a skill, more items unlock as it grows, 14 more areas get gathering points, and finds earn points for a shop in Lower Jeuno (not for bot players or for Hardcore, Randomized or Era characters). !helm shows them. modules/custom/late/helm_skills.lua
+    HELM_SKILL_RATE              = 1.000, -- Multiplies the HELM skill gained from each skill-up (2 = twice as fast). Only with HELM_SKILLS on.
+    HELM_CLUSTER_RATE            = 1.000, -- Multiplies the chance that a HELM find brings a cluster (1 = 2.5% for each of the skill's two kinds, 0 = none). Only with HELM_SKILLS on.
     GUILD_SHOPS_ALWAYS_STOCKED   = 0,     -- 1 = on, 0 = off (the era). Guild shops never run out of the items they sell.
     GUILD_SHOPS_ALWAYS_OPEN      = 1,     -- 1 = on, 0 = off (the era). Guild shops have no closing hours and no weekly holiday.
     CONQUEST_OWN_FIRST           = 0,     -- 1 = your nation counts as 1st in Conquest for shops, overseers and Signet (the tally itself is unchanged); 0 = off (the era). modules/custom/late/conquest_own_first.lua
     EPHEMERAL_MOOGLES            = 1,     -- 1 = on (default), 0 = off. The crafting guilds' Ephemeral Moogles (Seekers of Adoulin) keep your crystals. src/map/utils/zoneutils.cpp
+    PORTER_MOOGLES               = 1,     -- 1 = on (default), 0 = off. The towns' Porter Moogles (Abyssea era) keep gear on Moogle Storage Slips. src/map/utils/zoneutils.cpp
     DIG_SKILL_RATE               = 1.000, -- Multiplies the chocobo digging experience from each find (1 = the era, 2 = digging skill rises twice as fast). modules/custom/late/comforts.lua
     ANCESTRY_MOOGLES             = 0,     -- 1 = on, 0 = off (default). The Ancestry Moogles in Port San d'Oria, Port Bastok and Windurst Walls (Seekers of Adoulin) change your race, face, hair and size, free and as often as you like. src/map/utils/zoneutils.cpp, modules/custom/late/comforts.lua
     TREASURE_WAIT_MULTIPLIER     = 1.000, -- Multiplies the wait after a treasure chest or coffer is opened before one in that area gives loot again (the 15-60 minute "illusion"; 1 = the era, 0 = none). modules/custom/late/comforts.lua

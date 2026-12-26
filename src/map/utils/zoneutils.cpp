@@ -207,8 +207,12 @@ void InsertNPCs(CZone* PZone, const xi::ZoneId zoneId, const xi::data::Npcs& npc
         // same way with main.ANCESTRY_MOOGLES; comforts.lua makes the service free.
         const bool ancestryMoogle = std::string_view(entry.Script).starts_with("Ancestry_Moogle") &&
                                     settings::get<uint8>("main.ANCESTRY_MOOGLES") == 1;
+        // (2026-12-23, Minx, Dexee; the user: like the Ephemeral Moogles, on by default) the towns' Porter Moogles (Moogle
+        // Storage Slips, Abyssea era) the same way with main.PORTER_MOOGLES.
+        const bool porterMoogle = std::string_view(entry.Script).starts_with("Porter_Moogle") &&
+                                  settings::get<uint8>("main.PORTER_MOOGLES") == 1;
 
-        if (!ephemeralMoogle && !ancestryMoogle && !luautils::IsContentEnabled(entry.Content))
+        if (!ephemeralMoogle && !ancestryMoogle && !porterMoogle && !luautils::IsContentEnabled(entry.Content))
         {
             PNpc->loc.p.x = 0.f;
             PNpc->loc.p.y = 0.f;

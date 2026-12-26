@@ -21,6 +21,8 @@
 
 #include "zone_entities.h"
 
+#include "map_progress.h"
+
 #include "common/logging_context.h"
 #include "data/enums/detects.h"
 #include "data/enums/mob_mod.h"
@@ -1993,10 +1995,13 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     TracyZoneString(m_zone->getName());
     LogWith({ "zone", { { "name", m_zone->getName() }, { "id", m_zone->GetID() } } });
 
+    const auto zoneNumber = static_cast<std::uint16_t>(m_zone->GetID());
+    map_progress::mark(map_progress::Step::ZoneLua, zoneNumber);
     luautils::OnZoneTick(this->m_zone);
 
     rebuildSpatialGrid();
 
+    map_progress::mark(map_progress::Step::Mobs, zoneNumber);
     // Snapshot each list, then tick inline.
     tickEntityScratch_.clear();
     FOR_EACH_PAIR_CAST_SECOND(CMobEntity*, PMob, m_mobList)
@@ -2015,12 +2020,14 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     }
 
     // Check to see if any aggroable mobs should be aggroed by other mobs (snapshot then run inline).
+    map_progress::mark(map_progress::Step::Aggro, zoneNumber);
     tickEntityScratch_.assign(m_aggroableMobs.begin(), m_aggroableMobs.end());
     for (auto* PEntity : tickEntityScratch_)
     {
         co_await mobAggroCheck(static_cast<CMobEntity*>(PEntity), tick);
     }
 
+    map_progress::mark(map_progress::Step::Npcs, zoneNumber);
     //
     // NPC tick logic
     //
@@ -2036,6 +2043,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         co_await npcTick(static_cast<CNpcEntity*>(PEntity), tick);
     }
 
+    map_progress::mark(map_progress::Step::Pets, zoneNumber);
     //
     // Pet tick logic
     //
@@ -2051,6 +2059,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         co_await petTick(static_cast<CPetEntity*>(PEntity), tick);
     }
 
+    map_progress::mark(map_progress::Step::Trusts, zoneNumber);
     //
     // Trust tick logic
     //
@@ -2066,6 +2075,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         co_await trustTick(static_cast<CTrustEntity*>(PEntity), tick);
     }
 
+    map_progress::mark(map_progress::Step::Characters, zoneNumber);
     //
     // Char tick logic
     //
@@ -2081,6 +2091,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         co_await charTick(static_cast<CCharEntity*>(PEntity), tick);
     }
 
+    map_progress::mark(map_progress::Step::Cleanup, zoneNumber);
     //
     // Cleanup logic
     //
@@ -2157,6 +2168,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
 
     // Forcibly insert a yield here, so we allow other tasks (other zone ticks, etc.) to be
     // progressed while we deal with this non-client facing work when we can.
+    map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
     co_await scheduler_.yield();
 
     //

@@ -44,7 +44,7 @@ local foe = { alive = true }
 function foe:getID() return 777 end
 function foe:isAlive() return self.alive end
 function foe:isMob() return true end
-function foe:getModelSize() return 0.5 end
+function foe:getHitboxSize() return 0.5 end
 function foe:getZoneID() return 1 end
 
 -- one bot; dist: yalms to the enemy; the pact really goes when its action is over, one second after it was sent
@@ -64,7 +64,7 @@ local function newBot(job, dist)
     function b:isDead() return false end
     function b:isAlive() return true end
     function b:getZoneID() return 1 end
-    function b:getModelSize() return 0.5 end
+    function b:getHitboxSize() return 0.5 end
     function b:getAnimation() return self.anim end
     function b:canUseMisc() return self.pets end
     function b:hasRecast() return clock < self.recast end
@@ -89,7 +89,7 @@ local function newBot(job, dist)
         function p:getTarget() return self.target end
         function p:getPetID() return petId end
         function p:getCurrentAction() return self.target and 1 or 16 end
-        function p:getModelSize() return 0.5 end
+        function p:getHitboxSize() return 0.5 end
         function p:checkDistance() return self.dist end
         self.pet = p
     end

@@ -34,7 +34,7 @@ GetSystemTime = function() return math.floor(now) end
 GetEntityByID = function(id) return all[id] end
 xi.msg = { channel = { SYSTEM_3 = 6 } }
 xi.element = { FIRE = 1, ICE = 2, WIND = 3, EARTH = 4, THUNDER = 5, WATER = 6, LIGHT = 7, DARK = 8 }
-xi.job = { WAR = 1, WHM = 3, BLM = 4, RDM = 5 }
+xi.job = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, SMN = 15 } -- (2026-12-23: SMN, as that test's own table has it since its avatar orders)
 BotChat = function(id, _, text) record(all[id], 4, text) end
 xi.bots.partyWords = xi.bots.partyOrder
 package.path = ROOT .. '/?.lua;' .. package.path

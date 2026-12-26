@@ -2497,8 +2497,10 @@ auto FishingCheck(CCharEntity* PChar, uint8 fishingSkill, rod_t* rod, bait_t* ba
 
         if (item->quest_only)
         {
-            if (ItemHookPool.insert(std::make_pair(item, 100)).second)
+            constexpr uint16 hookChance = 100;
+            if (ItemHookPool.insert(std::make_pair(item, hookChance)).second)
             {
+                ItemHookChanceTotal += hookChance;
                 ItemPoolWeight += 1000;
             }
         }

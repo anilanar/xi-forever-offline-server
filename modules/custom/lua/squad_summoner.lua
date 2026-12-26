@@ -250,7 +250,7 @@ function S.avatarReady(pet, name, aim)
         -- (2026-11-30, DEV log: "Claw waits: the avatar is too far (4.9 yalms)" for 30 s while Garuda stood in melee range of
         -- a Goblin) checkDistance is centre to centre, the server's range counts both hitboxes on top of the pact's
         -- distance: so does this check (the old flat margin of 1 when a size cannot be read)
-        local okS, sizes = pcall(function() return (pet:getModelSize() or 0) + (aim:getModelSize() or 0) end)
+        local okS, sizes = pcall(function() return (pet:getHitboxSize() or 0) + (aim:getHitboxSize() or 0) end)
         local slack = (okS and type(sizes) == 'number' and sizes > 0) and sizes or S.REACH_MARGIN
         if okD and dist ~= nil and dist > S.pactReach(name) + slack then
             return false, string.format('too far (%.1f yalms)', dist)

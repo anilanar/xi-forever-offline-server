@@ -164,7 +164,31 @@ B.ask = function(bot, to, kind, text, shell)
 end
 
 -- you sent a bot a tell (bots.cpp -> xi.bots.onTell)
+-- (2026-12-23, Discord Crimson: a /tell to a squad mate, "they act like complete strangers") a squad mate that is out as
+-- a character answers its own player's tell as the squad mate it is, as it does in party chat (B.onParty): the squad's
+-- chat is asked first (xi.v2.party.tellMate: modules/custom/lua/squad_tell.lua). It takes the tell and answers by tell,
+-- or leaves it here (another player's tell, squad chat off, its helper not running); when it took it and no answer
+-- came, it calls the function handed over, and the bot answers after all.
 function B.onTell(bot, from, text)
+    local recruits = xi and xi.recruits
+    local tellMate = xi and xi.v2 and xi.v2.party and xi.v2.party.tellMate
+    if recruits and recruits.mateOf and tellMate then
+        local id = bot:getID()
+        local okM, mate = pcall(recruits.mateOf, id)
+        if okM and mate then
+            local okT, took = pcall(tellMate, from, bot, text, function()
+                local body = GetPlayerByID and GetPlayerByID(id)
+                if body then
+                    request(body, from, 'tell', text)
+                end
+            end)
+
+            if okT and took == true then
+                return
+            end
+        end
+    end
+
     request(bot, from, 'tell', text)
 end
 

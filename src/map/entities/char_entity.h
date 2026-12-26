@@ -296,6 +296,27 @@ struct PendingTrade
     }
 };
 
+// Cutscene actors (NPCs) sent to the client ahead of an event, so it needn't request each one before the event
+// starts (compatibility/cutscene.h). An ordinary event's actors go out with it and need nothing kept; this holds a
+// zone-in event's, which are worked out when the 0x00A goes out (its SendCount is their number), sent with the
+// client's 0x00C, and flagged in their 0x00E until the event ends, when this is cleaned. The zone's idle event
+// actors go along, unflagged.
+struct CutscenePreload
+{
+    uint16              zone{};
+    uint16              event{};
+    size_t              listed{};     // in the event's list, including actors the server has no entity for
+    std::vector<uint16> actors{};     // actor indexes, flagged
+    size_t              idleListed{}; // the same for the zone's idle event
+    std::vector<uint16> idle{};       // its actors that aren't in actors, not flagged
+    bool                pending{};    // not sent yet
+
+    void clean()
+    {
+        *this = {};
+    }
+};
+
 enum class WarpRequest : uint8
 {
     None      = 0,
@@ -383,6 +404,7 @@ public:
     EventPrep*            eventPreparation = nullptr; // Information about a potential upcoming event
     EventInfo*            currentEvent     = nullptr; // The currently ongoing event playing for the player
     std::list<EventInfo*> eventQueue;                 // The queued events to play for the player
+    CutscenePreload       cutscenePreload{};          // Cutscene actors sent ahead of the zone-in event
     bool                  inSequence{};               // True if the player is locked in a NPC sequence
     bool                  gotMessage{};               // Used to let the interaction framework know that a message outside of it was triggered.
 

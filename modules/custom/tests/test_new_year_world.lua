@@ -162,6 +162,61 @@ for _, s in ipairs(botSaid) do kinds[s.id] = s.text; ok(s.kind == 0, 'they /say 
 ok(kinds[1001] and kinds[1002] and not kinds[1], 'only bots')
 ok(W.botTick(clock + 10) == 0, 'not again until the next round')
 
+-- (2026-12-23, Discord Hasuko: "DonQuixote : trading crystals to the Horse family, free buffs") a New squad mate is a
+-- character too, a bot to the game: it never says the bot players' lines, and its own line comes as a squad mate's
+xi.v2 = { member = { cardOf = function(entity)
+    local id = type(entity) == 'number' and entity or entity:getID()
+    if id == 1003 then return 54, 1 end -- (mate id 54 of player 1)
+    return nil
+end } }
+ok(W.isMateBody(newPlayer(100, 1003)) == true and W.isMateBody(newPlayer(100, 1001)) == false, 'a squad mate\'s character is told from a bot player')
+zonePlayers = { [100] = { newPlayer(100, 1003), newPlayer(100, 1001), newPlayer(100, 1) } }
+botSaid = {}
+clock = clock + 1000
+rolls = { 0.01, 1, 0.01, 1, 0.01, 1 }
+ok(W.botTick(clock) == 1 and #botSaid == 1 and botSaid[1].id == 1001, 'in the family\'s field: the invited bot player says its line, the squad mate\'s character none')
+-- with every chance: still never
+botSaid = {}
+clock = clock + 1000
+zonePlayers = { [100] = { newPlayer(100, 1003) }, [231] = { newPlayer(231, 1003) } }
+rolls = { 0.0, 1, 0.0, 1 }
+ok(W.botTick(clock) == 0 and #botSaid == 0, 'a squad mate\'s character alone, in the field or in a town: nothing')
+-- an older server without modules/custom/v2/member.lua: as before (every bot may speak)
+local keepV2 = xi.v2
+xi.v2 = nil
+ok(W.isMateBody(newPlayer(100, 1003)) == false, 'without xi.v2.member nobody counts as a squad mate\'s character')
+xi.v2 = keepV2
+
+-- its own line: a New squad mate out as its character notices the New Year, under the name the squad knows it by
+local out = {}
+xi.recruits = { matesOut = function(player) return out end }
+local h = newPlayer(100, 1)
+h.vars.SQUAD_CHAT_OFF = 1
+vday = vday + 1
+ok(W.mateNotice(h) == false and (h.vars['[NewYear]MateDay'] or 0) == 0, 'no squad mate out yet: nothing, and the day is not used up')
+out = { 'DonQuixote' }
+rolls = { 1, 1 }
+ok(W.mateNotice(h) == true, 'a New squad mate (out as its character) notices the New Year')
+last = h.said[#h.said]
+ok(last.who == 'DonQuixote' and last.ch == 4 and last.text:find('Hurami', 1, true) ~= nil, 'in party chat, as the squad mate')
+ok(W.mateNotice(h) == false, 'once a Vana\'diel day, as before')
+-- squad chat on: the moment goes to the chat AI under that name
+local g = newPlayer(231, 1)
+vday = vday + 1
+ok(W.mateNotice(g) == true and #g.timers == 1, 'squad chat on: the AI is asked for the New squad mate too')
+inTxt = io.open('/tmp/ny_world_kit/squad-chat/in.txt'):read('*a')
+ok(inTxt:find('LOVEEV\tDonQuixote\tIt is the New Year', 1, true) ~= nil, 'the moment names the squad mate')
+-- Classic and New together: both can be picked
+local both = newPlayer(100, 1)
+both.vars.SQUAD_CHAT_OFF = 1
+both.party = { both, mate(2, 'Rayne') }
+local names = W.squadMates(both)
+ok(#names == 2 and names[1] == 'Rayne' and names[2] == 'DonQuixote', 'a Classic mate and a New one are both squad mates')
+-- a recruits module that fails: the Classic mates still count
+xi.recruits = { matesOut = function() error('boom') end }
+ok(#W.squadMates(both) == 1, 'a recruits module that fails: no error, the others still count')
+xi.recruits = nil
+
 -- the package
 local sent = {}
 function SendItemToDeliveryBox(name, id, qty, from) table.insert(sent, { name, id, qty, from }); return 0 end
@@ -184,7 +239,20 @@ ok(W.deliver(bot) == false and #sent == 0, 'bot players get none')
 local s = newPlayer(231, 8)
 sent = {}
 call('xi.player.onGameIn', s, false, false)
-ok(#sent == 3 and #s.timers == 1, 'logging in: the package, and a squad mate may speak')
+ok(#sent == 3 and #s.timers == #W.NOTICE_AT and #W.NOTICE_AT == 2, 'logging in: the package, and a squad mate may speak (a second look for one that arrives late)')
+-- the second look: the mate was not there at the first, and is at the second; then once a day
+xi.recruits = { matesOut = function() return s.matesNow or {} end }
+s.vars.SQUAD_CHAT_OFF = 1
+vday = vday + 1
+s.timers[1](s)
+ok(#s.said == 1, 'the first look, no squad mate there yet: nothing said (only the package\'s note)')
+s.matesNow = { 'Ryoshu' }
+rolls = { 1, 1 }
+s.timers[2](s)
+ok(#s.said == 2 and s.said[2].who == 'Ryoshu', 'the second look: the squad mate that came a moment later speaks')
+s.timers[1](s)
+ok(#s.said == 2, 'and not twice on one day')
+xi.recruits = nil
 sent = {}
 local z = newPlayer(231, 10)
 call('xi.player.onGameIn', z, false, true)

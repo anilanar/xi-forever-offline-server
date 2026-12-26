@@ -85,6 +85,7 @@ set(MAP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/map_engine.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_networking.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/map_networking.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/map_progress.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session_container.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session_container.h
     ${CMAKE_CURRENT_SOURCE_DIR}/map_session.cpp
@@ -200,6 +201,7 @@ target_link_libraries(xi_map_deps
         xi_common
         xi_data_core
         xi_ext_map
+        xi_compatibility
 )
 
 # Puts the objects of every group library below on its consumers' link lines, through
@@ -225,12 +227,14 @@ foreach(group
     xi_map_entities     # entities/
     xi_map_packets_c2s  # packets/c2s/
     xi_map_packets_s2c  # packets/ packets/s2c/
+    xi_map_compatibility # compatibility/ (older clients: the PS2 and 2009-2010 PC builds)
 )
     xi_add_map_group_library(${group})
 endforeach()
 
 add_subdirectory(action)
 add_subdirectory(ai)
+add_subdirectory(compatibility)
 add_subdirectory(data)
 add_subdirectory(entities)
 add_subdirectory(enums)

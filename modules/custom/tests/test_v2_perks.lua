@@ -120,6 +120,7 @@ local function newBody(id, name, main, sub, levels)
     b.setLevel = function(_, level) b.jobs[b.main].level = level; b.played = nil; b.jobs[b.main].exp = NEEDED - 1 end
     -- as the binding: no argument reads the limit; a limit under its own level is the level it plays at
     b.hasStatusEffect = function() return false end
+    b.updateHealth = function() end
     b.levelRestriction = function(_, n)
         if n == nil then return b.restrict or 0 end
         local own = (b.jobs[b.main] or { level = 1 }).level
@@ -554,6 +555,8 @@ body.getMainLvl = function()
     local own = (body.jobs[body.main] or { level = 1 }).level
     return (body.restrict and body.restrict < own) and body.restrict or own
 end
+local healthAt -- the level its Max HP and Max MP were last worked out at (levelRestriction does not do that)
+body.updateHealth = function() healthAt = body:getMainLvl() end
 owner.level = 30
 owner.getMainLvl = function() return owner.level end
 body.jobs[5].level = 40
@@ -563,6 +566,7 @@ serverVars[M.PERK_VAR .. 'levelLimit'] = 1
 told = {}
 check(R.levelLimit(body, owner, lr) == true and restricted[1] == 30 and body:getMainLvl() == 30 and lr.lvlCap == 30,
     'on: at its owner\'s level (40 -> 30), in memory (levelRestriction)')
+check(healthAt == 30, '... and with the HP and MP of that level')
 check(toldAbout('plays at your level (30)'), '... and its owner is told once')
 check(R.levelLimit(body, owner, lr) == false and #restricted == 1, 'laid already: nothing more at the next pass')
 body.restrict = nil -- (a change of area: built at its own level again)
@@ -570,6 +574,7 @@ check(R.levelLimit(body, owner, lr) == true and restricted[2] == 30, 'after a ch
 owner.level = 45
 check(R.levelLimit(body, owner, lr) == true and restricted[3] == 0 and body:getMainLvl() == 40 and lr.lvlCap == nil,
     'its owner went past it: its own level again (the limit taken off)')
+check(healthAt == 40, '... and its own HP and MP')
 check(R.levelLimit(body, owner, lr) == false and #restricted == 3, 'not above its owner: nothing to do')
 owner.level = 30
 R.levelLimit(body, owner, lr)

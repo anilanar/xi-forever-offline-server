@@ -77,7 +77,7 @@ food.foods =
     ['serving_of_vermillion_jelly'] = { name = "Vermillion Jelly", id = 5158, duration = 14400, kind = 'mage', price = 30000, mods = { { 'FOOD_MPP', 12 }, { 'FOOD_MP_CAP', 90 }, { 'INT', 6 }, { 'MPHEAL', 2 } } },
     ['slice_of_grilled_hare'] = { name = "Slice of Grilled Hare", id = 4371, duration = 10800, kind = 'attack', price = 800, mods = { { 'STR', 2 }, { 'INT', -1 }, { 'FOOD_ATTP', 30 }, { 'FOOD_ATT_CAP', 15 } } },
     ['slice_of_roast_mutton'] = { name = "Slice of Roast Mutton", id = 4437, duration = 10800, kind = 'attack', price = 1000, mods = { { 'STR', 3 }, { 'INT', -1 }, { 'FOOD_ATTP', 27 }, { 'FOOD_ATT_CAP', 30 } } },
-    ['tavnazian_salad'] = { name = "Tavnazian Salad", id = 4279, duration = 10800, kind = 'ranged', price = 6000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 } } },
+    ['tavnazian_salad'] = { name = "Tavnazian Salad", id = 4279, duration = 10800, kind = 'tank', price = 6000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 } } },
     ['tavnazian_taco'] = { name = "Tavnazian Taco", id = 5174, duration = 1800, kind = 'tank', price = 2000, mods = { { 'FOOD_HP', 20 }, { 'FOOD_MP', 20 }, { 'DEX', 4 }, { 'AGI', 4 }, { 'VIT', 6 }, { 'CHR', 4 }, { 'FOOD_DEFP', 25 }, { 'FOOD_DEF_CAP', 150 }, { 'HPHEAL', 1 }, { 'MPHEAL', 1 } } },
 }
 

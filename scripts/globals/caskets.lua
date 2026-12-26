@@ -429,6 +429,13 @@ local function getDrops(npc, dropType, zoneId)
     end
 end
 
+-- Bot-only groups open without a player event. Use the same one-time roll as onTrigger.
+xi.caskets.prepareTemporaryDrops = function(npc, zoneId)
+    if npc:getLocalVar('[caskets]LOOT_TYPE') == casketInfo.dropTypes.TEMP then
+        getDrops(npc, casketInfo.dropTypes.TEMP, zoneId)
+    end
+end
+
 -----------------------------------
 -- Temp item functions
 -----------------------------------

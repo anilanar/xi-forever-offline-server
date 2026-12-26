@@ -115,17 +115,30 @@ local function newBody(id, name)
             b.mlvl = b.jobs[job]
             setSLevel(b.jobs[b.sub] or 0)
         end
+        b.updateHealth() -- (changeJob does, and fills them)
+        b.hp, b.mp = b.maxHp, b.maxMp
         buildAbilities()
     end
     b.changesJob = function(_, job)
         b.sub = job -- (no SetSLevel: CLuaBaseEntity::changesJob)
         buildAbilities()
     end
+    -- charutils CalculateStats gives health.maxhp; GetMaxHP is health.modhp, which UpdateHealth alone sets (battle_entity.cpp)
+    b.updateHealth = function()
+        b.maxHp, b.maxMp = b.mlvl * 15, b.mlvl * 5
+        b.hp, b.mp = math.min(b.hp or 0, b.maxHp), math.min(b.mp or 0, b.maxMp)
+    end
+    b.getMaxHP = function() return b.maxHp end
+    b.getMaxMP = function() return b.maxMp end
+    b.setHP = function(_, n) b.hp = math.min(n, b.maxHp) end
+    b.setMP = function(_, n) b.mp = math.min(n, b.maxMp) end
     b.setLevel = function(_, level)
         b.mlvl = level
         b.jobs[b.main] = level
         setSLevel(b.jobs[b.sub] or 0)
         b.exp[b.main] = NEEDED - 1
+        b.updateHealth() -- (setLevel does, levelRestriction does not)
+        b.hp, b.mp = b.maxHp, b.maxMp
         buildAbilities()
     end
     b.levelRestriction = function(_, n)
@@ -232,6 +245,39 @@ mates[7].sjob = RDM
 R.rebuild(body)
 check(body.sub == RDM and body.mlvl == 30 and body.slvl == 15 and body.restrict == 30,
     string.format('!squad sub RDM while synced to 30: PLD30/RDM15 (%d/%d)', body.mlvl, body.slvl))
+check(body.maxHp == 450 and body.hp == 450 and body.maxMp == 150, string.format('... with the HP and MP of level 30 (%d/%d)', body.hp, body.maxHp))
+
+-- 5. (2026-12-23, Discord Hasuko) a level up under Level Sync: HP and MP stay those of the synced level
+body:levelRestriction(30)
+body.updateHealth() -- (as the Level Sync effect does)
+body.hp, body.mp = 100, 20
+jobs[7][PLD].level = 77
+check(R.rebuild(body) == true and body.jobs[PLD] == 77 and body.mlvl == 30, 'a level up while synced to 30: 77 of its own, plays at 30')
+check(body.maxHp == 450 and body.hp == 450 and body.maxMp == 150 and body.mp == 150,
+    string.format('synced to 30: filled to the HP and MP of level 30 (%d/%d, %d/%d)', body.hp, body.maxHp, body.mp, body.maxMp))
+-- a main job whose level on the character is the row's already, under the sync: at the synced level too
+mates[7].mjob = WAR
+R.rebuild(body)
+check(body.main == WAR and body.jobs[WAR] == 40 and body.mlvl == 30 and body.maxHp == 450 and body.hp == 450,
+    string.format('!squad job WAR (40) while synced to 30: plays at 30 (%d, %d/%d)', body.mlvl, body.hp, body.maxHp))
+mates[7].mjob = PLD
+R.rebuild(body)
+-- the party is synced to this squadmate: the sync follows its new level (party.cpp RefreshSync: level and stats, no UpdateHealth)
+body:levelRestriction(77)
+body.updateHealth()
+SquadSyncLevelled = function(who, _, level)
+    who:levelRestriction(level)
+end
+jobs[7][PLD].level = 78
+R.rebuild(body)
+check(body.mlvl == 78 and body.maxHp == 78 * 15 and body.hp == 78 * 15,
+    string.format('the sync target levels up: HP and MP of its new level (%d, %d/%d)', body.mlvl, body.hp, body.maxHp))
+SquadSyncLevelled = nil
+body:levelRestriction(0)
+body.updateHealth()
+jobs[7][PLD].level = 79
+R.rebuild(body)
+check(body.mlvl == 79 and body.hp == 79 * 15 and body.mp == 79 * 5, 'a level up without a sync: filled at its new level, as before')
 
 -- A live Dragoon keeps its pet until the new main job actually takes effect.
 local DRG, NIN = 14, 13

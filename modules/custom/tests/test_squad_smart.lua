@@ -148,8 +148,32 @@ do
     check(S.curePower(low) == 30 and S.cureEstimates(low, target)[1].heals == 22, 'a level 10 healer: Cure heals 22')
 
     xi.settings.main.USE_OLD_CURE_FORMULA = true
+    local classic = S.cureEstimates(whm, target)
+    check(classic[1].heals == 33 and classic[2].heals == 94 and classic[3].heals == 195 and
+        classic[4].heals == 391 and classic[5].heals == 651, 'classic Cure I through V at power 483')
+    check(classic[6].heals == est[6].heals, 'Cure VI keeps the newer formula')
     target.hp = 1400 - 30
-    check(ids(S.cureFit(whm, target)) == '6 5 4 3 2 1', 'the older formula: no estimate, the highest tier first (as Best Cure)')
+    check(ids(S.cureFit(whm, target)) == '1', 'classic Cure fits exactly at the 10 percent allowance')
+    target.hp = 1400 - 29
+    check(#S.cureFit(whm, target) == 0, 'classic Cure would overheal')
+    local healer = entity({ stats = { [1] = 34, [2] = 39 }, skill = 97 })
+    target.hp = 1400 - 82
+    check(S.cureEstimates(healer, target)[2].heals == 90, 'classic Cure II at 97 skill')
+    check(ids(S.cureFit(healer, target)) == '2 1', 'classic Cure II first when 82 HP are missing')
+    healer.mods[3] = 20
+    healer.effects[78] = true
+    check(S.cureEstimates(healer, target)[2].heals == 216, 'classic potency and Divine Seal')
+    -- (2026-12-22) the received bonus comes after Divine Seal, in the spell's own order: 90, sealed 180, +15% = 207
+    -- (one folded factor gave 180 * 2.3 = 206.999... and an estimate of 206)
+    healer.mods[3] = 0
+    target.mods[5] = 15
+    check(S.cureEstimates(healer, target)[2].heals == 207, 'classic Cure II with Divine Seal and +15% received heals 207')
+    target.hp = 1400 - 188
+    check(ids(S.cureFit(healer, target)) == '1', 'with 188 missing, 207 is over the 10 percent allowance (206.8): only Cure')
+    target.hp = 1400 - 189
+    check(ids(S.cureFit(healer, target)) == '2 1', 'with 189 missing, 207 fits within 207.9')
+    target.mods[5] = nil
+    healer.effects[78] = nil
     xi.settings.main.USE_OLD_CURE_FORMULA = false
 end
 
@@ -378,7 +402,8 @@ do
         and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
         'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
     check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
-        and cc:find('if (!listed.empty())', 1, true) ~= nil,
+        and cc:find('put(container.tp_skills, listed.empty() ? usable : listed);', 1, true) ~= nil
+        and cc:find('put(container.usable_skills, usable);', 1, true) ~= nil,
         'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')
     local gmem = readAll(ROOT .. '/modules/custom/lua/gambits_member.lua') or ''
     check(gmem:find('P.apply(leader, member, M.memberId(member, leader), member:getMainJob())', 1, true) ~= nil,

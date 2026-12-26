@@ -346,6 +346,12 @@ check(#casts == 0 and heard("couldn't get protectra off") and mira:getLocalVar('
     'Protectra while silenced: says so within 12 s and lets go')
 world() mira.song, lina.spells = true, {} run(1) say('protectra') mira.mp = 5 run(15)
 check(heard('out of mp'), 'out of MP when its turn comes: says so')
+-- (2026-12-23, Discord Sethy "Low MP Manafont (Manual Cast)") under Manafont a spell is free: no MP is no reason to refuse
+EFF.MANAFONT = 47
+world() lina.spells = {} mira.mp = 0 mira.effects[47] = true say('protectra') run(15)
+check(#casts > 0 and not heard('out of mp') and not heard('not enough mp'), 'no MP under Manafont: Protectra is cast')
+world() lina.spells = {} mira.mp = 0 say('protectra') run(15)
+check(#casts == 0 and heard('not enough mp'), 'no MP without it: still refused')
 
 world() say('for 1 hour') say('1 hour') run(3)
 check(#mira.used == 0 and #sten.used == 0, '"1 hour" is no two-hour')

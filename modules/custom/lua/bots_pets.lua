@@ -578,7 +578,7 @@ local function summonerInReach(bot, aim, S)
         return bot:checkDistance(aim)
     end)
     local okS, sizes = pcall(function()
-        return bot:getModelSize() + aim:getModelSize()
+        return bot:getHitboxSize() + aim:getHitboxSize()
     end)
 
     return not okD or type(dist) ~= 'number' or

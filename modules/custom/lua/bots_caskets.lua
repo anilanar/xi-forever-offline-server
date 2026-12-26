@@ -173,7 +173,7 @@ m:addOverride('xi.caskets.spawnCasket', function(player, mob, x, y, z, r)
         local spawn = npc:getLocalVar('[caskets]SPAWNTIME')
         if npc:getLocalVar('[caskets]SPAWNSTATUS') == 1 and spawn >= since
             and npc:getLocalVar('[caskets]PARTYID') == player:getLeaderID()
-            and npc:getLocalVar('[caskets]ITEMS_SET') == 1
+            and (npc:getLocalVar('[caskets]ITEMS_SET') == 1 or npc:getLocalVar('[caskets]LOOT_TYPE') == 1)
             and (not previous or previous[1] == 0 or previous[2] ~= spawn) then
             serial = serial + 1
             npc:setLocalVar(PREFIX .. 'SERIAL', serial)
@@ -273,6 +273,7 @@ function C.tick(bot, states)
         if job.extra then
             job.npc:setLocalVar('OPENED', 1)
         else
+            xi.caskets.prepareTemporaryDrops(job.npc, job.zone)
             job.npc:setLocalVar('[caskets]LOCKED', 0)
             job.npc:setLocalVar('[caskets]SPAWNSTATUS', 2)
         end

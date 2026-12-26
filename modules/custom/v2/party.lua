@@ -8,7 +8,8 @@
 --   the camp and who pulls      campInfo, campApply, campRestOn, campKeep, campNextPull, campPullStop,
 --                               campDragSpot, campPullEnd
 --   who answers a request       lineTaken, requestsOn, requestTaken, requestClaim, requestRelease, requestRead (the words of a line)
---   passing on chat             onBotSay, shell
+--   passing on chat             onBotSay, shell, tellMate (2026-12-23: its own player's tell to a squadmate's character is
+--                               the squad chat's to answer, as party chat is: modules/custom/lua/squad_tell.lua)
 --   a Rule Set into rules       spawnRules, profileFor, profileFromRules
 --   a Blue Mage's blue magic    blueSet, blueLearn
 --   how a mate looks            lookOf
@@ -61,6 +62,7 @@ xi.v2.SHARED =
     grantExp         = true,
     command          = true, -- (2026-12-14) !squad for a job asked in chat: the record changes as from the menu (bot_job_request.lua)
     jobAllowed       = true, -- (2026-12-14) whether !squad job / sub would take a job: a request is checked whole first
+    tellMate         = true, -- (2026-12-23) a tell from its own player to a squadmate's character: the squad's chat answers it (bots_chat.lua)
 }
 
 local warned = {}

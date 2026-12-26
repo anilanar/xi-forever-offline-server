@@ -56,7 +56,7 @@ local foe = { alive = true }
 function foe:getID() return 777 end
 function foe:isAlive() return self.alive end
 function foe:isMob() return true end
-function foe:getModelSize() return 0.5 end
+function foe:getHitboxSize() return 0.5 end
 function foe:getZoneID() return 1 end
 
 -- one bot; dist: yalms to the enemy; the pact really goes when its action is over, one second after it was sent
@@ -76,7 +76,7 @@ local function newBot(job, dist)
     function b:isDead() return false end
     function b:isAlive() return true end
     function b:getZoneID() return 1 end
-    function b:getModelSize() return 0.5 end
+    function b:getHitboxSize() return 0.5 end
     function b:getAnimation() return self.anim end
     function b:canUseMisc() return self.pets end
     function b:hasRecast() return clock < self.recast end
@@ -101,7 +101,7 @@ local function newBot(job, dist)
         function p:getTarget() return self.target end
         function p:getPetID() return petId end
         function p:getCurrentAction() return self.target and 1 or 16 end
-        function p:getModelSize() return 0.5 end
+        function p:getHitboxSize() return 0.5 end
         function p:checkDistance() return self.dist end
         self.pet = p
     end
@@ -176,7 +176,7 @@ owner.cv = {}
 
 -- 7. an area pact for the party
 owner.cv = { [S.choiceVar(16000020)] = S.NONE }
-local mate = { getID = function() return 55 end, isAlive = function() return true end, getZoneID = function() return 1 end, getModelSize = function() return 0.5 end }
+local mate = { getID = function() return 55 end, isAlive = function() return true end, getZoneID = function() return 1 end, getHitboxSize = function() return 0.5 end }
 b = withSet(newBot(15, 10))
 for _ = 1, 5 do clock = clock + 1 Pets.usePact(b, mate, 'HASTEGA', 1) Pets.fight(b, states[b.id], foe) end
 check(#b.pacts == 1 and b.pacts[1] == 570 and b.summons == 1, 'Hastega for a member without Haste: it goes: ' .. #b.pacts)

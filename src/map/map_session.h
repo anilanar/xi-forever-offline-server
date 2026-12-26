@@ -27,6 +27,7 @@
 #include "common/macros.h"
 #include "common/timer.h"
 
+#include "compatibility/client.h"
 #include "map_constants.h"
 #include "packets/s2c/0x00b_logout.h"
 
@@ -35,6 +36,15 @@
 enum class GP_GAME_LOGOUT_STATE : uint8_t;
 class CCharEntity;
 class Scheduler;
+
+// 16-bit serial-number comparison: true if `a` is strictly newer than `b`.
+// This is the rule the client applies to the server's datagram sequence numbers (a datagram whose
+// seq is not newer than the last one it accepted is dropped), so the server has to follow the same one.
+inline auto seqNewer(const uint16 a, const uint16 b) -> bool
+{
+    const uint16 diff = static_cast<uint16>(a - b);
+    return diff != 0 && diff < 0x8000;
+}
 
 struct MapSession
 {
@@ -70,6 +80,7 @@ struct MapSession
     timer::time_point            loginTime          = {};    // when the first C2S 0x00A for this key was taken
     timer::time_point            gameOkTime         = {};    // when C2S 0x00C arrived for this zone
     timer::time_point            addressChanged     = {};    // last time a 0x00A moved this session
+    compatibility::ClientInfo    client             = {};    // platform and build from the 0x00A; its profile translates packets (compatibility)
 
     // Store old blowfish data, when a player recieves 0x00B their key should increment
     // If it doesn't, and we can still successfully decrypt here, that means we need to resend 0x00B.

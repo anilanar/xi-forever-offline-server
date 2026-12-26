@@ -102,6 +102,19 @@ local items = H.randomCasket(r, { 1001, 1002, 0, 0 })
 check(items[1] ~= 0 and items[2] ~= 0 and items[1] ~= items[2] and items[3] == 0, 'casket: two different area items, empty slots stay empty')
 local same = H.randomCasket(plain, { 1001, 0, 0, 0 })
 check(same[1] == 1001, 'a regular casket is left alone')
+-- (2026-12-23, datadecay, Altair) the game's own caskets: an item casket's rolls are swapped, a temporary one's are not
+local function casketNpc(lootType) local v = { ['[caskets]LOOT_TYPE'] = lootType }; return { getLocalVar = function(_, k) return v[k] or 0 end } end
+local baseTrigger = getfenv(xi.caskets.onTrigger).super
+local rolled
+getfenv(xi.caskets.onTrigger).super = function(p, npc) rolled = xi.itemUtils.pickItemRandom({ 1001 }); return 'casket' end
+xi.itemUtils = xi.itemUtils or {}
+local basePick = xi.itemUtils.pickItemRandom
+xi.itemUtils.pickItemRandom = function(t) return t[1] end
+check(xi.caskets.onTrigger(r, casketNpc(2)) == 'casket' and (rolled == 1002 or rolled == 1003), 'the game\'s item casket: a Randomized roll is an item of the area')
+check(xi.caskets.onTrigger(r, casketNpc(1)) == 'casket' and rolled == 1001, 'the game\'s temporary-item casket keeps its own temporary items')
+check(xi.caskets.onTrigger(plain, casketNpc(2)) == 'casket' and rolled == 1001, 'a regular character\'s casket rolls are left alone')
+xi.itemUtils.pickItemRandom = basePick
+getfenv(xi.caskets.onTrigger).super = baseTrigger
 -- (2026-12-17, Hurami) the fifth job: a permadeath character, once all four jobs have reached 75
 local function jobsOf(p) local n = 0; for j = 1, 18 do if bit.band(p:getCharVar('[HC]Jobs'), bit.lshift(1, j)) ~= 0 then n = n + 1 end end; return n end
 local function eachJob(p, fn) for j = 1, 18 do if bit.band(p:getCharVar('[HC]Jobs'), bit.lshift(1, j)) ~= 0 then fn(j) end end end
