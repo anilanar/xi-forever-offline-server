@@ -232,6 +232,13 @@ Auto-play (2026-12-22, coordinator issue 241)
 
 Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
 - `trackid`: track mobs by id (`#NNN` = last 3 digits), and put them on the squad's pull list (`/trackid pull`).
+  - `/trackid ui` (2026-12-27, coordinator issue 513): a window with the zone's NMs. One click watches an NM and its
+    placeholders, one click takes exactly those off again.
+  - Its list is `data/nms.lua`, made by `tools/gen_nmdata.py` from the live server folder and the World Monitor's `nm_data.json`:
+    the server's own placeholder lists, not a guess by spawn point. Regenerate it after a server update, and after a change of
+    the expansions or the NM rates in the launcher, and copy it to `Ashita\addons\trackid\data`:
+    `py -P addons\trackid\tools\gen_nmdata.py C:\XIForeverOffline addons\trackid`
+  - Test: `tests/test_trackid_window.lua`.
 - `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
 
 Not included on purpose: launcher-written config files (`*_config.lua`, `kit_paths.lua`, `hardcore_*.lua`, ...),

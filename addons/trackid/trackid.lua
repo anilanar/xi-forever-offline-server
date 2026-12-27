@@ -7,6 +7,8 @@
 *                                    or a decimal index (dec147).
 *   /trackid t                       Track your current target.
 *   /trackid id                      Show your current target's ID (hex index and full ID).
+*   /trackid ui                      Open or close the window with the NMs of the zone you are in. One click watches an NM and its
+*                                    placeholders, one click on the same button takes them off again.
 *   /trackid search <name>           Find mob IDs by (part of) a name, e.g. /trackid search leaping.
 *   /trackid stop                    Stop tracking.
 *   /trackid watch add <ids> [label] Watch one or more IDs (comma separated) in the current zone.
@@ -36,7 +38,7 @@
 
 addon.name    = 'trackid';
 addon.author  = 'Claude for Anil';
-addon.version = '1.1';
+addon.version = '1.2';
 addon.desc    = 'Wide Scan track a mob by its ID, with an optional watch list.';
 addon.link    = '';
 
@@ -52,6 +54,7 @@ local default_settings = T{
     autotrack      = true,
     sound          = true,
     overlay        = true,
+    window         = false, -- the NM window is open
     watch          = T{ }, -- array of T{ zone = <zone id>, index = <target index>, label = <string> }
 };
 
@@ -67,6 +70,7 @@ local trackid = T{
     present  = T{ },     -- [index] = true while a watched mob is in the scan list
     last_seen = T{ },    -- [index] = T{ level, dx, dz, at }
     overlay_open = T{ true, },
+    window_open  = T{ true, },
     say_queue = T{ },    -- squad commands waiting to be sent
     say_at    = 0,       -- when the last one went out
 };
@@ -618,6 +622,7 @@ local function print_help()
         { '<id>', 'Track a mob now. 0D3 = hex ID, #251 = the number the game shows, 17219795 = full ID.' },
         { 't', 'Track your current target.' },
         { 'id', 'Show your current target\'s ID.' },
+        { 'ui', 'Open or close the window with this zone\'s NMs: one click watches an NM and its placeholders.' },
         { 'stop', 'Stop tracking.' },
         { 'watch add <ids> [label]', 'Watch IDs in this zone, comma separated (0D3,15D Stray Mary).' },
         { 'watch remove <ids>', 'Stop watching IDs in this zone.' },
@@ -791,6 +796,12 @@ ashita.events.register('command', 'command_cb', function (e)
         trackid.tracking = nil;
         trackid.pending = nil;
         msg('Stopped tracking.');
+        return;
+    end
+
+    if (sub == 'ui') then
+        trackid.settings.window = not trackid.settings.window;
+        settings.save();
         return;
     end
 
@@ -1057,9 +1068,218 @@ local function draw_overlay()
     end
 end
 
+--[[ The NM window (data\nms.lua, built from the server's own lists by tools\gen_nmdata.py) ]]--
+
+local COLOR = {
+    watched = { 1.0, 0.85, 0.3, 1.0 },
+    partly  = { 1.0, 0.65, 0.4, 1.0 },
+    plain   = { 1.0, 1.0, 1.0, 1.0 },
+    dim     = { 0.65, 0.65, 0.65, 1.0 },
+    button  = { 0.45, 0.33, 0.05, 1.0 }, -- the button of a watched NM
+};
+local GROUPS = { 'With a placeholder', 'Come back by themselves', 'Traded for or called' }; -- the rest folds away
+
+local nmdata = { all = nil, zone = nil, rows = nil };
+
+-- The rows of a zone: T{ name, level, group, how, ids = the NM's own indexes and then its placeholders', labels = by index, line, tip }
+local function nm_rows(zone)
+    if (nmdata.zone == zone) then return nmdata.rows; end
+    if (nmdata.all == nil) then
+        local f = loadfile(addon.path:append('\\data\\nms.lua'));
+        local ok_, d = false, nil;
+        if (f ~= nil) then ok_, d = pcall(f); end
+        nmdata.all = (ok_ and type(d) == 'table') and d or false;
+    end
+    nmdata.zone, nmdata.rows = zone, nil;
+    if (not nmdata.all) then return nil; end
+
+    -- An ID both ways: the number the game shows (the last three digits of the full ID) and the hex index of the other commands.
+    local function id_text(index)
+        return ('#%03d (%s)'):fmt((0x01000000 + zone * 0x1000 + index) % 1000, hex(index));
+    end
+    local rows = T{ };
+    for _, r in ipairs(nmdata.all[zone] or {}) do
+        local row = T{ name = r[1], group = r[4], how = r[7], ids = T{ }, labels = T{ } };
+        row.level = r[2] == 0 and '' or (r[2] == r[3] and ('Lv.%d'):fmt(r[2]) or ('Lv.%d-%d'):fmt(r[2], r[3]));
+        local own = T{ };
+        for _, idx in ipairs(r[5]) do
+            row.ids:append(idx);
+            row.labels[idx] = r[1];
+            own:append(id_text(idx));
+        end
+        local names, by_name = T{ }, { };
+        for i = 1, #r[6], 2 do
+            local idx, name = r[6][i], r[6][i + 1];
+            row.ids:append(idx);
+            row.labels[idx] = name .. ' PH';
+            if (by_name[name] == nil) then
+                by_name[name] = T{ };
+                names:append(name);
+            end
+            by_name[name]:append(id_text(idx));
+        end
+        -- Long lists are cut short in the row; the tooltip has them all.
+        local function list(ids, most)
+            if (#ids <= most) then return table.concat(ids, ', '); end
+            return ('%s and %d more'):fmt(table.concat(ids, ', ', 1, most), #ids - most);
+        end
+        local short, long = T{ }, T{ };
+        for _, name in ipairs(names) do
+            short:append(name .. ' ' .. list(by_name[name], 4));
+            long:append(name .. ' ' .. list(by_name[name], 120));
+        end
+        row.id_line = list(own, 3);
+        row.line = #short > 0 and ('Placeholder: ' .. table.concat(short, ', ')) or r[7];
+        row.tip = ('%s %s\n%s%s'):fmt(r[1], list(own, 120), #long > 0 and ('Placeholder: ' .. table.concat(long, ', ') .. '\n') or '', r[7]);
+        rows:append(row);
+    end
+    nmdata.rows = rows;
+    return rows;
+end
+
+-- How many of a row's IDs are watched. set: [index] = true for what is watched in this zone.
+local function row_count(row, set)
+    local n = 0;
+    for _, idx in ipairs(row.ids) do
+        if (set[idx]) then n = n + 1; end
+    end
+    return n;
+end
+
+-- Watches the NM and every placeholder. What is on the list already keeps its own label.
+local function row_add(row, zone)
+    for _, idx in ipairs(row.ids) do
+        if (watch_entry(idx, zone) == nil) then
+            trackid.settings.watch:append(T{ zone = zone, index = idx, label = row.labels[idx] });
+        end
+    end
+    settings.save();
+    trackid.next_scan = math.min(trackid.next_scan, now() + 1);
+end
+
+-- Takes exactly these IDs off the list of this zone.
+local function row_remove(row, zone)
+    for _, idx in ipairs(row.ids) do
+        local _, i = watch_entry(idx, zone);
+        while (i ~= nil) do
+            table.remove(trackid.settings.watch, i);
+            _, i = watch_entry(idx, zone);
+        end
+        trackid.present[idx] = nil;
+        trackid.last_seen[idx] = nil;
+    end
+    settings.save();
+end
+
+-- Every text goes through TextUnformatted: the others read a percent sign as a format.
+local function text(color, s)
+    imgui.PushStyleColor(ImGuiCol_Text, color);
+    imgui.TextUnformatted(s);
+    imgui.PopStyleColor(1);
+end
+
+local function draw_row(row, key, set, zone)
+    local n, all = row_count(row, set), #row.ids;
+    local width = { imgui.GetFontSize() * 5, 0 };
+    local add, remove = false, false;
+
+    imgui.BeginGroup();
+    if (n == all) then
+        imgui.PushStyleColor(ImGuiCol_Button, COLOR.button);
+        remove = imgui.Button('Remove##tid_a' .. key, width);
+        imgui.PopStyleColor(1);
+    else
+        add = imgui.Button((n == 0 and 'Watch' or 'Add rest') .. '##tid_a' .. key, width);
+        if (n > 0) then
+            remove = imgui.Button('Remove##tid_r' .. key, width);
+        end
+    end
+    imgui.EndGroup();
+
+    imgui.SameLine();
+    imgui.BeginGroup();
+    imgui.PushTextWrapPos(0);
+    local state = n == 0 and '' or (n == all and '  - watched' or ('  - %d of %d watched'):fmt(n, all));
+    text(n == 0 and COLOR.plain or (n == all and COLOR.watched or COLOR.partly), ('%s  %s  %s%s'):fmt(row.name, row.level, row.id_line, state));
+    text(COLOR.dim, row.line);
+    imgui.PopTextWrapPos();
+    imgui.EndGroup();
+    if (imgui.IsItemHovered()) then
+        imgui.BeginTooltip();
+        imgui.PushTextWrapPos(imgui.GetFontSize() * 30);
+        imgui.TextUnformatted(row.tip);
+        imgui.PopTextWrapPos();
+        imgui.EndTooltip();
+    end
+
+    if (add) then row_add(row, zone); end
+    if (remove) then row_remove(row, zone); end
+end
+
+local function draw_window()
+    if (not trackid.settings.window) then return; end
+    local zone = current_zone();
+    if (zone == nil or zone == 0) then return; end
+
+    local rows = nm_rows(zone);
+    local flags = bit.bor(ImGuiWindowFlags_NoFocusOnAppearing, ImGuiWindowFlags_NoNav);
+    imgui.SetNextWindowSize({ 380, 320 }, ImGuiCond_FirstUseEver);
+    imgui.SetNextWindowBgAlpha(0.85);
+    if (imgui.Begin('NMs of ' .. zone_name(zone) .. '###trackid_nms', trackid.window_open, flags)) then
+        if (not trackid.settings.watch_enabled) then
+            text(COLOR.partly, 'The watch scan is off.');
+            imgui.SameLine();
+            if (imgui.Button('Turn on##tid_scan')) then
+                trackid.settings.watch_enabled = true;
+                trackid.next_scan = 0;
+                settings.save();
+            end
+        end
+
+        if (rows == nil) then
+            text(COLOR.dim, 'data\\nms.lua is missing.');
+        elseif (#rows == 0) then
+            text(COLOR.dim, 'No NMs are known in this zone.');
+        else
+            local set = { };
+            for _, w in ipairs(zone_watch()) do set[w.index] = true; end
+            local shown, others, watched = nil, 0, 0;
+            for i, row in ipairs(rows) do
+                if (row.group <= #GROUPS) then
+                    if (shown ~= row.group) then
+                        shown = row.group;
+                        text(COLOR.dim, GROUPS[shown]);
+                        imgui.Separator();
+                    end
+                    draw_row(row, i, set, zone);
+                else
+                    others = others + 1;
+                    if (row_count(row, set) > 0) then watched = watched + 1; end
+                end
+            end
+            if (others > 0) then
+                local label = ('Quests, battlefields and events: %d%s###tid_others%d'):fmt(others, watched > 0 and (', %d watched'):fmt(watched) or '', zone);
+                if (imgui.CollapsingHeader(label)) then
+                    for i, row in ipairs(rows) do
+                        if (row.group > #GROUPS) then draw_row(row, i, set, zone); end
+                    end
+                end
+            end
+        end
+    end
+    imgui.End();
+
+    if (not trackid.window_open[1]) then
+        trackid.window_open[1] = true;
+        trackid.settings.window = false;
+        settings.save();
+    end
+end
+
 ashita.events.register('d3d_present', 'present_cb', function ()
     tick();
     draw_overlay();
+    draw_window();
 end);
 
 ashita.events.register('load', 'load_cb', function ()

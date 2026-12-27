@@ -12,6 +12,8 @@ import sys
 
 import yaml
 
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # the same result, many times faster
+
 
 def enabled_data_dirs(server):
     """Data folders listed in modules/init.txt (a listed parent covers its children)."""
@@ -43,7 +45,7 @@ def nice(name):
 def build_zone(files):
     templates, spawns, slots = {}, {}, None
     for i, f in enumerate(files):
-        d = yaml.safe_load(open(f, encoding="utf-8")) or {}
+        d = yaml.load(open(f, encoding="utf-8"), Loader=LOADER) or {}
         for k, v in (d.get("templates") or {}).items():
             t = templates.setdefault(k, {})
             if isinstance(v, dict):
