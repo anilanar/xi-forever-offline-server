@@ -173,6 +173,29 @@ Squad camp: pulls wait for Provoke (2026-12-23, coordinator issue 241)
   seconds left (10). Wraps `SQUAD_CAMPX.ready` of `squad.lua` and overrides `provoke.onUseAbility` to count the seconds from the
   use. No tank with Provoke at the camp, or 45 seconds of waiting: pulls go on. Test: `tests/test_provoke_wait.lua`.
 
+Squad camp: pull exact monsters by id (2026-12-27, coordinator issue 506)
+- `lua/squad_camp_ids.lua` (new) and small hooks in upstream's `lua/squad.lua`, each marked `(Anil, #506`: the camp's pull list
+  takes monster ids beside names. `!squad camp want #126` (the hex index, as `trackid` prints it), `0D3`, `0x126` or the full
+  number `17187110`; several in one line, mixed with names. `want add ...` and `want remove ...` say what they do, and `want
+  remove ids` takes every id off and leaves the names. One name alone still toggles; an id, and a line with several, only adds, so
+  a list sent twice stays.
+- Only that one monster is pulled; while everything on the list is down the puller waits at camp. A notorious monster is pulled only
+  by its exact id. The level limit (25 over the camp's level), range, floors, the two minutes after a pull that was given up, links,
+  pull priority and page bonus work for an id as for a name. An id of another area, or one that does not exist, is refused.
+- `addons/trackid`: `/trackid pull <ids> | t | watch | off` sends these commands.
+- The squad menu (`Ashita\addons\servermenu`, the launcher's, not in this repo) gets one lit button per id and "Add my target".
+  The menu asks for them only when the server says `campids|1`, so an old menu and an old server both keep working.
+- **A launcher update overwrites `squad.lua` and the menu. To put them back:**
+  1. `squad.lua`: merge upstream into this branch as always (it is one of the files both sides change now) and copy the merged
+     file to `server\modules\custom\lua\`, with the server off. `squad_camp_ids.lua` survives an update by itself.
+  2. The menu, with the game closed: `py C:\XIForeverOffline\backups\servermenu-pull-by-id\patch_menu.py <file>` for both
+     `addons-src\servermenu\servermenu.lua` and `Ashita\addons\servermenu\servermenu.lua` (the launcher copies the first over
+     the second at every PLAY, so both are needed). It changes a file only when all its places are found, else it says which one is
+     missing; `servermenu.patch` beside it shows the change.
+  3. Until `squad.lua` is back, do not use `/trackid pull`: the released command takes `add` for a monster's name.
+     `!squad camp want any` clears that.
+- Tests: `tests/test_squad_camp_ids.lua`, `tests/test_trackid_pull.lua`, and `test_menu_pull_ids.lua` in the backup folder.
+
 Squad camp: casters (2026-12-23, coordinator issue 241)
 - `late/zz_caster_camp.lua` (new) wraps `xi.bots.casterTurn` and `xi.bots.casterSpot` of `bots.lua` for squad mates that are
   characters (New), only while a squad camp is on. A caster with a monster on it walks to the camp spot (or to the tank within
@@ -208,7 +231,7 @@ Auto-play (2026-12-22, coordinator issue 241)
 - Tests: `tests/test_autoplay.lua`, `test_autoplay_nav.lua`, `test_autoplay_packets.lua` (LuaJIT, no server needed).
 
 Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIForeverOffline\Ashita\addons\`)
-- `trackid`: track mobs by id (`#NNN` = last 3 digits).
+- `trackid`: track mobs by id (`#NNN` = last 3 digits), and put them on the squad's pull list (`/trackid pull`).
 - `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
 
 Not included on purpose: launcher-written config files (`*_config.lua`, `kit_paths.lua`, `hardcore_*.lua`, ...),

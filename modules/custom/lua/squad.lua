@@ -2502,12 +2502,7 @@ local function campWantLabel(c)
         return nil
     end
 
-    local out = {}
-    for _, name in ipairs(list) do
-        out[#out + 1] = tostring(name):gsub('_', ' ')
-    end
-
-    return table.concat(out, ', ')
+    return require('modules/custom/lua/squad_camp_ids').label(c, list) -- (Anil, #506: names, and ids as "Forest Hare #126")
 end
 
 -- Links: monsters of the same kind close together come as a group when one is pulled. The puller counts the ones around a
@@ -2625,6 +2620,7 @@ local function campPick(player, c)
 
     local range = campRange(player)
     local wants = campWants(c)
+    local wantIds = require('modules/custom/lua/squad_camp_ids').ranks(wants) -- (Anil, #506) exact monsters on the list: index -> place
     local best, bestD = nil, math.huge
     local avoid = SQUAD_CAMPX.linkAvoid(player)
     local linkPool = (SQUAD_LINK.on or avoid > 0) and squadLinkPool(zone) or {}
@@ -2640,7 +2636,8 @@ local function campPick(player, c)
 
     for _, mob in ipairs(zone:getMobs() or {}) do
         local ok, usable, rank = pcall(function()
-            if not mob:isAlive() or mob:isNM() or mob:isEngaged() then
+            local idPlace = wantIds[mob:getID() % 4096]
+            if not mob:isAlive() or (mob:isNM() and idPlace == nil) or mob:isEngaged() then -- (Anil, #506: an NM only by its id)
                 return false
             end
 
@@ -2657,7 +2654,7 @@ local function campPick(player, c)
 
                 local name = mob:getName()
                 for i, wanted in ipairs(wants) do
-                    if campNameMatches(name, wanted) then
+                    if i == idPlace or campNameMatches(name, wanted) then
                         return true, i -- (2026-12-16) its place on the list, for pull priority
                     end
                 end
@@ -8978,7 +8975,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
         -- (servermenu 1.8) what the puller goes for, and the kinds of monster around the camp
         if c then
-            say(player, 'squadpanel:campwant|' .. (c.want or '-'))
+            if not require('modules/custom/lua/squad_camp_ids').long(c) then
+                say(player, 'squadpanel:campwant|' .. (c.want or '-'))
+            end
+
+            for _, line in ipairs(require('modules/custom/lua/squad_camp_ids').panelLines(player, c, campWants(c))) do -- (Anil, #506)
+                say(player, line)
+            end
+
             -- (2026-12-16, servermenu: pull priority) campprio|<priority 1/0>|<page 1/0>; the picks' order is campwant's
             pcall(function() say(player, require('modules/custom/lua/squad_camp_prio').panelLine(player)) end)
             for _, k in ipairs(campKinds(player, c)) do
@@ -9461,6 +9465,14 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 return
             end
 
+            -- (Anil, #506) ids, several in one line, add / remove (squad_camp_ids.lua): many = the new list, false = nothing changed,
+            -- nil = one name or any, as before
+            local many, one = require('modules/custom/lua/squad_camp_ids').command(player, c, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10 }, campWants(c), campNameMatches, say)
+            if many == false then
+                return
+            end
+
+            raw = one or raw
             local marker, name = raw:sub(1, 1), raw
             if marker ~= '+' and marker ~= '-' then
                 marker = ''
@@ -9468,13 +9480,13 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 name = raw:sub(2):match('^%s*(.-)%s*$')
             end
 
-            if marker == '' and string.lower(name) == 'any' then
+            if many == nil and marker == '' and string.lower(name) == 'any' then
                 c.want = nil
                 say(player, 'Your puller goes for anything of a good level again.')
                 return
             end
 
-            local list = campWants(c)
+            local list = many or campWants(c)
             local at = nil
             for i, existing in ipairs(list) do
                 if campNameMatches(existing, name) then
@@ -9483,7 +9495,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             end
 
             -- A menu pick toggles: picking a kind that is already on the list takes it off.
-            if marker == '-' or (marker == '' and at ~= nil) then
+            if many ~= nil then
+                at = nil -- (the list is made already)
+            elseif marker == '-' or (marker == '' and at ~= nil) then
                 if at ~= nil then
                     table.remove(list, at)
                 end
@@ -9771,6 +9785,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                 say(player, campStatus(player))
             else
                 local pos = player:getPos()
+                require('modules/custom/lua/squad_camp_ids').moved(c, campWants(c), player:getZoneID()) -- (Anil, #506)
                 c.zone, c.x, c.y, c.z = player:getZoneID(), pos.x, pos.y, pos.z
                 campApplyAll(player)
                 if rawget(xi, 'alliance') and type(rawget(xi, 'alliance').marks) == 'table' then
@@ -9785,6 +9800,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             camps[charId] = { zone = player:getZoneID(), x = pos.x, y = pos.y, z = pos.z, puller = old and old.puller or 0, state = 'idle', pulls = old and old.pulls or 0,
                               pullerBot = old and old.pullerBot or nil, -- (2026-12-12) a character puller stays the puller too
                               want = old and old.zone == player:getZoneID() and old.want or nil,
+                              wantNames = old and old.zone == player:getZoneID() and old.wantNames or nil, -- (Anil, #506)
                               paused = true } -- (waits for Start: !squad camp start, or the Start button)
             campApplyAll(player)
             if rawget(xi, 'alliance') and type(rawget(xi, 'alliance').marks) == 'table' then
@@ -9795,7 +9811,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             if type(xi.squad.pack) == 'table' then
                 pcall(xi.squad.pack.onCommand, player, 'hold')
             end
-            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name or any>|pullat <HP %>|healermp <MP %>|othersmp <MP %>|readyhp <HP %>|opener spell <name>')
+            say(player, 'Who pulls: !squad pull <slot>  (a mate)  or  !squad pull <bot name>  or  !squad pull me  |  !squad camp off  |  !squad camp pause|resume|status|move|range <yalms>|want <Monster_Name, #id or any>|pullat <HP %>|healermp <MP %>|othersmp <MP %>|readyhp <HP %>|opener spell <name>')
         end
 
         SQUAD_CAMPX.push(player, true) -- (F7) the menu's compact controls follow the command
