@@ -20,6 +20,11 @@
 *   /trackid sound on | off          Play a sound on alerts (default on).
 *   /trackid overlay on | off        Show the small distance/direction window (default on).
 *
+*   /trackid pull <ids>              Put mobs of this zone on your squad camp's pull list (comma or space separated).
+*   /trackid pull t                  The same with your current target.
+*   /trackid pull watch              The same with every mob you watch in this zone.
+*   /trackid pull off                Take every ID off the pull list; monster names picked in the Squads menu stay.
+*
 *   /trackid scan                    List what Wide Scan sees right now, with IDs and distances.
 *   /trackid debug                   Print the Wide Scan packets as they come and go.
 *
@@ -31,7 +36,7 @@
 
 addon.name    = 'trackid';
 addon.author  = 'Claude for Anil';
-addon.version = '1.0';
+addon.version = '1.1';
 addon.desc    = 'Wide Scan track a mob by its ID, with an optional watch list.';
 addon.link    = '';
 
@@ -62,6 +67,8 @@ local trackid = T{
     present  = T{ },     -- [index] = true while a watched mob is in the scan list
     last_seen = T{ },    -- [index] = T{ level, dx, dz, at }
     overlay_open = T{ true, },
+    say_queue = T{ },    -- squad commands waiting to be sent
+    say_at    = 0,       -- when the last one went out
 };
 
 settings.register('settings', 'settings_update', function (s)
@@ -493,6 +500,118 @@ local function cmd_search(text)
     end
 end
 
+--[[ The squad's pull list (!squad camp want, squad.lua and squad_camp_ids.lua on the server) ]]--
+
+local SAY_GAP  = 2.5; -- the game drops a chat line that comes too soon after another one
+local SAY_IDS  = 16;  -- IDs in one line
+
+local function send_squad()
+    if (#trackid.say_queue == 0 or now() - trackid.say_at < SAY_GAP) then return; end
+    trackid.say_at = now();
+    AshitaCore:GetChatManager():QueueCommand(1, table.remove(trackid.say_queue, 1));
+end
+
+local function pull_add(ids)
+    local names, seen, part = T{ }, T{ }, T{ };
+    local function flush()
+        if (#part > 0) then
+            trackid.say_queue:append('/say !squad camp want add ' .. table.concat(part, ','));
+            part = T{ };
+        end
+    end
+    for _, idx in ipairs(ids) do
+        if (not seen[idx]) then
+            seen[idx] = true;
+            names:append(display_name(idx));
+            part:append('#' .. hex(idx));
+            if (#part == SAY_IDS) then flush(); end
+        end
+    end
+    flush();
+    local more = #names > 8 and (' and %d more'):fmt(#names - 8) or '';
+    msg(('To the squad\'s pull list: %s%s.'):fmt(table.concat(names, ', ', 1, math.min(#names, 8)), more));
+    send_squad();
+end
+
+-- One typed ID for the pull list. Unlike tracking, this never guesses: a full ID of another zone is refused, and so is a
+-- number the game shows (#251) that fits several mobs here, unless one of them is your target.
+local function parse_pull_id(s)
+    local full = s:match('^#?(%d%d%d%d%d+)$');
+    if (full ~= nil) then
+        local id = tonumber(full, 10);
+        if (math.floor(id / 0x1000) ~= 0x1000 + current_zone()) then
+            return nil, s .. ' is not a mob of this zone.';
+        end
+    elseif (s:match('^#%d%d?%d?%d?$')) then
+        local all, mobs, d = tail_candidates(tonumber(s:sub(2), 10), #s - 1), T{ }, zone_data(current_zone());
+        for _, i in ipairs(all) do
+            if (d == nil or d.mobs[i] ~= nil) then mobs:append(i); end
+        end
+        if (#mobs == 0) then
+            return nil, 'No mob of this zone shows as ' .. s .. '.';
+        end
+        if (#mobs > 1 and mobs[1] ~= target_index()) then
+            local list = T{ };
+            for _, i in ipairs(mobs) do list:append(display_name(i)); end
+            return nil, ('%s fits %d mobs here: %s. Use the hex ID, or target it and type /trackid pull t'):fmt(s, #mobs, table.concat(list, ', '));
+        end
+        return mobs[1];
+    end
+    local n = parse_id(s);
+    if (n == nil) then
+        return nil, 'Not a valid ID: ' .. s .. '. Try 0D3 (hex), #251 (the number the game shows) or 17219795 (full ID).';
+    end
+    return n;
+end
+
+local function cmd_pull(args)
+    local sub = (args[3] or ''):lower();
+    if (sub == '') then
+        err('Usage: /trackid pull <ids> | t | watch | off');
+        return;
+    end
+
+    if (sub == 'off') then
+        trackid.say_queue = T{ '/say !squad camp want remove ids' };
+        msg('Taking the IDs off the squad\'s pull list. Names on it stay.');
+        send_squad();
+        return;
+    end
+
+    if (sub == 't' or sub == 'target') then
+        local ti = target_index();
+        if (ti == nil) then
+            err('You have no target.');
+            return;
+        end
+        pull_add({ ti });
+        return;
+    end
+
+    local ids = T{ };
+    if (sub == 'watch') then
+        for _, w in ipairs(zone_watch()) do ids:append(w.index); end
+        if (#ids == 0) then
+            err('You watch nothing in ' .. zone_name(current_zone()) .. '. Add with /trackid watch add <ids or name>');
+            return;
+        end
+    else
+        for part in table.concat(args, ',', 3):gmatch('[^,]+') do
+            local n, why = parse_pull_id(part);
+            if (n == nil) then
+                err(why .. ' Nothing was sent.');
+                return;
+            end
+            ids:append(n);
+        end
+        if (#ids == 0) then
+            err('Usage: /trackid pull <ids> | t | watch | off');
+            return;
+        end
+    end
+    pull_add(ids);
+end
+
 local function print_help()
     msg('Commands (/trackid or /tid):');
     local cmds = {
@@ -510,6 +629,8 @@ local function print_help()
         { 'sound on | off', 'Alert sound.' },
         { 'overlay on | off', 'Distance and direction window.' },
         { 'search <name>', 'Find mob IDs by name in this zone (or which zones have it).' },
+        { 'pull <ids> | t | watch', 'Put IDs, your target or this zone\'s watch list on your squad camp\'s pull list.' },
+        { 'pull off', 'Take every ID off that list (names stay).' },
         { 'scan', 'List the mobs Wide Scan sees, with IDs and distances.' },
         { 'debug', 'Print Wide Scan packets (toggle).' },
     };
@@ -678,6 +799,11 @@ ashita.events.register('command', 'command_cb', function (e)
         return;
     end
 
+    if (sub == 'pull') then
+        cmd_pull(args);
+        return;
+    end
+
     if (sub == 't' or sub == 'target' or sub == 'id') then
         local ti = target_index();
         if (ti == nil) then
@@ -773,6 +899,7 @@ ashita.events.register('packet_in', 'packet_in_cb', function (e)
         trackid.tracking = nil;
         trackid.pending = nil;
         trackid.scan = nil;
+        trackid.say_queue = T{ };
         trackid.present = T{ };
         trackid.last_seen = T{ };
         trackid.zone_hold = now() + 10;
@@ -847,6 +974,7 @@ end);
 
 local function tick()
     local t = now();
+    send_squad();
 
     -- Did the server accept our tracking request?
     local p = trackid.pending;

@@ -24,6 +24,11 @@ get more from level 20).
   5 seconds the addon runs a hidden Wide Scan; when a watched mob appears it plays a chime, prints a
   line with level, distance and direction, and starts tracking it (turn that off with
   `/trackid autotrack off`).
+- `/trackid pull 0D3,15D` puts exact mobs of this zone on your squad camp's pull list, so your puller goes only for them (and
+  for names you picked in the Squads menu). `/trackid pull t` takes your target, `/trackid pull watch` everything you watch in
+  this zone, and `/trackid pull off` takes every ID off again, also ones added elsewhere; the names stay. Set a camp first
+  (`!squad camp`). An NM is pulled only this way, by its exact ID. Here `#251` (the number the game shows) must fit one mob
+  only, or your target. In the squad's own command `!squad camp want #126` the `#` means the hex ID, as trackid prints it.
 - `/trackid scan` lists the mobs Wide Scan sees, nearest first, with their IDs. If `/trackid <id>`
   fails, the addon runs this check itself and tells you whether the mob is out of range or not spawned.
 - `/trackid debug` prints the Wide Scan packets, for bug reports.
