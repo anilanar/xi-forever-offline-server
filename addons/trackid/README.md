@@ -19,6 +19,12 @@ get more from level 20).
 - `/trackid search leaping` lists the IDs of every mob in your zone whose name contains "leaping",
   with levels, and for NMs the placeholders they pop from. If nothing in your zone matches, it says
   which zones have it. `/trackid watch add Leaping Lizzy` watches every spawn point of that mob.
+- `/trackid ui` opens and closes a window with the notorious monsters of the zone you are in; it follows you to the next zone.
+  `Watch` puts an NM and all its placeholders on the watch list, `Remove` on the same row takes exactly those off again; what
+  you added yourself under other IDs stays. `Add rest` shows when only some of them are watched. Watched rows are gold. Each
+  ID is there twice: `#110` is the number the game shows, `(126)` the hex index of the other commands. Point at a row for how
+  the NM comes. NMs without a placeholder are listed too, with how they come; those of quests, battlefields and events are
+  folded away at the end.
 - `/trackid stop` stops tracking.
 - `/trackid watch add 0D3,15D Stray Mary` watches both spawn points in the zone you are in. Every
   5 seconds the addon runs a hidden Wide Scan; when a watched mob appears it plays a chime, prints a
@@ -42,3 +48,7 @@ The watch list is saved per character and per zone, so IDs from one zone never f
 
 The name data in `data\` comes from the server's mob lists (v0.4.28). After a server update that
 moves mob IDs, rebuild it with `python tools\gen_mobdata.py <server folder> <this folder>`.
+The window's list, `data\nms.lua`, comes from the server's own placeholder lists and the World Monitor's `nm_data.json`. It
+leaves out content that is switched off, and its chances and waits have the server's NM rates in them. Rebuild it after a server
+update, and after changing the expansions or the NM rates in the launcher:
+`python -P tools\gen_nmdata.py C:\XIForeverOffline <this folder>` (needs PyYAML).
