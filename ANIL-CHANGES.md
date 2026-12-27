@@ -196,6 +196,15 @@ Squad camp: pull exact monsters by id (2026-12-27, coordinator issue 506)
      `!squad camp want any` clears that.
 - Tests: `tests/test_squad_camp_ids.lua`, `tests/test_trackid_pull.lua`, and `test_menu_pull_ids.lua` in the backup folder.
 
+Squad Watch: every monster on the party (2026-12-27, coordinator issue 520)
+- `late/zz_party_foes.lua` (new): while a monster fights you, a mate or a pet of yours, or one of you fights it, `log/foes_<name>.json`
+  gets all of them once a second, with id, name, level, health and how many of you fight it. The released files name a monster only
+  while you are engaged yourself. One empty report when the last one is gone, then no more writing. Real players only, no bots.
+- It asks only the party members (their target and `getNotorietyList`), never the area. Wraps `xi.player.onGameIn` to listen to the
+  character's ticks. `beats` and `ms` in the file say what it has cost since the server started.
+- Read by the Squad Watch page on this PC, which works without it too. Delete the file (and restart) to undo.
+- Test: `tests/test_party_foes.lua` (with `cost` behind the folder: how long one look takes).
+
 Squad camp: casters (2026-12-23, coordinator issue 241)
 - `late/zz_caster_camp.lua` (new) wraps `xi.bots.casterTurn` and `xi.bots.casterSpot` of `bots.lua` for squad mates that are
   characters (New), only while a squad camp is on. A caster with a monster on it walks to the camp spot (or to the tank within
