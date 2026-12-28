@@ -5,7 +5,8 @@
 --     [who]  what  [on whom]        "dispel", "Lina dispel Ouryu", "all stone", "provoke it", "attack", "Mira stay"
 --
 --   * who: a bot's name, or "all" (or "everyone", "everybody", "party", "us": GROUP). what: a spell (a number is its tier: "sleep 2"), an ability, "2hr", or follow / stay / attack /
---     stop / release. on whom: you, a name, "all", a monster's name (the game writes it for <t>) or "it": what you target.
+--     stop / release. on whom: you, a name, "all", a monster's name (the game writes it for <t>), "it": what you target, or "add":
+--     the add the Gambits target Enemy add would take (2026-12-26, Discord blitz), never the main target instead.
 --   * Small words ("please", "can you") are skipped. Any other word makes the line talk and nothing is done: "sleep well everyone"
 --     was cast as Sleep, "stop using dispel" called the bots off.
 --   * A line that is a request and cannot be done has a `problem`, which a bot says: a misspelled name, a buff on an enemy.
@@ -39,6 +40,7 @@ local ME       = set('me myself')
 local GROUP    = set('all us everyone everybody every1 party group team squad')
 W.GROUP        = GROUP -- (custom/v2/items.lua: "everyone echo drops")
 local IT       = set('it that this him her them target mob monster enemy boss')
+local ADD      = set('add adds')
 local ORDERS   = { follow = set('me'), stay = set('here there put'), attack = {}, stop = set('attacking fighting'), release = set('avatar') }
 local ROMAN    = { ['2'] = 'II', ['3'] = 'III', ['4'] = 'IV', ['5'] = 'V', ['6'] = 'VI' }
 local NINJUTSU = { ['1'] = 'ICHI', ['2'] = 'NI', ['3'] = 'SAN' }
@@ -156,6 +158,44 @@ function W.enemy(player, bots, asked)
         local mob = call(bot, 'getTarget')
         if living(mob) then
             return mob
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-26, Discord blitz) "sleepga add": the monsters this bot may take as an add for that spell (0: an ability, a weapon skill),
+-- nearest first (squad.cpp SquadRequestAdds). -> ids; nil: this map server cannot say
+local function adds(bot, spellId)
+    if type(SquadRequestAdds) ~= 'function' then
+        return nil
+    end
+
+    local ok, list = pcall(SquadRequestAdds, bot, spellId or 0)
+    return ok and type(list) == 'table' and list or {}
+end
+
+-- it is an add for this bot and this spell now
+function W.isAdd(bot, spellId, mob)
+    for _, id in ipairs(adds(bot, spellId) or {}) do
+        if id == mob:getID() then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- the add a request goes on: as the bot asked sees it, else the first one that knows the spell and sees one
+function W.add(bots, asked, spellId)
+    for _, bot in ipairs(asked and { asked } or bots) do
+        if spellId == nil or bot:hasSpell(spellId) then
+            for _, id in ipairs(adds(bot, spellId) or {}) do
+                local mob = xi.v2.requests.mob(bot, id)
+                if living(mob) then
+                    return mob
+                end
+            end
         end
     end
 
@@ -410,6 +450,8 @@ local function reading(player, text, scope)
         read.who = people[said]
     elseif IT[said] then
         it, read.named = true, true
+    elseif ADD[said] and type(SquadRequestAdds) == 'function' then
+        read.add, read.named = true, true
     else
         enemies = foes(player, bots, read.asked, scope ~= nil and party or nil)
         for _, want in ipairs({ 2, 1 }) do
@@ -442,6 +484,11 @@ local function reading(player, text, scope)
         end
 
         read.everyone, read.group = read.everyone or read.group, false
+        if read.add then
+            read.foe = W.add(bots, read.asked, read.kind == 'spell' and read.id or nil)
+            return read.foe ~= nil and read or problem('no add to use %s on', read.name)
+        end
+
         read.foe = read.foe or W.enemy(player, bots, read.asked)
         return read
     end
@@ -456,7 +503,7 @@ local function reading(player, text, scope)
             return out
         elseif read.key == 'follow' and read.who ~= nil and read.who:getID() ~= player:getID() then
             return problem('i only follow you')
-        elseif read.foe ~= nil or (it and read.key ~= 'stop') or (read.who ~= nil and read.key ~= 'follow') then
+        elseif read.foe ~= nil or read.add or (it and read.key ~= 'stop') or (read.who ~= nil and read.key ~= 'follow') then
             return nil
         end
 
@@ -468,7 +515,7 @@ local function reading(player, text, scope)
         needsEnemy = type(SquadSpellKind) == 'function' and SquadSpellKind(read.id) == 'enemy'
     elseif read.kind == 'ws' then
         needsEnemy = not W.SELF_WS[read.key] -- (Starlight, Moonlight: on itself)
-        if not needsEnemy and (read.foe ~= nil or read.who ~= nil or read.group or it) then
+        if not needsEnemy and (read.foe ~= nil or read.add or read.who ~= nil or read.group or it) then
             return problem('%s goes on myself', read.name)
         end
     else
@@ -476,6 +523,10 @@ local function reading(player, text, scope)
     end
 
     if read.key == '2HR' then -- (some of them go on an enemy)
+        if read.add then
+            return onEnemy()
+        end
+
         read.foe = read.foe or (it and W.enemy(player, bots, read.asked) or nil)
         return read
     elseif needsEnemy then
@@ -496,7 +547,7 @@ local function reading(player, text, scope)
         end
 
         return onEnemy()
-    elseif read.foe ~= nil then
+    elseif read.foe ~= nil or read.add then
         return problem("%s doesn't go on an enemy", read.name)
     elseif it then
         -- "cure him": the member you target
@@ -532,7 +583,8 @@ W.LIST =
 {
     'What you can say in party chat (/p) to the squad mates and bots in your party:',
     'Buffs and cures: cure, haste, protect, sneak, invis, stealth, raise, erase, "cure 3" or "c3" ... on you; on others: "haste Sten", "haste all".',
-    'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party.',
+    'Attack spells: "dispel", "sleep 2", "silence it", "stone <t>" - on what you target, or name a monster that fights your party; "sleepga add" takes an add.',
+    'Two in a row: "Mira elemental seal then sleepga add", "divine seal then cure 4 Bob" - an ability, then a spell, by the same one.',
     'Abilities: "provoke", "provoke <t>", "2hr" or "two hour". Orders: "follow", "stay", "attack", "stop", "release" (a fallen one goes home).',
     'Weapon skills: "Lina fast blade", "Sten raging axe <t>" - it waits for 1000 TP (its own weapon skills wait too), then uses it.',
     'One of them: the name first, "Lina dispel". Every one that can: "all stone", "everyone 2hr" (or everybody, party, us).',

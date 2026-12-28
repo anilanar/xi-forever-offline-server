@@ -132,6 +132,12 @@ function AR.tick(bot, st, leader)
 
     local mine   = bot:getBattlefield()
     local yours  = leader and leader:getZoneID() == bot:getZoneID() and leader:getBattlefield() or nil
+    -- The member may already be inside when its brain starts. Remember this before
+    -- either the engine or the exit below removes it, so it can rejoin at the circle.
+    if mine then
+        st.inArena = true
+    end
+
     if mine and (not yours or not same(mine, yours)) then
         bot:leaveBattlefield(1)
         mine = nil

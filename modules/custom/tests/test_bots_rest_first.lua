@@ -85,6 +85,27 @@ local function world(hp, mp, row, engine, pets)
 end
 local function sitting(W) return W.bot.anim == 33 and W.st.resting == true end
 
+-- A Super Ether takes ten seconds. At 5% MP the 20% rest row must wait
+-- until the action ends, both in the field and in camp.
+xi.action = { category = { ITEM_USING = 28 } }
+for _, atCamp in ipairs({ false, true }) do
+    local patient = world(100, 5, 20)
+    local camp = atCamp and {} or nil
+    local label = atCamp and 'camp' or 'follow'
+    patient.bot.vars.GAMBIT_ITEM_AT = now
+    patient.bot.action = xi.action.category.ITEM_USING
+    function patient.bot:getCurrentAction()
+        return self.action
+    end
+
+    patient.run(10, nil, camp)
+    check(patient.sits == 0, string.format('%s: no rest during the ten second item', label))
+    check(patient.meals == 0, string.format('%s: no food attempted during the item', label))
+    patient.bot.action = 0
+    patient.run(2, nil, camp)
+    check(sitting(patient) and patient.sits == 1, string.format('%s: rests once if still low afterwards', label))
+end
+
 -- 1. the line is the row's own, for HP and MP; down until both are full
 local W = world(100, 99, 100)
 W.run(7)

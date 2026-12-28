@@ -33,6 +33,12 @@
 
 #include <array>
 
+// Client sync wraps from 65535 to 1, skipping 0
+constexpr auto isNewerSync(const uint16 sync, const uint16 last) -> bool
+{
+    return static_cast<int16>(sync - last) > 0;
+}
+
 enum class GP_GAME_LOGOUT_STATE : uint8_t;
 class CCharEntity;
 class Scheduler;
@@ -63,7 +69,7 @@ struct MapSession
     uint16                       server_packet_id   = 0;  // id of the last packet sent by the server
     NetworkBuffer                server_packet_data = {}; // data of the packet, which was previously sent to the client
     size_t                       server_packet_size = 0;  // the size of the packet that was previously sent to the client
-    earth_time::time_point       last_update        = {}; // time of last packet recv
+    timer::time_point            last_update        = {}; // monotonic time of last packet
     blowfish_t                   blowfish           = {}; // unique decypher keys, these are the currently expected keys
     std::unique_ptr<CCharEntity> PChar;                   // game char
     uint8                        shuttingDown       = 0;  // prevents double session closing

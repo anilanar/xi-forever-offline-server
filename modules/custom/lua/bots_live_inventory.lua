@@ -234,102 +234,128 @@ xi.botsLearnSoon = function(bot)
     INV.learnQueue[bot:getID()] = os.time()
 end
 
-local function fieldTick()
-    if
-        L.mode('inventory') == 'off' or
-        type(BotList) ~= 'function' or
-        os.time() - lastField < FIELD_CHECK
-    then
+local function fieldBot(id)
+    local bot = GetPlayerByID(id)
+    if not bot then
         return
     end
 
-    lastField = os.time()
+    -- (2026-12-02 field review: a bot in a party never runs upstream's gear check) a level or job change -
+    -- a level up, a Level Sync on or off, a new job - may make gear and scrolls it carries usable: it dresses
+    -- and learns soon; and every UPKEEP seconds (spread) the same, for anything else it got in the field
+    -- (a casket, a quest reward, a craft)
+    pcall(function()
+        local now = os.time()
+        local key = bot:getMainJob() * 100 + bot:getMainLvl()
+        nextUpkeep[id] = nextUpkeep[id] or now + math.random(60, UPKEEP)
+        if (seenLevel[id] and seenLevel[id] ~= key) or now >= nextUpkeep[id] then
+            nextUpkeep[id] = now + UPKEEP
+            if type(xi.botsDressSoon) == 'function' then
+                pcall(xi.botsDressSoon, bot)
+            end
 
-    for id, at in pairs(INV.learnQueue) do
-        local okB, bot = pcall(GetPlayerByID, id)
-        if not okB or not bot or os.time() - at > 600 or L.mode('inventory') ~= 'on' then
-            INV.learnQueue[id] = nil
-        elseif not bot:isEngaged() and type(INV.learnNow) == 'function' then
-            INV.learnQueue[id] = nil
-            INV.DRY = false
-            pcall(INV.learnNow, bot)
-            -- (2026-12-05) and a Corsair die it looted (spells from scrolls on: bots_party.lua P.learnDice)
-            if type(xi.bots.learnDice) == 'function' then
-                pcall(xi.bots.learnDice, bot)
+            xi.botsLearnSoon(bot)
+        end
+
+        seenLevel[id] = key
+    end)
+    if bot:isEngaged() then
+        return
+    end
+
+    -- (review 3) in town: the full tidy (a bot in a party never runs the town gear check it hangs on)
+    if INV.inTown(bot) then
+        run(bot, 'town', TOWN_GAP, true)
+        -- (2026-12-02, the user: party bots shop in town too - also while they wait there after a death or a
+        -- trip to change jobs) upstream's gear check runs only for bots on their own: a bot in a real
+        -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
+        -- (2026-12-03 review: watch must change nothing) the gear check with inventory on; with only the supplies
+        -- features on (ammo, ninjatools), the supplies restock alone
+        -- (2026-12-15, the owner: mate inventory) a squad mate's body at world levels 1 and 2 shops for nothing:
+        -- its outfit, food, supplies and bag are the squad's (squad_recruit_kit.lua K.kitBag). With the "Supplies"
+        -- perk off it still buys its ammunition and ninja tools (no ranged weapon, no scrolls)
+        local mate = kitSays(bot, 'kitBag')
+        if mate and kitSays(bot, 'buysSupplies') and (lastShop[id] or 0) + SHOP_GAP <= os.time() and
+            type(L.restockSupplies) == 'function' and withPlayer(bot)
+        then
+            lastShop[id] = os.time()
+            pcall(L.restockSupplies, bot, { noRanged = true })
+        elseif not mate and withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
+            if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
+                lastShop[id] = os.time()
+                if type(L.buyEssentials) == 'function' then
+                    pcall(L.buyEssentials, bot)
+                end
+
+                pcall(GR.check, bot, true)
+            elseif
+                (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and
+                type(L.restockSupplies) == 'function'
+            then
+                lastShop[id] = os.time()
+                pcall(L.restockSupplies, bot)
+            end
+        end
+    elseif bot:getFreeSlotsCount() < INV.RESERVE then
+        run(bot, 'loot', LOOT_GAP)
+    end
+end
+
+-- (2026-12-27, krazy's FFXI-4001) every bot that was due went in one go, inside one tick of the map server: 2-3 seconds of
+-- standstill with many bots in town, and at 15 seconds the watchdog stops the server. Now a round is a queue: each second
+-- takes bots until FIELD_BUDGET is used up (always at least one), the rest wait for the next second, and a new round
+-- starts when the last one is done.
+local FIELD_BUDGET = 0.15 -- seconds per tick
+local round, roundAt = {}, 1
+local function fieldTick()
+    if L.mode('inventory') == 'off' or type(BotList) ~= 'function' then
+        round, roundAt = {}, 1
+        return
+    end
+
+    if round[roundAt] == nil then
+        if os.time() - lastField < FIELD_CHECK then
+            return
+        end
+
+        lastField = os.time()
+        for id, at in pairs(INV.learnQueue) do
+            local okB, bot = pcall(GetPlayerByID, id)
+            if not okB or not bot or os.time() - at > 600 or L.mode('inventory') ~= 'on' then
+                INV.learnQueue[id] = nil
+            elseif not bot:isEngaged() and type(INV.learnNow) == 'function' then
+                INV.learnQueue[id] = nil
+                INV.DRY = false
+                pcall(INV.learnNow, bot)
+                -- (2026-12-05) and a Corsair die it looted (spells from scrolls on: bots_party.lua P.learnDice)
+                if type(xi.bots.learnDice) == 'function' then
+                    pcall(xi.bots.learnDice, bot)
+                end
+            end
+        end
+
+        round, roundAt = {}, 1
+        for id, row in pairs(BotList() or {}) do
+            if row.online then
+                round[#round + 1] = id
             end
         end
     end
 
-    for id, row in pairs(BotList() or {}) do
-        if row.online then
-            pcall(function()
-                local bot = GetPlayerByID(id)
-                if not bot then
-                    return
-                end
-
-                -- (2026-12-02 field review: a bot in a party never runs upstream's gear check) a level or job change -
-                -- a level up, a Level Sync on or off, a new job - may make gear and scrolls it carries usable: it dresses
-                -- and learns soon; and every UPKEEP seconds (spread) the same, for anything else it got in the field
-                -- (a casket, a quest reward, a craft)
-                pcall(function()
-                    local now = os.time()
-                    local key = bot:getMainJob() * 100 + bot:getMainLvl()
-                    nextUpkeep[id] = nextUpkeep[id] or now + math.random(60, UPKEEP)
-                    if (seenLevel[id] and seenLevel[id] ~= key) or now >= nextUpkeep[id] then
-                        nextUpkeep[id] = now + UPKEEP
-                        if type(xi.botsDressSoon) == 'function' then
-                            pcall(xi.botsDressSoon, bot)
-                        end
-
-                        xi.botsLearnSoon(bot)
-                    end
-
-                    seenLevel[id] = key
-                end)
-                if bot:isEngaged() then
-                    return
-                end
-
-                -- (review 3) in town: the full tidy (a bot in a party never runs the town gear check it hangs on)
-                if INV.inTown(bot) then
-                    run(bot, 'town', TOWN_GAP, true)
-                    -- (2026-12-02, the user: party bots shop in town too - also while they wait there after a death or a
-                    -- trip to change jobs) upstream's gear check runs only for bots on their own: a bot in a real
-                    -- player's party runs it here, at most every SHOP_GAP seconds (supplies first, then gear)
-                    -- (2026-12-03 review: watch must change nothing) the gear check with inventory on; with only the supplies
-                    -- features on (ammo, ninjatools), the supplies restock alone
-                    -- (2026-12-15, the owner: mate inventory) a squad mate's body at world levels 1 and 2 shops for nothing:
-                    -- its outfit, food, supplies and bag are the squad's (squad_recruit_kit.lua K.kitBag). With the "Supplies"
-                    -- perk off it still buys its ammunition and ninja tools (no ranged weapon, no scrolls)
-                    local mate = kitSays(bot, 'kitBag')
-                    if mate and kitSays(bot, 'buysSupplies') and (lastShop[id] or 0) + SHOP_GAP <= os.time() and
-                        type(L.restockSupplies) == 'function' and withPlayer(bot)
-                    then
-                        lastShop[id] = os.time()
-                        pcall(L.restockSupplies, bot, { noRanged = true })
-                    elseif not mate and withPlayer(bot) and (lastShop[id] or 0) + SHOP_GAP <= os.time() then
-                        if L.mode('inventory') == 'on' and okG and type(GR.check) == 'function' then
-                            lastShop[id] = os.time()
-                            if type(L.buyEssentials) == 'function' then
-                                pcall(L.buyEssentials, bot)
-                            end
-
-                            pcall(GR.check, bot, true)
-                        elseif
-                            (L.mode('ammo') == 'on' or L.mode('ninjatools') == 'on' or L.mode('jobtools') == 'on') and
-                            type(L.restockSupplies) == 'function'
-                        then
-                            lastShop[id] = os.time()
-                            pcall(L.restockSupplies, bot)
-                        end
-                    end
-                elseif bot:getFreeSlotsCount() < INV.RESERVE then
-                    run(bot, 'loot', LOOT_GAP)
-                end
-            end)
+    local working = type(BotWorkingOn) == 'function' and BotWorkingOn or function() end
+    local clock = type(BotElapsedSeconds) == 'function' and BotElapsedSeconds or os.clock -- (os.clock is CPU time on Linux)
+    local start = clock()
+    while round[roundAt] ~= nil do
+        local id = round[roundAt]
+        roundAt = roundAt + 1 -- (first: a bot that fails is not tried again and again)
+        working(id)
+        pcall(fieldBot, id)
+        if clock() - start >= FIELD_BUDGET then
+            break
         end
     end
+
+    working(0)
 end
 
 -- (2026-12-02 head-start test: 822 quest rewards lost to full bags) before upstream's head start and its away-time
@@ -356,7 +382,15 @@ end
 
 if xi.bots and type(xi.bots.onTick) == 'function' then
     L.extend(xi.bots, 'onTick', 'inventory', function(onTick, ...)
+        if type(BotInventoryProgress) == 'function' then
+            BotInventoryProgress(true)
+        end
+
         pcall(fieldTick)
+        if type(BotInventoryProgress) == 'function' then
+            BotInventoryProgress(false)
+        end
+
         if next(INV.learning or {}) and type(INV.checkLearning) == 'function' then
             pcall(INV.checkLearning)
         end

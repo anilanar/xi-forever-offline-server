@@ -345,7 +345,7 @@ void onUnknownAddress(const IPP& ipp, const std::vector<MapSession*>& sameIp)
                              known.empty() ? "" : ", ",
                              PSession->PChar ? PSession->PChar->getName() : fmt::format("charid {}", PSession->charID),
                              PSession->client_ipp.getPort(),
-                             std::chrono::duration<double>(earth_time::now() - PSession->last_update).count());
+                             std::chrono::duration<double>(timer::now() - PSession->last_update).count());
     }
     if (known.empty())
     {

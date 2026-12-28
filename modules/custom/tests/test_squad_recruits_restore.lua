@@ -307,6 +307,93 @@ clear(q)
 check(R.enlist(q, '2', true, 202) == false and has(toldText(q), 'which is the most one adventurer may have'), 'one that was set aside counts as one more: the limit holds: ' .. toldText(q))
 st[16001900], bots[16001900] = nil, nil
 check(R.enlist(q, '2', true, 202) == true and st[16001002].mate == 202 and st[16001002].off == 0 and #made == before, 'with room for it, it serves again')
+-- A launcher deletion can leave the offline character registered. A restored card with
+-- another ID is different, and must still count even before its first call.
+do
+    local a, b = st[16001001], st[16001002]
+    a.out, b.out = 0, 0
+    local first, second = 301, 302
+    mates[201], mates[202] = nil, nil
+    mates[first] = { charid = 24, slot = 1, name = a.name, race = 1, face = 2 }
+    mates[second] = { charid = 24, slot = 2, name = 'Newtwo', race = 7, face = 2 }
+    local oldQuery = BotLeftBehind
+    BotLeftBehind = function()
+        return 0
+    end
+
+    check(not R.enlist(q, '1', true, first), 'the cap holds without positive evidence of deletion')
+    check(not R.call(q, '16001001') and a.out == 0, 'uncertain entries count but cannot be called even below overflow')
+    BotLeftBehind = function(owner, mate)
+        return owner == 24 and not mates[mate] and 2 or 0
+    end
+
+    check(#R.currentRoster(24) == 16, 'a changed face does not reuse the original, other restored profiles still count')
+    local duplicate = {}
+    for k, v in pairs(st[16001003]) do duplicate[k] = v end
+    duplicate.at, duplicate.mate = duplicate.at - 10, 501
+    st[16001500], bots[16001500] = duplicate, { name = 'Former' }
+    local counted, allowed = R.currentRoster(24)
+    check(#counted == 16 and #allowed == 16 and not R.call(q, '16001500'),
+        'one restored card counts once and only its selected character may be called')
+    check(R.call(q, '16001003') and duplicate.out == 0, 'the newest matching profile wins as in enlistment')
+    st[16001003].out = 0
+    st[16001500], bots[16001500] = nil, nil
+    clear(q)
+    R.list(q)
+    check(has(toldText(q), '16 of 18.') and not has(toldText(q), a.name .. ' '), 'the text roster leaves out deleted entries')
+    clear(q)
+    R.panel(q)
+    check(has(toldText(q), 'squadpanel:recend|16|18') and not has(toldText(q), 'squadpanel:rec|16001001|'),
+        'the panel agrees with the list')
+    check(not R.call(q, '16001001') and a.out == 0, 'a direct call cannot bring back the hidden character')
+    check(R.call(q, 'all') and a.out == 0 and b.out == 0, 'call all skips both deleted entries')
+    for i = 3, R.MAX_OWNED do st[16001000 + i].out = 0 end
+    before = #made
+    check(R.enlist(q, '1', true, first), 'the first replacement fits at the old 18-body limit')
+    check(R.enlist(q, '2', true, second), 'the second replacement fits as well')
+    check(#made == before + 2 and a.owner == 24 and b.owner == 24 and a.mate == 201 and b.mate == 202,
+        'the two old bodies, owner and original references survive')
+    local oldList = BotList
+    BotList = function() error('unavailable') end
+    check(#R.currentRoster(24) == 20, 'an unreadable bot list cannot open a place')
+    check(not R.call(q, 'all') and a.out == 0 and b.out == 0, 'an unreadable bot list cancels calls')
+    BotList = oldList
+    a.out = 1
+    check(#R.currentRoster(24) == 19, 'one still called counts even when offline')
+    a.out = 0
+    local ids = R.currentRoster(24)
+    check(#ids == 18, 'the sixteen restored mates plus two new ones fill all eighteen places')
+    online[16001001] = true
+    check(#R.currentRoster(24) == 19, 'a body still online is counted conservatively')
+    online[16001001] = nil
+    a.g, b.rec = 1, 1
+    check(#R.currentRoster(24) == 20, 'visitors and recruited bot players stay counted')
+    a.g, b.rec = 0, 0
+    squadFails = true
+    check(#R.currentRoster(24) == 20, 'a failed roster read cannot open a place')
+    check(not R.call(q, 'all') and a.out == 0 and b.out == 0, 'a failed roster read cannot resurrect either entry')
+    squadFails = false
+    local oldSquad, goodQuery = GetSquad, BotLeftBehind
+    GetSquad = function() return {} end
+    check(not R.call(q, 'all') and a.out == 0 and b.out == 0, 'an empty return also fails closed')
+    GetSquad = oldSquad
+    BotLeftBehind = function() return 0 end
+    check(not R.call(q, 'all') and a.out == 0 and b.out == 0, 'an inconclusive deletion check blocks overflow')
+    check(not R.enlist(q, '3', true, 203) and st[16001003].mate == 103, 'restoring an already counted character cannot bypass overflow')
+    BotLeftBehind = function() error('unavailable') end
+    check(not R.call(q, '16001001') and a.out == 0, 'a failed deletion query cannot make a hidden character callable')
+    BotLeftBehind = goodQuery
+    check(R.call(q, 'all') and a.out == 0 and b.out == 0 and #R.currentRoster(24) == 18,
+        'once reads recover, only the actual eighteen are called')
+    BotLeftBehind = oldQuery
+    mates[first], mates[second] = nil, nil
+    for id, body in pairs(st) do
+        if body.owner == 24 and (body.mate == first or body.mate == second) then
+            st[id], bots[id] = nil, nil
+        end
+    end
+end
+
 for i = 1, R.MAX_OWNED do st[16001000 + i], bots[16001000 + i], mates[200 + i] = nil, nil, nil end
 
 -----------------------------------
@@ -391,6 +478,30 @@ players[27] = nil -- (its player has left the world)
 pass(1)
 check(st[16000603] ~= nil and st[16000603].mate == 0, 'its player gone, its card gone: it has no card (free at the next pass), not the card of its name: ' .. tostring(st[16000603] and st[16000603].mate))
 offline(16000603)
+
+-- A co-op passport takes the owner's medicine/juice counts, never the host bot's bag.
+do
+    local guest = newPlayer(33, 'Guest')
+    mates[105] = { charid = 33, slot = 1, name = 'Buddy', race = 2, face = 1 }
+    check(R.enlist(guest, '1', true, 105), 'enlist a disposable guest card')
+    local id = 16000900 + #made
+    local b = body(id, guest)
+    local paid, level3 = 0, false
+    R.kit.levelThree = function() return level3 end
+    R.kit.supplyMoveBack = function(bot, owner, mateId)
+        if bot == b and owner == guest and mateId == 105 then paid = paid + 1 end
+    end
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 0, 'a resident still keeps stock on its body')
+    guest:setCharVar('COOP_GUEST', 1)
+    level3, st[id].out = true, 1
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 0, 'level 3 uses the actual bag')
+    level3, st[id].out = false, 1
+    R.dismiss(guest, tostring(id), true, 'player')
+    check(paid == 1, 'a visiting owner gets unused marked supplies back on dismissal')
+    offline(id)
+end
 
 for _, path in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp', RENAMES }) do os.remove(path) end
 io.write(string.format('test_squad_recruits_restore: %d passed, %d failed\n', passed, failed))

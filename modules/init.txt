@@ -41,14 +41,12 @@
 # YAML - ORDER MATTERS, keep above every other line since any phoenix/* or era/* line also enables that module's data folder
 era/data
 phoenix/data
-
-# Reverts WotG-era changes while ENABLE_WOTG = 0. Remove this line when ENABLE_WOTG = 1.
-era/data/wotg
 era/data/rov
 era/data/soa
 era/data/abyssea
 # Load the quest component itself so Altedour spawns beside the Tavnazia Bell trade point.
 era/data/abyssea/pieujes_decision
+era/data/wotg
 
 # WotG-era notorious monsters in older areas (Nov 2009): a data patch that loads them while ENABLE_WOTG is off
 # (modules/custom/tools/wotg_nms_list.txt). Off by default; the launcher's Rules > Expansions switch uncomments it
@@ -60,7 +58,6 @@ phoenix/sql
 era/sql/rov
 era/sql/abyssea
 era/sql/soa
-era/sql/wotg
 
 # CPP
 custom/cpp/ah_pagination.cpp

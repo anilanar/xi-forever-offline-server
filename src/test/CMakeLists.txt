@@ -65,12 +65,17 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/merits_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_spell_lists_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/msg_basic_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/pets_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/skills_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_skill_lists_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/mob_skills_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/spells_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/weapon_skills_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/weather_dataset_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/traits_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/trusts_dataset_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/allies_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/instances_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/mobs_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/npcs_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/zones/regions_tests.cpp
@@ -116,6 +121,7 @@ xi_add_executable(xi_test testserver.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/trust_cast_gate_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/trust_enmity_target_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/trust_hold_tests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/weather_container_tests.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/ximesh_query_tests.cpp
 )
 add_dependencies(xi_test data_schema_generate)

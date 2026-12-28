@@ -7325,10 +7325,14 @@ auto dropWants(CCharEntity* PChar, uint16 itemId) -> bool
     }
 }
 
-// One drop into the craft storage or the trove, as the server's own operation ('badd': no inventory, no generation).
-// Allowed in combat: nothing of the character changes. "" = stored; anything else = not stored.
-auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
+// A drop (qty: how many of it) into the craft storage or the trove, as the server's own operation ('badd': no inventory,
+// no generation). Allowed in combat: nothing of the character changes. "" = all of it stored; anything else = none of it.
+auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place, uint32 qty = 1) -> std::string
 {
+    if (qty == 0)
+    {
+        return "badreq";
+    }
     if (const auto code = eligibility(PChar); !code.empty())
     {
         return code;
@@ -7345,10 +7349,15 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
 
     const Extra noExtra{};
     const auto  PItem  = hydrate(itemId, 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return "badreq";
+    }
+    const uint32 stack = std::max<uint32>(1, PItem->getStackSize());
     const bool  craft  = place != DropOther;
     const auto  reqid  = serverReqId("d");
     const auto  scope  = scopeFor(PChar->id);
-    const auto  params = fmt::format("badd|actor={}|bag={}|item={}|qty=1|why=drop", PChar->id, craft ? "craft" : "0", itemId);
+    const auto  params = fmt::format("badd|actor={}|bag={}|item={}|qty={}|why=drop", PChar->id, craft ? "craft" : "0", itemId, qty);
 
     std::optional<FenceIssue> fenceIssue;
     TxOutcome                 outcome = TxOutcome::NotCommitted;
@@ -7364,44 +7373,55 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                 uint32 rowId = itemId;
                 if (craft)
                 {
-                    addCraft(view, itemId, 1);
+                    addCraft(view, itemId, qty);
                 }
                 else
                 {
-                    // onto a plain stack of the same item that has room, else a stack of its own
-                    rowId = 0;
+                    // onto plain stacks of the same item that have room, the rest in stacks of its own
+                    rowId       = 0;
+                    uint32 left = qty;
                     if (mergeableItem(PItem.get()))
                     {
-                        const auto part = must(db::preparedStmt("SELECT id, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity < ? ORDER BY id FOR UPDATE",
-                                                                view.accid,
-                                                                view.owner,
-                                                                itemId,
-                                                                PItem->getStackSize()),
-                                               "drop stack");
-                        while (rowId == 0 && part->next())
+                        std::vector<std::pair<uint32, uint32>> room; // row id, how many more it holds
+                        const auto                             part = must(db::preparedStmt("SELECT id, quantity, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity < ? ORDER BY id FOR UPDATE",
+                                                                                            view.accid,
+                                                                                            view.owner,
+                                                                                            itemId,
+                                                                                            stack),
+                                                                           "drop stack");
+                        while (part->next())
                         {
                             const auto bytes = blobToExtra(rawExtraOf(part));
                             if (part->get<std::string>("signature").empty() && bytes && plainBytes(bytes->data()))
                             {
-                                rowId = part->get<uint32>("id");
+                                room.emplace_back(part->get<uint32>("id"), stack - part->get<uint32>("quantity"));
                             }
                         }
+                        for (const auto& [id, more] : room)
+                        {
+                            if (left == 0)
+                            {
+                                break;
+                            }
+                            const auto add = std::min(left, more);
+                            mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + ? WHERE id = ? AND accid = ?", add, id, view.accid), 1, "drop add");
+                            left -= add;
+                            rowId = id;
+                        }
                     }
-                    if (rowId != 0)
+                    while (left > 0)
                     {
-                        mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + 1 WHERE id = ? AND accid = ?", rowId, view.accid), 1, "drop add");
-                    }
-                    else
-                    {
+                        const auto add  = std::min(left, stack);
                         const auto used = must(db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner), "capacity");
                         if (!used->next() || used->get<uint32>("n") >= view.capacity)
                         {
                             throw Refusal("full");
                         }
-                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, 1, '', ?, ?)",
+                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, '', ?, ?)",
                                                     view.accid,
                                                     view.owner,
                                                     itemId,
+                                                    add,
                                                     noExtra,
                                                     PChar->id),
                                    1,
@@ -7412,16 +7432,17 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                             throw StatementFailed("no item id");
                         }
                         rowId = id->get<uint32>("id");
+                        left -= add;
                     }
                 }
 
                 XITROVE_FAULT(6, "revision");
                 const auto rev    = bumpRevision(view.accid);
-                const auto result = fmt::format("row={}|slot=0|qty=1|left=0|rev={}", rowId, rev);
+                const auto result = fmt::format("row={}|slot=0|qty={}|left=0|rev={}", rowId, qty, rev);
 
                 XITROVE_FAULT(7, "witness");
                 mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
-                                            "VALUES (?, ?, ?, 'badd', ?, ?, ?, 0, ?, 1, '', ?, 0, ?)",
+                                            "VALUES (?, ?, ?, 'badd', ?, ?, ?, 0, ?, ?, '', ?, 0, ?)",
                                             view.accid,
                                             PChar->id,
                                             reqid,
@@ -7429,6 +7450,7 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                                             result,
                                             rowId,
                                             itemId,
+                                            qty,
                                             noExtra,
                                             rev),
                            1,
@@ -7460,7 +7482,7 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
     return settleStored(PChar, outcome, view.accid, reqid, params, "drop");
 }
 
-auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
+auto takeDrops(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
 {
     try
     {
@@ -7469,7 +7491,7 @@ auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
         {
             return false;
         }
-        const auto code = storeDrop(PChar, itemId, place);
+        const auto code = storeDrop(PChar, itemId, place, qty);
         if (code == "halted")
         {
             return true; // (what the database did is not known, and the server stops: never a second one in the inventory)
@@ -7485,6 +7507,28 @@ auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
         ShowErrorFmt("[XITrove] drop {} failed: {}", itemId, e.what());
         return false;
     }
+}
+
+auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
+{
+    return takeDrops(PChar, itemId, 1);
+}
+
+// (2026-12-26, Nyssara Veylith) XiTroveLoot(player, itemId, qty) -> true = stored: what a treasure casket hands out goes
+// where the same drop from a monster would, by the same choices. false = nothing was stored, and it is the inventory's.
+// A Rare item the character already holds is refused here as the treasure pool refuses it.
+auto apiLoot(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
+{
+    if (PChar == nullptr || qty == 0 || qty > 99 || dropPlace(PChar, itemId) == 0)
+    {
+        return false;
+    }
+    const auto PItem = xi::items::spawn(itemId);
+    if (PItem == nullptr || (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId)))
+    {
+        return false;
+    }
+    return takeDrops(PChar, itemId, qty);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -9422,6 +9466,8 @@ class XiTroveModule : public CPPModule
         }
 
         dropstore::Set(&dropWants, &dropTake);
+        ::lua.set_function("XiTroveLoot", [](CLuaBaseEntity* player, uint16 itemId, sol::optional<uint32> qty) -> bool
+                           { return apiLoot(toChar(player), itemId, qty.value_or(1)); });
 
         // (2026-12-18) the craft storage (its rows through XiTroveBag*, with 4294967295 as the mate's id)
         ::lua.set_function("XiTroveCraft", [](CLuaBaseEntity* player, sol::variadic_args va)

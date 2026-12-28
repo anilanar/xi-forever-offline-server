@@ -13,8 +13,9 @@
 -- does not qualify gets the normal check. Battlefields (BCNMs, ENMs, Limbus) need nothing here: mates enter those
 -- through modules/custom/v2/arena.lua, and Dynamis has dynamis_squad_mates.lua.
 --
--- How: instance.lua asks GetCachedInstanceScript(id) for the instance's rules each time; only instance.lua calls it.
--- This hands back the same rules with entryRequirements wrapped (everything else is read through from the original).
+-- How: instance.lua asks GetCachedInstanceScript(zone, name) for the instance's rules each time; only instance.lua
+-- calls it. This hands back the same rules with entryRequirements wrapped (everything else is read through from the
+-- original). (2026-12-27: an instance is its zone and its name in that zone's instances.yaml now, no longer a number.)
 -----------------------------------
 require('modules/module_utils')
 -----------------------------------
@@ -51,8 +52,8 @@ end
 
 local wrapped = {}   -- [original rules table] = the wrapped one (made once per instance script)
 
-m:addOverride('GetCachedInstanceScript', function(instanceId)
-    local rules = super(instanceId)
+m:addOverride('GetCachedInstanceScript', function(zoneId, instanceName)
+    local rules = super(zoneId, instanceName)
     if type(rules) ~= 'table' then
         return rules
     end

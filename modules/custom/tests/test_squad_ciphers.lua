@@ -1,8 +1,8 @@
 -- lua/squad_ciphers.lua: Cipher looks for squad mates (2026-12-03, the user). A mate drawn as a story character of its
 -- own race; the Ciphers from battlefields, NMs, quests, missions and Ventures; the story unlocks.
 -- The file is loaded the way the map server loads a module file (the real modules/module_utils.lua) with the real
--- quest, mission, zone and battlefield numbers, the real squad_ventures.lua, the server's own Trust and item rows
--- (sql/mob_pools.sql, sql/item_basic.sql), the zone data, and stand-in players. No server, no database; nothing is
+-- quest, mission, zone and battlefield numbers, the real squad_ventures.lua, the server's own Trusts and item rows
+-- (data/trusts.yaml, sql/item_basic.sql), the zone data, and stand-in players. No server, no database; nothing is
 -- written.
 --   luajit test_squad_ciphers.lua <server folder>
 local SERVER = arg[1]
@@ -149,17 +149,27 @@ check(parsed == #C.LOOKS, 'every look is one line in the launcher\'s form (' .. 
 -----------------------------------
 section('the server\'s own Trusts and Cipher items')
 -----------------------------------
--- sql/mob_pools.sql: (poolid,'name','packet name',species,0x0000<model, low byte first>...
+-- (2026-12-26) data/trusts.yaml (the Trusts left sql/mob_pools.sql): each trust's key, then its name (the name shown),
+-- species and look ({type: standard, model: N}). The species are names now: humes, elvaan, tarutaru, mithra, galks.
 local pools = {}
-local poolText = read(SERVER .. '/sql/mob_pools.sql'):gsub("\\'", '')                -- (Selh\'teus)
-for name, shown, species, lo, hi in poolText:gmatch("%(%d+,'([^']*)','([^']*)',(%d+),0x0000(%x%x)(%x%x)00000000") do
-    local model = tonumber(hi .. lo, 16)
-    if model >= 3000 and model < 3200 then
-        pools[model] = { name = name, shown = shown, species = tonumber(species) }
+do
+    local key, shown, species
+    for line in (read(SERVER .. '/data/trusts.yaml') .. '\n'):gmatch('(.-)\r?\n') do
+        local trust = line:match('^  ([%w_]+):%s*$')
+        if trust then
+            key, shown, species = trust, nil, nil
+        elseif key then
+            shown   = line:match('^    name:%s+(.-)%s*$') or shown
+            species = line:match('^    species:%s+([%w_]+)') or species
+            local model = tonumber(line:match('^%s+look:%s+{type: standard, model: (%d+)}'))
+            if model and model >= 3000 and model < 3200 then
+                pools[model] = { name = key, shown = (shown or ''):gsub("'", ''), species = species }
+            end
+        end
     end
 end
-local SPECIES = { [295] = { [1] = true, [2] = true }, [293] = { [3] = true, [4] = true }, [297] = { [5] = true, [6] = true },
-                  [296] = { [7] = true }, [294] = { [8] = true } }
+local SPECIES = { humes = { [1] = true, [2] = true }, elvaan = { [3] = true, [4] = true }, tarutaru = { [5] = true, [6] = true },
+                  mithra = { [7] = true }, galks = { [8] = true } }
 local trustsOk = true
 for _, look in ipairs(C.LOOKS) do
     local row = pools[look.model]

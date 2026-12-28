@@ -85,6 +85,10 @@ local function world(setting, level, lists)
         for _, f in ipairs({ 'setModelId', 'setAnimationSub', 'setStatus', 'entityAnimationPacket', 'timer', 'setUntargetable' }) do
             npc[f] = function() end
         end
+        npc.timers = {}
+        function npc:timer(delay, action)
+            self.timers[delay] = action
+        end
         spawned = npc
         return npc
     end }
@@ -196,6 +200,49 @@ do
     p.refuse[npc.vars.TEMP1 or -1], p.refuse[npc.vars.TEMP3 or -2] = true, true        -- the game refuses them
     npc.def.onTrigger(p, npc)
     check(#p.temps == 1 and said(p, '2 temporary items stay behind'), 'off: two refused: one given, a line for the two (' .. table.concat(p.printed, ' | ') .. ')')
+end
+
+-- Retry only unclaimed temporary slots, within the casket's original lifetime.
+do
+    local p, commands, casket = world(0, 12)
+    local bonuses = 0
+    xi.caskets.givePotion = function()
+        bonuses = bonuses + 1
+    end
+
+    countPick = 2
+    commands['extracasket'].onTrigger(p)
+    local npc = casket()
+    local held, refused = npc.vars.TEMP1, npc.vars.TEMP2
+    p.has[held], p.refuse[refused] = true, true
+    npc.def.onTrigger(p, npc)
+    local gil = p.gil
+    check(sum(temps(npc)) == 2 and #p.temps == 1, 'only the successful temporary slot is cleared')
+    check(not npc.timers[4000], 'no early removal while rewards are still available')
+    local visitor = person(2, 12)
+    npc.def.onTrigger(visitor, npc)
+    check(#visitor.temps == 0 and sum(temps(npc)) == 2, 'another party cannot take the leftovers')
+    p.refuse[refused] = nil
+    npc.def.onTrigger(p, npc)
+    check(#p.temps == 2 and p.temps[2] == refused and sum(temps(npc)) == 1, 'the opener can retry after a refusal')
+    visitor.getLeaderID = p.getLeaderID
+    npc.def.onTrigger(visitor, npc)
+    check(#visitor.temps == 1 and visitor.temps[1] == held and sum(temps(npc)) == 0, 'an eligible party member takes the last item')
+    npc.def.onTrigger(p, npc)
+    check(p.gil == gil and visitor.gil == 0 and bonuses == 1 and #p.temps == 2, 'no repeated gil, potion or cleared item')
+    check(npc.timers[4000] ~= nil, 'the empty casket fades as before')
+end
+
+do
+    local p, commands, casket = world(0, 12)
+    commands['extracasket'].onTrigger(p)
+    local npc = casket()
+    p.has[npc.vars.TEMP1] = true
+    npc.def.onTrigger(p, npc)
+    npc.timers[180000](npc)
+    p.has = {}
+    npc.def.onTrigger(p, npc)
+    check(npc.vars.GONE == 1 and #p.temps == 0, 'a skipped item still expires with the original casket')
 end
 
 -------------------------------------------------- on: everyday items into the pool, as before

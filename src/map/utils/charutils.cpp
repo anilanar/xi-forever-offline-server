@@ -718,9 +718,9 @@ auto LoadFromCharStatsSQL(CCharEntity* PChar) -> CharStatsRow
         if (petHP)
         {
             PChar->petZoningInfo.petHP        = petHP;
-            PChar->petZoningInfo.petID        = rset->get<uint8>("pet_id");
+            PChar->petZoningInfo.petID        = rset->get<xi::PetId>("pet_id");
             PChar->petZoningInfo.petMP        = rset->get<int16>("pet_mp");
-            PChar->petZoningInfo.petType      = rset->get<PET_TYPE>("pet_type");
+            PChar->petZoningInfo.petType      = rset->get<xi::PetType>("pet_type");
             PChar->petZoningInfo.petLevel     = rset->get<uint8>("pet_level");
             PChar->petZoningInfo.respawnPet   = true;
             auto jugTimestamp                 = static_cast<uint32>(PChar->getCharVar("jugpet-spawn-time"));
@@ -3346,80 +3346,44 @@ void BuildingCharWeaponSkills(CCharEntity* PChar)
     }
 }
 
-void BuildingCharPetAbilityTable(CCharEntity* PChar, CPetEntity* PPet, uint32 PetID)
+void BuildingCharPetAbilityTable(CCharEntity* PChar, const CPetEntity* PPet)
 {
-    if (PPet == nullptr || PChar == nullptr)
+    if (PChar == nullptr)
     {
-        ShowWarning("PPet or PChar was null.");
+        ShowWarning("PChar was null.");
         return;
     }
 
     std::memset(&PChar->m_PetCommands, 0, sizeof(PChar->m_PetCommands));
 
-    if (PetID == 0)
-    { // technically Fire Spirit but we're using this to null the abilities shown
-        PChar->pushPacket<GP_SERV_COMMAND_COMMAND_DATA>(PChar);
-        return;
-    }
-
-    if (PChar->GetMJob() == xi::Job::SMN || PChar->GetSJob() == xi::Job::SMN)
+    const auto addCommand = [&](const auto id)
     {
-        std::vector<CAbility*> AbilitiesList = ability::GetAbilities(xi::Job::SMN);
+        addPetAbility(PChar, std::to_underlying(id) - std::to_underlying(xi::JobAbility::HealingRuby));
+    };
 
-        for (auto PAbility : AbilitiesList)
+    if (PPet != nullptr && PPet->isAvatar() && !PPet->isTemporaryAvatar() && (PChar->GetMJob() == xi::Job::SMN || PChar->GetSJob() == xi::Job::SMN))
+    {
+        const auto& skills = petutils::GetPetInfo(PPet->petID())->skills;
+        for (const auto* PAbility : ability::GetAbilities(xi::Job::SMN))
         {
-            if (PPet->GetMLevel() >= PAbility->getLevel() && ((PetID >= PETID_CARBUNCLE && PetID <= PETID_CAIT_SITH) || PetID == PETID_SIREN) && CheckAbilityAddtype(PChar, PAbility))
+            if (std::ranges::contains(skills, static_cast<xi::PetSkill>(PAbility->getID())) &&
+                PPet->GetMLevel() >= PAbility->getLevel() &&
+                CheckAbilityAddtype(PChar, PAbility))
             {
-                if (PetID == PETID_CARBUNCLE)
-                {
-                    if (PAbility->getID() >= xi::JobAbility::HealingRuby && PAbility->getID() <= xi::JobAbility::SoothingRuby)
-                    {
-                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
-                    }
-                    else if (PAbility->getID() == xi::JobAbility::PacifyingRuby)
-                    {
-                        addPetAbility(PChar, 261);
-                    }
-                }
-                else if (PetID >= PETID_FENRIR && PetID <= PETID_RAMUH)
-                {
-                    if (std::to_underlying(PAbility->getID()) >= (std::to_underlying(xi::JobAbility::HealingRuby) + ((PetID - 8) * 16)) && std::to_underlying(PAbility->getID()) < (std::to_underlying(xi::JobAbility::HealingRuby) + ((PetID - 7) * 16)))
-                    {
-                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
-                    }
-                }
-                else if (PetID == PETID_DIABOLOS)
-                {
-                    if (PAbility->getID() >= xi::JobAbility::Camisado && PAbility->getID() <= xi::JobAbility::Blindside)
-                    {
-                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
-                    }
-                }
-                else if (PetID == PETID_CAIT_SITH)
-                {
-                    if (PAbility->getID() > xi::JobAbility::SoothingRuby && PAbility->getID() < xi::JobAbility::MoonlitCharge)
-                    {
-                        addPetAbility(PChar, std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::HealingRuby));
-                    }
-                }
-                else if (PetID == PETID_SIREN)
-                {
-                    if (PAbility->getID() >= xi::JobAbility::ClarsachCall && PAbility->getID() <= xi::JobAbility::HystericAssault)
-                    {
-                        uint16 sirenAbilltyPacketOffset = 0x1C0;
-                        uint16 sirenAbilityPacketBit    = (std::to_underlying(PAbility->getID()) - std::to_underlying(xi::JobAbility::ClarsachCall)) + sirenAbilltyPacketOffset;
-                        addPetAbility(PChar, sirenAbilityPacketBit);
-                    }
-                }
+                addCommand(PAbility->getID());
             }
         }
     }
-    // Temporary: shim for jug pet Ready abilities. Move to pet data when pets are migrated to YAML.
-    if (PPet->getPetType() == PET_TYPE::JUG_PET && !hasAbility(PChar, std::to_underlying(xi::JobAbility::Sic)) && PChar->GetMLevel() >= 25)
+    else if (PPet != nullptr && PPet->getPetType() == xi::PetType::JugPet && PChar->GetMLevel() >= 25)
     {
-        for (const auto abilityId : battleutils::GetMobSkillListAbilities(PPet->m_MobSkillList))
+        // Sic picks the move, so hide the Ready commands.
+        const auto* sic = ability::GetAbility(xi::JobAbility::Sic);
+        if (!sic || !sic->hasAddType(xi::AbilityAddType::JugPet))
         {
-            addPetAbility(PChar, abilityId - std::to_underlying(xi::JobAbility::HealingRuby));
+            for (const auto skill : petutils::GetPetInfo(PPet->petID())->skills)
+            {
+                addCommand(skill);
+            }
         }
     }
 
@@ -5128,8 +5092,11 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     {
         exp = (uint32)(exp * hardcoreutils::rate(PChar, "map.EXP_RATE")); // XI: Forever Offline: a hardcore mode has its own rate
     }
-    uint16 currentExp  = PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())];
-    bool   onLimitMode = false;
+    // A boosted kill can pay more than a full 16-bit bar. Keep the total wide
+    // through the level check, including any carry into the next level.
+    const auto currentExp  = PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())];
+    const auto totalExp    = static_cast<uint64>(currentExp) + exp;
+    bool       onLimitMode = false;
 
     // Incase player de-levels to 74 on the field
     if (PChar->MeritMode && PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] > 74 && !expFromRaise)
@@ -5204,7 +5171,7 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     else
     {
         // add normal exp
-        PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] += exp;
+        PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = static_cast<uint16>(std::min<uint64>(totalExp, std::numeric_limits<uint16>::max()));
     }
 
     if (!expFromRaise && !fromScripts && awardRegionPoints)
@@ -5269,7 +5236,7 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
     }
 
     // Player levels up
-    if ((currentExp + exp) >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]) && !onLimitMode)
+    if (totalExp >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]) && !onLimitMode)
     {
         if (PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] >= PChar->jobs.genkai)
         {
@@ -5281,11 +5248,12 @@ void AddExperiencePoints(bool expFromRaise, bool awardRegionPoints, bool fromScr
         }
         else
         {
-            PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] -= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())]);
-            if (PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] >= GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] + 1))
-            {
-                PChar->jobs.exp[static_cast<uint8>(PChar->GetMJob())] = GetExpNEXTLevelForChar(PChar, PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] + 1) - 1;
-            }
+            const auto job       = static_cast<uint8>(PChar->GetMJob());
+            const auto level     = PChar->jobs.job[job];
+            const auto remainder = totalExp - GetExpNEXTLevelForChar(PChar, level);
+            const auto nextLevel = GetExpNEXTLevelForChar(PChar, level + 1);
+            const auto cap       = std::max<uint32>(1, nextLevel) - 1;
+            PChar->jobs.exp[job] = static_cast<uint16>(std::min<uint64>(remainder, cap));
             PChar->jobs.job[static_cast<uint8>(PChar->GetMJob())] += 1;
             if (PChar->m_PMonstrosity)
             {
@@ -5842,7 +5810,7 @@ void SaveCharStats(CCharEntity* PChar)
                      PChar->profile.mhflag,
                      PChar->GetMJob(),
                      PChar->GetSJob(true),
-                     PChar->petZoningInfo.petID,
+                     std::to_underlying(PChar->petZoningInfo.petID),
                      static_cast<uint8>(PChar->petZoningInfo.petType),
                      PChar->petZoningInfo.petHP,
                      PChar->petZoningInfo.petMP,
@@ -6473,14 +6441,14 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
     if (PAbility->hasAddType(xi::AbilityAddType::JugPet) && PAbility->hasAddType(xi::AbilityAddType::CharmPet))
     {
         if (!PChar->PPet || !(PChar->PPet->objtype == TYPE_MOB ||
-                              (PChar->PPet->objtype == TYPE_PET && static_cast<CPetEntity*>(PChar->PPet)->getPetType() == PET_TYPE::JUG_PET)))
+                              (PChar->PPet->objtype == TYPE_PET && static_cast<CPetEntity*>(PChar->PPet)->getPetType() == xi::PetType::JugPet)))
         {
             return false;
         }
     }
     if (PAbility->hasAddType(xi::AbilityAddType::JugPet) && !PAbility->hasAddType(xi::AbilityAddType::CharmPet))
     {
-        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::JUG_PET)
+        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != xi::PetType::JugPet)
         {
             return false;
         }
@@ -6494,21 +6462,20 @@ auto CheckAbilityAddtype(CCharEntity* PChar, const CAbility* PAbility) -> bool
     }
     if (PAbility->hasAddType(xi::AbilityAddType::Avatar))
     {
-        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::AVATAR)
+        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != xi::PetType::Avatar)
         {
             return false;
         }
 
         // Alexander, Odin and Atomos grant no abilities (Assault, Release...) to the master.
-        const auto* petEntity = static_cast<CPetEntity*>(PChar->PPet);
-        if (petEntity->petID() == PETID_ALEXANDER || petEntity->petID() == PETID_ODIN || petEntity->petID() == PETID_ATOMOS)
+        if (static_cast<const CPetEntity*>(PChar->PPet)->isTemporaryAvatar())
         {
             return false;
         }
     }
     if (PAbility->hasAddType(xi::AbilityAddType::Automaton))
     {
-        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != PET_TYPE::AUTOMATON)
+        if (!PChar->PPet || PChar->PPet->objtype != TYPE_PET || static_cast<CPetEntity*>(PChar->PPet)->getPetType() != xi::PetType::Automaton)
         {
             return false;
         }

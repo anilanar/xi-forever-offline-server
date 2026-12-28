@@ -257,6 +257,19 @@ check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level ==
 check(body.hp == 400 and body.mp == 150, 'the level up fills its HP and MP')
 body.engaged = false
 check(R.rebuild(body) == false, 'built already: nothing to do')
+owner:setCharVar('SQUAD_LOOK_7', 1)
+check(not R.rebuild(body) and body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3,
+    'a chosen look reaches an existing body even when jobs and levels are unchanged')
+mates[7].race, mates[7].face = 8, 15
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 8 * 256 + 15, 'the current card wins over its original appearance')
+mates[7].face = 16
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'a bad face cannot replace the character model')
+mates[7].race, mates[7].face = 6, 3
+owner:setCharVar('SQUAD_LOOK_7', 0)
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'a card without a chosen look keeps the original character')
 body.hp = 50
 jobs[7][3] = { level = 16, exp = 0 }
 jobs[7][5] = { level = 32, exp = 0 }

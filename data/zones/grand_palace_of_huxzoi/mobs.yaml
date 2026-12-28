@@ -776,6 +776,7 @@ templates:
       combat:
         skill: scythe
         delay: 220
+      jobs: [war, blm]
       render:
         look:
           type:  automaton
@@ -879,6 +880,7 @@ templates:
   Quasilumin:
     id:      7057
     species: aern
+    level:   [65, 65]
     attributes:
       jobs: [war, none]
       render:

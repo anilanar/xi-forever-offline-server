@@ -259,8 +259,48 @@ local function newCosmeticFor(players)
     return #fresh > 0 and utils.randomEntry(fresh) or nil
 end
 
+-- Keep a refused temporary item available until the original casket expires.
+local function takeTemps(player, npc)
+    local skipped = 0
+    for slot = 1, 3 do
+        local key = string.format('TEMP%d', slot)
+        local tempId = npc:getLocalVar(key)
+        if tempId > 0 then
+            local okHas, has = pcall(function()
+                return player:hasItem(tempId, xi.inv.TEMP_ITEMS)
+            end)
+            local given = false
+            if okHas and not has then
+                local okGive, result = pcall(npcUtil.giveTempItem, player, tempId, { silent = true })
+                given = okGive and result == true
+            end
+
+            if given then
+                npc:setLocalVar(key, 0)
+                pcall(function()
+                    player:messageSpecial(zones[player:getZoneID()].text.ITEM_OBTAINED, tempId)
+                end)
+            else
+                skipped = skipped + 1
+            end
+        end
+    end
+
+    if skipped > 0 then
+        npc:setLocalVar('TEMP_RETRY', 1)
+        player:printToPlayer(skipped == 1 and 'One temporary item stays behind. Your party can try again before the casket fades.'
+            or string.format('%d temporary items stay behind. Your party can try again before the casket fades.', skipped), channel())
+        return
+    end
+
+    npc:timer(4000, function(n)
+        removeCasket(n)
+    end)
+end
+
 local function onCasketTrigger(player, npc)
-    if npc:getLocalVar('GONE') == 1 or npc:getLocalVar('OPENED') == 1 then
+    local retry = npc:getLocalVar('TEMP_RETRY') == 1
+    if npc:getLocalVar('GONE') == 1 or (npc:getLocalVar('OPENED') == 1 and not retry) then
         return
     end
 
@@ -270,6 +310,12 @@ local function onCasketTrigger(player, npc)
     end
 
     player:delStatusEffect(xi.effect.INVISIBLE)
+    if retry then
+        npc:setLocalVar('TEMP_RETRY', 0)
+        takeTemps(player, npc)
+        return
+    end
+
     npc:setLocalVar('OPENED', 1)
     npc:setAnimationSub(1)
 
@@ -287,29 +333,7 @@ local function onCasketTrigger(player, npc)
         end
     end
 
-    -- (2026-12-24) "Blue caskets hold everyday items" off: the casket's temporary items go to whoever opened it. One
-    -- the opener already carries stays behind, as with the game's own caskets.
-    local skipped = 0
-    for slot = 1, 3 do
-        local tempId = npc:getLocalVar('TEMP' .. slot)
-        if tempId > 0 then
-            local okHas, has = pcall(function() return player:hasItem(tempId, xi.inv.TEMP_ITEMS) end)
-            local given = false
-            if not (okHas and has) then
-                local okGive, result = pcall(function() return npcUtil.giveTempItem(player, tempId) end)
-                given = okGive and result == true
-            end
-
-            if not given then
-                skipped = skipped + 1
-            end
-        end
-    end
-
-    if skipped > 0 then
-        player:printToPlayer(skipped == 1 and 'One temporary item stays behind: you already carry it, or cannot take it.'
-            or string.format('%d temporary items stay behind: you already carry them, or cannot take them.', skipped), channel())
-    end
+    takeTemps(player, npc)
 
     local gil = npc:getLocalVar('GIL')
     if gil > 0 then
@@ -321,10 +345,6 @@ local function onCasketTrigger(player, npc)
     if xi.caskets and xi.caskets.givePotion then
         xi.caskets.givePotion(player, npc, npc:getLocalVar('POTION'))
     end
-
-    npc:timer(4000, function(n)
-        removeCasket(n)
-    end)
 end
 
 local function spawnCasket(player, x, y, z, rot, level)
@@ -397,7 +417,7 @@ local function spawnCasket(player, x, y, z, rot, level)
     end
 
     npc:timer(LIFETIME * 1000, function(n)
-        if n:getLocalVar('OPENED') == 0 or n:getLocalVar('[bots-caskets]SERIAL') > 0 then
+        if n:getLocalVar('OPENED') == 0 or n:getLocalVar('TEMP_RETRY') == 1 or n:getLocalVar('[bots-caskets]SERIAL') > 0 then
             removeCasket(n)
         end
     end)

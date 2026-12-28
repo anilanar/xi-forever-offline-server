@@ -41,10 +41,11 @@ local rules = {
     registryRequirements = function(p) return p.orders == true end,
     onInstanceCreated = 'kept',
 }
+-- (2026-12-27) the game asks by zone and instance name now; both must reach the original
 local calls = 0
-GetCachedInstanceScript = function(id)
+GetCachedInstanceScript = function(zoneId, name)
     calls = calls + 1
-    return id == 1 and rules or nil
+    return zoneId == 50 and name == 'lebros_supplies' and rules or nil
 end
 
 dofile(arg and arg[1] or 'modules/custom/late/instance_squad_mates.lua')
@@ -55,7 +56,7 @@ local old = GetCachedInstanceScript
 setfenv(captured.fn, setmetatable({ super = old }, { __index = _G }))
 GetCachedInstanceScript = captured.fn
 
-local r = GetCachedInstanceScript(1)
+local r = GetCachedInstanceScript(50, 'lebros_supplies')
 check('player with orders passes', r.entryRequirements(hero) == true)
 check('mate passes for its owner here', r.entryRequirements(mate) == true)
 check('mate whose owner is elsewhere does not', r.entryRequirements(stray) == false)
@@ -64,8 +65,9 @@ check('... and passes once the owner is here', r.entryRequirements(stray) == tru
 other.orders = false
 check('... but not when the owner does not qualify', r.entryRequirements(stray) == false)
 check('other fields read through', r.onInstanceCreated == 'kept' and r.registryRequirements == rules.registryRequirements)
-check('same wrapped table each time', GetCachedInstanceScript(1) == r)
-check('missing script stays nil', GetCachedInstanceScript(2) == nil)
+check('same wrapped table each time', GetCachedInstanceScript(50, 'lebros_supplies') == r)
+check('missing script stays nil', GetCachedInstanceScript(50, 'no_such_instance') == nil)
+check('the zone is passed on too', GetCachedInstanceScript(51, 'lebros_supplies') == nil)
 hero.orders = false
 check('owner without orders: mate refused', r.entryRequirements(mate) == false)
 rules.entryRequirements = function() error('boom') end

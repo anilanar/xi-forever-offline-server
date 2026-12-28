@@ -104,7 +104,7 @@ local TOPICS =
         '/gambits (or /gv2)  the Gambits window  |  /gambits on | off  |  /autobox  |  /fm',
         '/venture  the Ventures window  |  /venture size 1.5-4  |  /venture sound | music | volume 0-100',
         '/tm  Tetra Master  |  /tm play easy | normal | hard  |  /tm scale 1-4',
-        '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
+        '/cb  Crystal Boy  |  /vanasync open  |  /port  the Port travel window (if installed)',
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
     { 'new', 'recent commands', {

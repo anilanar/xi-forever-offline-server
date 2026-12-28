@@ -133,6 +133,12 @@ xi.caskets.givePotion = function(player, npc, itemId)
         return
     end
 
+    -- (2026-12-26) to the opener's XITrove, when their Auto-store drops takes it
+    if xi.caskets.storeLoot(player, itemId, 1) then
+        player:messageSpecial(zones[player:getZoneID()].text.ITEM_OBTAINED, itemId)
+        return
+    end
+
     -- into the bag of whoever opened it; with a full bag it goes to the treasure pool, so it is never lost
     if player:getFreeSlotsCount() == 0 or not npcUtil.giveItem(player, itemId) then
         player:addTreasure(itemId, npc)

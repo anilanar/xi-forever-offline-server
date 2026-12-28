@@ -16,7 +16,7 @@ m:addOverride('xi.server.onServerStart', function()
     super()
 
     local ok, err = pcall(function()
-        xi.module.modifyInteractionEntry('scripts/quests/ahturhgan/BLU_AF3_Transformations', function(quest)
+        xi.module.modifyInteractionEntry('scripts/quests/ahtUrhgan/BLU_AF3_Transformations', function(quest)
             local area = quest.sections[2][xi.zone.ALZADAAL_UNDERSEA_RUINS].onTriggerAreaEnter
             area[24] = function(player, triggerArea)
                 if quest:getVar(player, 'Prog') <= 1 then

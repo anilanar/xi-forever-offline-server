@@ -213,7 +213,7 @@ end
 -- the spells `jobs` ([job id] = level) could cast now but still need the scroll for: now[job] = { { at, name, key } },
 -- and how many more of those jobs' spells come at higher levels (up to the cap)
 -- (2026-12-18) holders (jobsInSquad): a spell every mate on the job already knows as a body is left out
-local function scan(D, jobs, unlocks, spellKey, pretty, holders)
+local function scan(D, jobs, unlocks, spellKey, pretty, holders, personal)
     local now, later = {}, 0
     for name, s in pairs(D.SPELL) do
         local id = s.id
@@ -224,6 +224,21 @@ local function scan(D, jobs, unlocks, spellKey, pretty, holders)
                 if job ~= BLU and at and at >= AUTO_BELOW and at <= MAX_LEVEL and inEra(id) and scrollTeaches(id) then
                     if at <= level and holders ~= nil and knownByAll(holders, job, at, id) then
                         anyNow = true -- (known already: neither locked now nor counted for later)
+                        if personal then
+                            -- The other job can grant this spell below the scroll threshold.
+                            local automatic = false
+                            for other, reached in pairs(jobs) do
+                                local need = s.lv[other]
+                                if need and need > 0 and need < AUTO_BELOW and need <= reached then
+                                    automatic = true
+                                    break
+                                end
+                            end
+
+                            if not automatic then
+                                personal[string.lower(name)] = true
+                            end
+                        end
                     elseif at <= level then
                         now[job] = now[job] or {}
                         table.insert(now[job], { at = at, name = pretty(string.lower(name)), key = string.lower(name) })
@@ -354,7 +369,8 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         end
     end
 
-    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end, holders)
+    local personal = body and {} or nil
+    local now, later = scan(D, jobs, unlocks or {}, ctx.spellKey or 60000, function(n) return n end, holders, personal)
     local rows = {}
     for job, list in pairs(now) do
         for _, entry in ipairs(list) do
@@ -373,7 +389,24 @@ local function sheet(player, mate, main, sub, subLevel, unlocks, ctx)
         ctx.say(player, string.format('squadsheet:lockedspell|%s|%d|%s', row.key, row.at, row.job))
     end
 
-    ctx.say(player, string.format('squadsheet:lockedlater|%d', later))
+    -- Older menus read only the first number. A V2 profile also reports the number
+    -- of locked rows and spells known personally without a shared scroll unlock.
+    local summary = string.format('squadsheet:lockedlater|%d', later)
+    if personal then
+        local names = {}
+        for name in pairs(personal) do
+            table.insert(names, name)
+        end
+
+        table.sort(names)
+        summary = string.format('%s|%d|%d|', summary, #rows, #names)
+        local examples = table.concat(names, ',', 1, math.min(3, #names))
+        if #summary + #examples <= LINE_CHARS then
+            summary = string.format('%s%s', summary, examples)
+        end
+    end
+
+    ctx.say(player, summary)
 end
 
 -- require('modules/custom/lua/squad_spells_locked')(player, squad, unlocks, ctx) lists the locked spells;

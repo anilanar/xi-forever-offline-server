@@ -151,14 +151,50 @@ check(cor2.gil == 100000 - 5 * 3000, string.format('at 1.5x the base price (left
 check(P.buyScrolls(cor2) == 0, 'nothing bought twice')
 local poor = entity({ id = 1006, job = 17, lvl = 20, gil = 3400 })
 check(P.buyScrolls(poor) == 0 and poor.gil == 3400, 'a die it cannot buy and keep 500 gil: not bought')
-check(P.dieUse(entity({ id = 1007, job = 17, lvl = 20 }), xi.item.DRAGOON_DIE) == true, 'a die for a roll 3 levels up is kept')
+check(P.dieUse(entity({ id = 1007, job = 17, lvl = 20 }), xi.item.PUPPETMASTER_DIE) == true, 'a die for a roll 3 levels up is kept')
+-- (2026-12-27) the era levels: Puppet Roll at 23, Drachen Roll at 52
+check(P.dieUse(entity({ id = 1007, job = 17, lvl = 20 }), xi.item.DRAGOON_DIE) == true, 'COR20: the Dragoon Die (Lv52) is kept for later, not sold')
+check(P.dieUse(entity({ id = 1007, job = 17, lvl = 20 }), xi.item.BOLTERS_DIE) == false, 'COR20: a die of a roll above 75 is not kept')
+check(P.dieUse(entity({ id = 1007, job = 17, lvl = 70 }), xi.item.BOLTERS_DIE) == true, 'COR70: within 10 levels, kept')
+check(P.dieUse(entity({ id = 1007, job = 1, lvl = 70 }), xi.item.DRAGOON_DIE) == false, 'no Corsair: not kept')
 local used = {}
 BotUseItem = function(id, bag, slot) used[#used + 1] = slot; return true end
 local cor3 = entity({ id = 1008, job = 17, lvl = 20 })
 cor3.bag = { { id = 1, qty = 1 }, { id = xi.item.DARK_KNIGHT_DIE, qty = 1 } }
 local r3 = P.learnDice(cor3)
 check(r3 == xi.jobAbility.CHAOS_ROLL and used[1] == 2, 'with BotUseItem the die is used from its bag slot')
+
+-- (2026-12-27, Rin) the game's own check decides: a Dragoon Die it cannot use yet does not hold up the next die
+local function gameLevels(e, levels)
+    function e:canLearnAbility(ab)
+        if self.learned[ab] then return 444 end
+        local need = levels[ab]
+        local lv = (self:getMainJob() == 17 and self:getMainLvl()) or (self:getSubJob() == 17 and self:getSubLvl()) or 0
+        return (need and lv >= need) and 0 or 443
+    end
+    return e
+end
+local era = { [xi.jobAbility.DRACHEN_ROLL] = 52, [xi.jobAbility.BEAST_ROLL] = 34, [xi.jobAbility.PUPPET_ROLL] = 23,
+    [xi.jobAbility.CORSAIRS_ROLL] = 5 }
+used = {}
+local rin = gameLevels(entity({ id = 1009, job = 17, lvl = 35 }), era)
+rin.bag = { { id = xi.item.DRAGOON_DIE, qty = 1 }, { id = xi.item.BEASTMASTER_DIE, qty = 1 } }
+check(P.learnDice(rin) == xi.jobAbility.BEAST_ROLL and used[1] == 2, 'COR35: the Dragoon Die waits, the Beastmaster Die is used')
+used = {}
+rin.learned[xi.jobAbility.BEAST_ROLL] = true
+check(P.learnDice(rin) == nil and #used == 0, 'COR35: only the Dragoon Die left, nothing is used')
+rin.lvl = 52
+check(P.learnDice(rin) == xi.jobAbility.DRACHEN_ROLL and used[1] == 1, 'COR52: now the Dragoon Die is used')
 BotUseItem = nil
+
+-- switch off: the game's levels too (Puppet Roll at 23 learned, Drachen Roll at 35 not)
+scrollsOn = false
+clock = clock + 61
+local cor5 = gameLevels(entity({ id = 1014, job = 17, lvl = 35 }), era)
+P.learn(cor5)
+check(cor5.learned[xi.jobAbility.PUPPET_ROLL] and cor5.learned[xi.jobAbility.BEAST_ROLL] and not cor5.learned[xi.jobAbility.DRACHEN_ROLL],
+    'COR35, switch off: Puppet Roll and Beast Roll, not Drachen Roll')
+scrollsOn = true
 
 -- ---- bots_live_fixes.lua -------------------------------------------------------------------------------------------
 local L = { FEATURES = {}, extended = {} }
@@ -298,6 +334,28 @@ do
     local easy = entity({ id = 1041, job = 3, lvl = 30 })
     P.learn(easy)
     check(easy.spells[100] and easy.spells[107], 'a normal player\'s mate in the same world: every spell of its level')
+    -- The owner enables scrolls and levels before the old 60-second cache expires.
+    local oldRule = squadScrollsOn
+    SPELLS[210] = { lv = { [3] = 31 }, tool = 0 }
+    squadScrollsOn = function()
+        return true
+    end
+
+    easy.lvl = 31
+    P.learn(easy)
+    check(easy.spells[100] and not easy.spells[210], 'a level-up checks the current rule without removing earlier spells')
+    SPELLS[211] = { lv = { [13] = 31 }, tool = 0 }
+    easy.job = 13
+    squadScrollsOn = function()
+        error('temporary rule lookup failure')
+    end
+
+    P.learn(easy)
+    check(not easy.spells[211], 'a failed rule lookup cannot teach ninjutsu')
+    squadScrollsOn = oldRule
+    P.learn(easy)
+    check(easy.spells[211], 'a retry at the same level can learn once the owner rule is known')
+    SPELLS[210], SPELLS[211] = nil, nil
     local free2 = entity({ id = 1042, job = 3, lvl = 30 })
     P.learn(free2)
     check(free2.spells[100], 'a free bot: the world\'s switch')

@@ -18,9 +18,11 @@ xi.ballista = xi.ballista or {}
 local rule      = xi.ballista.brennerConfig
 local fieldZone = xi.zone.ABDHALJS_ISLE_PURGONORGO
 
-local groupZone  = xi.zone.ABDHALJS_ISLE_PURGONORGO
-local burnerPool = 1443 -- Flammen-Brenner (sql/mob_groups.sql)
-local guardPool  = 1444 -- Posten
+-- (2026-12-27) the burner and its guard by their templates in the zone's mobs.yaml
+-- (data/zones/abdhaljs_isle_purgonorgo/mobs.yaml; mob groups 1443 and 1444 of the zone in the mob tables before)
+local templateZone   = xi.zone.ABDHALJS_ISLE_PURGONORGO
+local burnerTemplate = 'Flammen-Brenner'
+local guardTemplate  = 'Posten'
 local burnerLook = 1314 -- the same model, for the burner that is not lit
 
 local game =
@@ -111,18 +113,18 @@ end
 
 game.distanceTo = toSite
 
-local function makeMob(zone, site, name, group, at)
+local function makeMob(zone, site, name, template, at)
     local mob = zone:insertDynamicEntity({
-        objtype     = xi.objType.MOB,
-        allegiance  = xi.allegiance.WYVERNS + site.team,
-        name        = string.format('Brenner_%s_%d', name, site.number),
-        packetName  = string.format('%s %s', sideName[site.team], name),
-        x           = at.x,
-        y           = at.y,
-        z           = at.z,
-        rotation    = site.team == 0 and 0 or 128,
-        groupId     = group,
-        groupZoneId = groupZone,
+        objtype      = xi.objType.MOB,
+        allegiance   = xi.allegiance.WYVERNS + site.team,
+        name         = string.format('Brenner_%s_%d', name, site.number),
+        packetName   = string.format('%s %s', sideName[site.team], name),
+        x            = at.x,
+        y            = at.y,
+        z            = at.z,
+        rotation     = site.team == 0 and 0 or 128,
+        template     = template,
+        templateZone = templateZone,
     })
 
     if not mob then
@@ -184,8 +186,8 @@ local function makeSite(zone, index, teamIdx)
     }
 
     local beside = groundAt(zone, x + (teamIdx == 0 and 4 or -4), spot.z + 3)
-    site.mobId   = makeMob(zone, site, 'Flame', burnerPool, ground)
-    site.guardId = makeMob(zone, site, 'Posten', guardPool, beside)
+    site.mobId   = makeMob(zone, site, 'Flame', burnerTemplate, ground)
+    site.guardId = makeMob(zone, site, 'Posten', guardTemplate, beside)
 
     local npc = zone:insertDynamicEntity({
         objtype    = xi.objType.NPC,

@@ -70,6 +70,20 @@ local function fresh(mp, threshold)
     return {}
 end
 
+-- Do not begin a rest while a long item is active, even after the initial delay.
+xi.action = { category = { ITEM_USING = 28 } }
+function bot:getCurrentAction()
+    return self.action
+end
+
+bot.action = xi.action.category.ITEM_USING
+bot.vars.GAMBIT_ITEM_AT = os.time() - 6
+local drinking = fresh(5, 20)
+check(not xi.bots.fightPause(bot, drinking, leader, target) and bot.anim ~= HEALING, 'no first rest mid-item')
+bot.action = 0
+check(xi.bots.fightPause(bot, drinking, leader, target) and bot.anim == HEALING, 'rest allowed after item')
+bot.vars.GAMBIT_ITEM_AT = 0
+
 -- (code review 2026-12-15) only a member whose role is mage, and neither healer nor tank, rests because magic is held
 hold(true)
 for _, case in ipairs({ { 3, 0, 'a White Mage (mage and healer by its job)' }, { 7, 0, 'a Paladin (tank)' }, { 8, 0, 'a Dark Knight (melee)' },

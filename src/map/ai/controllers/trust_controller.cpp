@@ -60,6 +60,7 @@
 #include <array>
 #include <optional>
 #include <cmath>
+#include <tuple>
 
 namespace
 {
@@ -85,6 +86,17 @@ enum TRUST_MOVEMENT_TYPE : int8
     MID_RANGE  = 6,  // Will path at the start of battle to 6' away from the target, and try to stay at that distance
     LONG_RANGE = 12, // Will path at the start of battle to 12' away from the target, and try to stay at that distance
 };
+
+// Out of combat recovery, from retail captures.
+// Slow ticks restore 1/33 of max HP and MP every 10s, starting 15s after combat ends.
+// Fast ticks restore 1/20 every 3s, starting 45s after combat ends.
+// Both run on fixed grids that start when the Trust is summoned.
+constexpr auto  slowRecoveryDelay    = 15s;
+constexpr auto  slowRecoveryInterval = 10s;
+constexpr int32 slowRecoveryDivisor  = 33;
+constexpr auto  fastRecoveryDelay    = 45s;
+constexpr auto  fastRecoveryInterval = 3s;
+constexpr int32 fastRecoveryDivisor  = 20;
 
 // FFXI Offline squad camp (squad.lua: !squad camp / !squad pull). Squad mates (local var SQUAD_ID) with SQUAD_CAMP
 // set hold a spot around the camp instead of following you, fight what comes within CampFightRadius of it (even when
@@ -441,6 +453,8 @@ CTrustController::CTrustController(CCharEntity* PChar, CTrustEntity* PTrust)
 , m_GambitsContainer(std::make_unique<gambits::CGambitsContainer>(PTrust))
 , m_failedRepositionAttempts(0)
 , m_InTransit(false)
+, m_SpawnTime(timer::now())
+, m_CombatEndTime(timer::now())
 {
 }
 
@@ -600,6 +614,9 @@ auto CTrustController::DoCombatTick(timer::time_point tick) -> Task<void>
     CMobEntity*   PMob    = dynamic_cast<CMobEntity*>(PMaster->GetBattleTarget());
     setTarget(POwner->GetBattleTarget());
     auto* PTarget = target().resolve<CBattleEntity>();
+
+    // Out of combat recovery starts over from the slow phase after every fight
+    m_CombatEndTime = m_Tick;
 
     position_t camp{};
     const bool inCamp = campOf(PTrust, camp);
@@ -1175,19 +1192,29 @@ auto CTrustController::DoRoamTick(timer::time_point tick) -> Task<void>
     }
 
     // Squad mates (FFXI Offline squad module) only recover while their player rests (/heal): no automatic regen.
-    if (POwner->GetLocalVar("SQUAD_ID") == 0 && POwner->CanRest() && m_Tick - POwner->LastAttacked > m_tickDelays.at(0) && m_Tick - m_CombatEndTime > m_tickDelays.at(0) &&
-        m_Tick - m_LastHealTickTime > m_tickDelays.at(m_NumHealingTicks))
+    if (POwner->GetLocalVar("SQUAD_ID") == 0 && POwner->CanRest() && m_Tick - POwner->LastAttacked > slowRecoveryDelay &&
+        (POwner->health.hp != POwner->health.maxhp || POwner->health.mp != POwner->health.maxmp))
     {
-        if (POwner->health.hp != POwner->health.maxhp || POwner->health.mp != POwner->health.maxmp)
+        const bool fastPhase = m_Tick - m_CombatEndTime >= fastRecoveryDelay;
+
+        const auto [delay, interval, divisor] = [&]
         {
-            // recover 5% HP & MP
-            const uint32 recoverHP = static_cast<uint32>(POwner->health.maxhp * 0.05);
-            const uint32 recoverMP = static_cast<uint32>(POwner->health.maxmp * 0.05);
-            POwner->addHP(recoverHP);
-            POwner->addMP(recoverMP);
-            m_LastHealTickTime = m_Tick;
+            if (fastPhase)
+            {
+                return std::tuple{ fastRecoveryDelay, timer::duration(fastRecoveryInterval), fastRecoveryDivisor };
+            }
+
+            return std::tuple{ slowRecoveryDelay, timer::duration(slowRecoveryInterval), slowRecoveryDivisor };
+        }();
+
+        const auto gridPoint = m_SpawnTime + (m_Tick - m_SpawnTime) / interval * interval;
+
+        if (gridPoint >= m_CombatEndTime + delay && gridPoint > m_LastHealTickTime)
+        {
+            POwner->addHP(POwner->health.maxhp / divisor);
+            POwner->addMP(POwner->health.maxmp / divisor);
+            m_LastHealTickTime = gridPoint;
             POwner->updatemask |= UPDATE_HP;
-            m_NumHealingTicks = std::clamp(m_NumHealingTicks + 1, static_cast<std::size_t>(0U), m_tickDelays.size() - 1U);
         }
     }
 

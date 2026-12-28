@@ -567,9 +567,7 @@ void CZoneEntities::DecreaseZoneCounter(CCharEntity* PChar)
     // Remove pets
     if (PChar->PPet != nullptr)
     {
-        auto* PPet = static_cast<CPetEntity*>(PChar->PPet);
-
-        charutils::BuildingCharPetAbilityTable(PChar, PPet, 0); // blank the pet commands
+        charutils::BuildingCharPetAbilityTable(PChar, nullptr);
 
         if (PChar->PPet->isCharmed)
         {
@@ -578,7 +576,7 @@ void CZoneEntities::DecreaseZoneCounter(CCharEntity* PChar)
         else
         {
             PChar->PPet->status = xi::Status::Disappear;
-            if (static_cast<CPetEntity*>(PChar->PPet)->getPetType() == PET_TYPE::AVATAR)
+            if (static_cast<CPetEntity*>(PChar->PPet)->getPetType() == xi::PetType::Avatar)
             {
                 PChar->setModifier(xi::Mod::AVATAR_PERPETUATION, 0);
             }
@@ -1742,7 +1740,10 @@ auto CZoneEntities::mobTick(CMobEntity* PMob, timer::time_point tick) -> Task<vo
     TracyZoneScoped;
     TracyZoneString(PMob->getName());
 
-    ShowTraceFmt("CZoneEntities::ZoneServer: Mob: {} ({})", PMob->getName(), PMob->id);
+    if (!m_charList.empty())
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: Mob: {} ({})", PMob->getName(), PMob->id);
+    }
 
     PMob->PRecastContainer->Check();
 
@@ -1845,7 +1846,10 @@ auto CZoneEntities::npcTick(CNpcEntity* PNpc, timer::time_point tick) -> Task<vo
     TracyZoneScoped;
     TracyZoneString(PNpc->getName());
 
-    ShowTraceFmt("CZoneEntities::ZoneServer: NPC: {} ({})", PNpc->getName(), PNpc->id);
+    if (!m_charList.empty())
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: NPC: {} ({})", PNpc->getName(), PNpc->id);
+    }
 
     co_await PNpc->PAI->Tick(tick);
 
@@ -2002,6 +2006,13 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     rebuildSpatialGrid();
 
     map_progress::mark(map_progress::Step::Mobs, zoneNumber);
+    // The trace ring formats every entry even when normal debug output is off.
+    // Keep a zone summary while empty and resume individual traces on entry.
+    if (m_charList.empty() && (!m_mobList.empty() || !m_npcList.empty()))
+    {
+        ShowTraceFmt("CZoneEntities::ZoneServer: unoccupied zone {} mobs={} NPCs={}", zoneNumber, m_mobList.size(), m_npcList.size());
+    }
+
     // Snapshot each list, then tick inline.
     tickEntityScratch_.clear();
     FOR_EACH_PAIR_CAST_SECOND(CMobEntity*, PMob, m_mobList)
@@ -2171,6 +2182,8 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
     co_await scheduler_.yield();
 
+    map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
+
     //
     // Process players waiting to zone.
     // If lazy loading a zone, the players may get processed on the next tick.
@@ -2214,6 +2227,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         else if (PChar->requestedWarp != WarpRequest::None)
         {
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->profile.home_point.destination);
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2233,6 +2247,7 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         else if (PChar->loc.destination != ZONE_NO_DESTINATION)
         {
             const bool ready = co_await zoneutils::IsZoneReady(scheduler_, config_, PChar->loc.destination);
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
             if (!m_charsToChangeZone.contains(PChar))
             {
                 continue; // left while we waited for the zone
@@ -2258,13 +2273,17 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
         // we don't starve the main thread during huge spikes of player zoning.
         if (++processedCount % 16 == 0)
         {
+            map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
             co_await scheduler_.yield();
+            map_progress::mark(map_progress::Step::ZoneTransfer, zoneNumber);
         }
     }
 
     // Forcibly insert a yield here, so we allow other tasks (other zone ticks, etc.) to be
     // progressed while we deal with this non-client facing work when we can.
+    map_progress::mark(map_progress::Step::ZoneYield, zoneNumber);
     co_await scheduler_.yield();
+    map_progress::mark(map_progress::Step::ZoneOffsets, zoneNumber);
 
     //
     // Processing offsets
@@ -2311,7 +2330,9 @@ auto CZoneEntities::ZoneServer(timer::time_point tick) -> Task<void>
     // Module hooks
     //
 
+    map_progress::mark(map_progress::Step::ZoneModules, zoneNumber);
     moduleutils::OnZoneTick(m_zone);
+    map_progress::mark(map_progress::Step::ZoneCleanup, zoneNumber);
 
     //
     // Clear intermediate containers

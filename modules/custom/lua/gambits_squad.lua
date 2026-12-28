@@ -125,13 +125,17 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (Gambits-only plan, cap ws1) w = ws: a weapon skill on the mate's enemy, NAME = BEST or the weapon skill (xi.weaponskill)
 -- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
+-- (2026-12-26, cap smart3) u = keepbuffs: NAME = the ticked buffs (1-65535, squad_smart.lua S.BUFFS); d = weaken: NAME = the ticked
+-- enfeebles + 128 x what to do about resists (S.WEAKEN, S.RESIST)
+-- (2026-12-26, cap smart4) l = regenfit: the Regen tier that fits the target's missing HP, without a NAME; q = curagafit: the Curaga
+-- tier that NAME hurt members (2-6) need
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', u = 'keepbuffs', d = 'weaken', l = 'regenfit', q = 'curagafit', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
                        k = 'sata', -- (2026-12-12, cap sata1) k = sata: Sneak + Trick Attack, then the weapon skill NAME (BEST or one by name)
                        x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x', sata = 'k' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', keepbuffs = 'u', weaken = 'd', regenfit = 'l', curagafit = 'q', shot = 'x', sata = 'k' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true, keepbuffs = true, weaken = true, curagafit = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -612,7 +616,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x or k'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x, k, u, d, l or q'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -649,6 +653,16 @@ function G.decodeRule(text, index)
         action = { kind, tonumber(f[8]) }
         if action[2] == nil then
             return nil, 'rule ' .. index .. ': Erase needs its effects as a number'
+        end
+    elseif kind == 'curagafit' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': Curaga to fit needs how many members must be hurt'
+        end
+    elseif kind == 'keepbuffs' or kind == 'weaken' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': ' .. (kind == 'weaken' and 'Weaken enemy' or 'Keep buffs up') .. ' needs its spells as a number'
         end
     end
 
@@ -1032,6 +1046,16 @@ function G.encodeRule(rule, index)
         end
     elseif rule.action[1] == 'erase' then
         name = whole(name) and name >= 1 and name <= 32767 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'curagafit' then
+        name = whole(name) and name >= 2 and name <= 6 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'keepbuffs' or rule.action[1] == 'weaken' then
+        name = whole(name) and name >= 1 and name <= (rule.action[1] == 'weaken' and 383 or 65535) and string.format('%d', name) or nil
         if name == nil then
             return nil
         end
@@ -1956,6 +1980,16 @@ function G.capsMore2()
     local R = rulesets()
     if R and type(R.sataReady) == 'function' and R.sataReady() then
         words[#words + 1] = 'sata1'
+    end
+
+    -- (2026-12-26) smart3: the actions "keepbuffs" (kind u) and "weaken" (kind d)
+    if R ~= nil and type(R.smartKeepReady) == 'function' and R.smartKeepReady() then
+        words[#words + 1] = 'smart3'
+    end
+
+    -- (2026-12-26) smart4: the actions "regenfit" (kind l) and "curagafit" (kind q)
+    if R ~= nil and type(R.smartFitReady) == 'function' and R.smartFitReady() then
+        words[#words + 1] = 'smart4'
     end
 
     -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
@@ -2959,8 +2993,16 @@ requests.chk = function(player, w)
         return
     end
 
+    -- (2026-12-26) whose merits count, as the build of its rules asks (squad_rulesets.lua R.forMob)
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    local holder = player
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mob)
+        holder = (okH and who ~= nil) and who or player
+    end
+
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = player }
+                owner = holder }
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)

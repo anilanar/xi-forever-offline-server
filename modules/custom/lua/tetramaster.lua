@@ -1138,9 +1138,11 @@ m:addOverride('xi.mob.onMobDeathEx', function(mob, player, isKiller, isWeaponSki
 end)
 
 -- a treasure casket is opened for the first time
-m:addOverride('xi.caskets.onTrigger', function(player, npc)
-    super(player, npc)
-
+-- (2026-12-26) late/casket_take_all.lua calls this too. Its Take all / Choose menu answers the touch before it gets
+-- here and hands the items over itself, so since v0.5.8 an unlocked casket never came through the override below
+-- and held no card.
+xi.caskets = xi.caskets or {}
+xi.caskets.rollCard = function(player, npc)
     local ok, err = pcall(function()
         if npc:getLocalVar('[caskets]SPAWNSTATUS') ~= 2 or npc:getLocalVar('TM_ROLLED') == 1 or not player:isPC() then
             return
@@ -1154,6 +1156,11 @@ m:addOverride('xi.caskets.onTrigger', function(player, npc)
     if not ok then
         print('[tetramaster] casket: ' .. tostring(err))
     end
+end
+
+m:addOverride('xi.caskets.onTrigger', function(player, npc)
+    super(player, npc)
+    xi.caskets.rollCard(player, npc)
 end)
 
 return m

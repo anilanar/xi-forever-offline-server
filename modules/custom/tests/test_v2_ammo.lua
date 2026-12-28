@@ -325,10 +325,10 @@ do
     local to = select(2, source:find('\nend\n', from, true))
     local bots, spells = xi.bots, 0
     xi.bots = {}
-    assert(loadstring('local spellRequest, abilityRequest, talk, state, bodyRequest = ...\n' .. source:sub(from, to)))(function()
+    assert(loadstring('local spellRequest, abilityRequest, talk, state, bodyRequest, chainRequest = ...\n' .. source:sub(from, to)))(function()
         spells = spells + 1
         return true
-    end, function() return true end, nil, {}, function() return false end)
+    end, function() return true end, nil, {}, function() return false end, function() return false end)
     xi.v2.words = { expand = function(text) return text end, read = function(_, text) -- (what it reads: test_v2_requests.lua)
         return (text:find('sleep') or text:find('bolt')) and { kind = 'spell' } or nil
     end }

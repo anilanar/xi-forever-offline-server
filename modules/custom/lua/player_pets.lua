@@ -46,8 +46,16 @@ local function refused(check, player, target, abilityId)
 end
 
 local function use(player, abilityId, target)
+    -- useJobAbility returns no result and checks its zero-delay queue immediately.
+    -- An existing ability belongs to a previous rule. Only a newly entered ability
+    -- state earns this rule's wait and the shared five-second pet command delay.
+    local canCheck = type(player.getCurrentAction) == 'function'
+    if canCheck and player:getCurrentAction() == xi.action.category.JOBABILITY_FINISH then
+        return false
+    end
+
     player:useJobAbility(abilityId, target)
-    return true
+    return not canCheck or player:getCurrentAction() == xi.action.category.JOBABILITY_FINISH
 end
 
 local function callAvatar(player, which)
@@ -128,6 +136,12 @@ function P.command(player, command)
             return false
         end
 
+        -- beastmaster.useFight silently skips petAttack past 25 yalms even when
+        -- the player is close enough to the enemy. Keep the rule available.
+        if job == BST and (player:checkDistance(pet) > 25 or refused(xi.job_utils.beastmaster.checkFight, player, target, id)) then
+            return false
+        end
+
         return use(player, id, target)
     elseif name == 'HEEL' then
         return pet:getTarget() ~= nil and use(player, id, player)
@@ -136,7 +150,7 @@ function P.command(player, command)
             or xi.job_utils.puppetmaster.onAbilityCheckActivate
         if refused(check, player, player, id) then
             if job == BST and player:canUseMisc(xi.zoneMisc.PET) then
-                P.tell(player, 'jug', 'Call Beast needs a jug in your ammo slot.')
+                P.tell(player, 'jug', 'Equip a jug in Ammo for Call Beast. Gear sets apply to squad mates only.')
             end
 
             return false
@@ -148,7 +162,7 @@ function P.command(player, command)
 
         local reward = name == 'REWARD'
         if refused(reward and xi.job_utils.beastmaster.checkReward or xi.job_utils.puppetmaster.onAbilityCheckRepair, player, player, id) then
-            P.tell(player, name, reward and 'Reward needs Pet Food in your ammo slot.' or 'Repair needs Automaton Oil in your ammo slot, and your automaton near you.')
+            P.tell(player, name, reward and 'Equip Pet Food in Ammo for Reward. Gear sets apply to squad mates only.' or 'Repair needs Automaton Oil in your ammo slot, and your automaton near you.')
             return false
         end
     end

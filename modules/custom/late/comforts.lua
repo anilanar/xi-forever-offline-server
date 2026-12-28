@@ -57,6 +57,8 @@ local TRADEABLE = {
     [27456] = 15322,   -- Crier's Gaiters -> Herald's Gaiters
     [18714] = 17187,   -- Valis Bow -> Eurytos Bow
     [18752] = 17472,   -- Retaliators -> Cross-Counters
+    [15736] = 14080,   -- Trotter Boots -> Strider Boots (Simurgh; Syfin, game-bugs 2026-12-25: the first pass
+                       -- paired Trotter with Areion Boots and dropped it)
 }
 xi.comfortsTradeable = TRADEABLE
 

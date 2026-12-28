@@ -392,6 +392,14 @@ do
     body.getHP = function() return 0 end
     R.noteFall(body, owner, e, rr)
     check(owner.vars[fellKey] ~= nil and rr.fell ~= nil, '(round 7) at 0 HP: the fall is noted')
+    local oldPos = body.getPos
+    local at = body:getPos()
+    body.dead = false
+    body.getHP = function() return 900 end
+    body.getPos = function() return { x = at.x, y = (at.y or 0) + 30, z = at.z } end
+    R.noteFall(body, owner, e, rr)
+    check(owner.vars[fellKey] ~= nil, 'returning on a different floor is not a Raise at the fall site')
+    body.getPos = oldPos
     R.chargeFall = charge
     owner.vars[fellKey], body.dead, body.getHP = nil, false, nil
 end
@@ -405,6 +413,11 @@ serverVars[M.PERK_VAR .. 'callBack'] = 1
 owner.vars['SQUAD_FELL_' .. e.mate] = os.time() -- (2026-12-19: its fall on the call/death timer)
 check(R.riseOnCall(body, owner, e) == false and #homepoints == 0, 'its wait is on (the default after a fall): it stays down')
 owner.vars['SQUAD_FELL_' .. e.mate] = os.time() - 100000 -- (its wait is over)
+local accept = BotHomepoint
+BotHomepoint = function() return false end
+check(not R.riseOnCall(body, owner, e) and body.vars['[Bot]BackAt'] == 5000 and not body.vars['[Bot]HomeTrip'],
+    'a refused home point request preserves the original wait and has no trip marker')
+BotHomepoint = accept
 check(R.riseOnCall(body, owner, e) == true and homepoints[1] == body:getID(), 'its wait is over (the call/death timer from its fall): it rises at its Home Point')
 check(body.vars['[Bot]BackAt'] == nil, 'and no bots\' wait keeps it there: the call brings it')
 serverVars[M.PERK_VAR .. 'callBack'] = 0

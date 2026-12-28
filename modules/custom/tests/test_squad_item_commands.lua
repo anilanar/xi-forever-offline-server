@@ -271,6 +271,49 @@ do
     xi.squad.bags, xi.squad.bagGear, squadKeepGear = oldBags, oldGear, oldKeep
 end
 
+section('server equipment rules and read-only scores')
+do
+    local original = GetSquadItemInfo
+    local stats = { [14228] = {}, [15618] = {} }
+    for line in io.lines(SQL .. '/item_mods.sql') do
+        local item, mod, value = line:match('VALUES %((%d+),(%d+),([%-0-9]+)%)')
+        if stats[tonumber(item)] then stats[tonumber(item)][tonumber(mod)] = tonumber(value) end
+    end
+    local admiral
+    for line in io.lines(LUA .. '/../../phoenix/sql/pxi_item_equipment.sql') do
+        admiral = admiral or tonumber(line:match('jobs. = (%d+) WHERE .itemId. = 12384;'))
+    end
+    check(admiral == 192 and original(12384).jobs == 193, 'Phoenix removes WAR from Admiral Shield')
+    GetSquadItemInfo = function(id)
+        local info = original(id)
+        if id == 12384 then info.jobs = admiral end
+        info.mods = stats[id]
+        return info
+    end
+    p = reset({})
+    said = run(p, 'gearcheck', '12384')
+    check(has(said, 'Server jobs: PLD DRK') and not has(said, 'WAR') and has(said, 'client'), 'current era mask: ' .. said)
+    check(has(run(p, 'gearcheck', '12305'), 'Server jobs: WAR'), 'an allowed shield still lists WAR')
+    local current = W.squad[1]
+    current.mjob, current.jobs = 15, { [15] = { level = 75, exp = 0 } }
+    dofile(LUA .. '/../../../scripts/enum/mod.codegen.lua')
+    dofile(LUA .. '/../late/squad_gear_score.lua')
+    local G = SQUAD_GEAR_SCORE
+    local before = G.rate(GetSquadItemInfo(14228), 15, 75)
+    said = run(p, 'score', '1', '14228')
+    check(has(said, '7.010') and has(said, 'MP +3.750') and has(said, 'level +0.260') and has(said, 'Pet'),
+        'wearer-only score for the artifact legs: ' .. said)
+    said = run(p, 'score', '1', '15618')
+    check(has(said, '12.885') and has(said, 'MP +6.250') and has(said, 'MND +0.600'), 'vendor legs: ' .. said)
+    check(G.rate(GetSquadItemInfo(14228), 15, 75) == before, 'explaining does not change the rating')
+    check(has(run(p, 'score', '1', '12384'), 'SMN cannot wear'), 'job restrictions precede a rating')
+    current.mjob, current.jobs = 3, { [3] = { level = 75, exp = 0 } }
+    stats[15618][xi.mod.ENMITY] = -2
+    check(has(run(p, 'score', '1', '15618'), 'ENMITY +1.600'), 'negative enmity is positive for WHM')
+    check(#W.unlockCalls == 0 and #W.equip == 0 and #p.deleted == 0, 'checks never grant, take or equip items')
+    GetSquadItemInfo = original
+end
+
 -- ================================================================= other commands are unaffected
 section('other commands')
 p = reset({}, {})

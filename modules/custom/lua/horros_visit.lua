@@ -46,7 +46,9 @@ local GOO_SECONDS         = 3600
 -- (2026-11-30, the user: "the xp from the slime event is a lot") a caught slime gives this share of the exp the game would
 -- give (you are level 1 and the slimes 1-3, so every catch was a full low-level kill); squad mates get the same share
 local EXP_SHARE_PCT       = 25
-local MOB_GROUP           = { id = 90, zone = 73 } -- Slime_Mold (a slime-family pool) used as the base for event slimes
+-- Slime_Mold (a slime-family pool) used as the base for event slimes
+-- (2026-12-27) by its template in Zhayolm Remnants' mobs.yaml (mob group 90 of zone 73 before)
+local MOB_TEMPLATE        = { name = 'Slime_Mold', zone = xi.zone.ZHAYOLM_REMNANTS }
 
 local LOOK = { slime = 2881, she = 2907, metal = 2908, horro = 2430 }
 
@@ -662,8 +664,8 @@ spawnSlime = function(zoneId, kind, at)
         z                    = at.z,
         rotation             = math.random(0, 255),
         look                 = LOOK[kind],
-        groupId              = MOB_GROUP.id,
-        groupZoneId          = MOB_GROUP.zone,
+        template             = MOB_TEMPLATE.name,
+        templateZone         = MOB_TEMPLATE.zone,
         minLevel             = info.level,
         maxLevel             = info.level,
         releaseIdOnDisappear = true,

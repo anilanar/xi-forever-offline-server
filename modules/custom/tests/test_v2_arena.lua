@@ -174,5 +174,27 @@ bf = register(you, 7, 6)
 a.bf = bf
 check(AR.tick(a, { bf = {} }, nil) == false and a.bf == bf, 'a bot party\'s own run is left alone')
 
+-- The engine may still have the membership when a new brain starts.
+do
+    local owner, mate = char(75, 'Leader'), char(16000030, 'Mate', true)
+    party = { owner, mate }
+    register(owner, 7, 6)
+    owner.event, owner.x, mate.x = false, 200, 200
+    mate:enterBattlefield()
+    local state = {}
+    check(AR.tick(mate, state, owner) == false and mate.x == 200, 'resuming inside does not move a nearby member')
+    mate:leaveBattlefield(1)
+    owner:leaveBattlefield(1)
+    owner.event, owner.x = true, 0
+    check(AR.tick(mate, state, owner) == true and mate.x == 200, 'a resumed member waits through the exit cutscene')
+    owner.event = false
+    check(AR.tick(mate, state, owner) == false and mate.x == 1, 'after engine removal it rejoins at the circle')
+    register(owner, 7, 6)
+    mate:enterBattlefield()
+    mate.x, owner.event = 200, false
+    owner:leaveBattlefield(1)
+    check(AR.tick(mate, {}, owner) == false and mate.bf == nil and mate.x == 1, 'the first tick can itself be the exit')
+end
+
 print(string.format('test_v2_arena: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

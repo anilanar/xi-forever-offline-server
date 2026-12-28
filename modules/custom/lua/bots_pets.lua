@@ -193,7 +193,8 @@ end
 local function automatonReady(bot)
     return pcall(function()
         if bot:getAutomatonName() == '' then
-            bot:setPetName(xi.petType.AUTOMATON, xi.petName.MK_IV)
+            -- (2026-12-26) 288 is Mk.IV (data/pets.yaml, the automaton names; the xi.petName list went with the pet tables)
+            bot:setPetName(xi.petType.AUTOMATON, 288)
         end
 
         -- (unified gambits) an animator in the ranged slot: the game refuses a maneuver without one (automaton.lua
@@ -856,7 +857,9 @@ local function callPet(bot, which, target, byRule)
             return false, 3600
         end
 
-        petId = xi.petId and xi.petId.AUTOMATON
+        -- (2026-12-26) the automaton is the Harlequin Frame in the pet data (xi.petId.AUTOMATON before, the same id 69);
+        -- the game raises the frame the bot's own automaton has
+        petId = xi.petId and (xi.petId.HARLEQUIN_FRAME or xi.petId.AUTOMATON)
     end
 
     if not petId then

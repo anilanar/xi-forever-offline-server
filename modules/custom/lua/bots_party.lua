@@ -1167,14 +1167,22 @@ end
 -- bot (optional): a squad mate's character follows its player's own rule, as a Classic mate does (a Hardcore or Randomized
 -- character's mode). Any other bot, and no bot: the world's switch.
 local scrollsSeen = {} -- [player id, 0 = the world] = { on, asked again at }
-function P.scrollsOn(bot)
+function P.scrollsOn(bot, refresh)
     local _, owner = mateOwner(bot)
     local key = owner and owner:getID() or 0
     local seen = scrollsSeen[key]
-    if not seen or os.time() >= seen[2] then
+    if refresh or not seen or os.time() >= seen[2] then
         local ok, on = pcall(function()
-            return squadScrollsOn ~= nil and squadScrollsOn(owner) or false
+            if squadScrollsOn ~= nil then
+                return squadScrollsOn(owner)
+            end
+
+            return nil
         end)
+        if refresh and (not ok or type(on) ~= 'boolean') then
+            return nil
+        end
+
         seen = { ok and on == true, os.time() + 60 }
         scrollsSeen[key] = seen
     end
@@ -1210,7 +1218,16 @@ function P.learn(bot)
         return -- (its player is between two areas: whose rule it is, is not known now, and a spell taught stays)
     end
 
-    local on = P.scrollsOn(bot)
+    -- A level or job change can teach permanent spells. Do not reuse a different level's
+    -- cached owner rule. A failed lookup leaves the level eligible for a retry.
+    local levels = string.format('%d:%d:%d:%d:%d:', owner and owner:getID() or 0, bot:getMainJob(), bot:getMainLvl(),
+        bot:getSubJob(), bot:getSubLvl())
+    local previous = learnedKey[bot:getID()] or ''
+    local on = P.scrollsOn(bot, isMate and previous:sub(1, #levels) ~= levels)
+    if on == nil then
+        return
+    end
+
     -- (switch on) a squad mate has the avatars its player has a pact with, as a Classic one (squad.lua xi.squad.avatarHas)
     local pacts = {}
     for id = 297, 307 do
@@ -1220,7 +1237,7 @@ function P.learn(bot)
         end
     end
 
-    local key = string.format('%d:%d:%d:%d:%s', bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl(), tostring(on))
+    local key = string.format('%s%s', levels, tostring(on))
     for id = 297, 307 do
         key = key .. (pacts[id] and '1' or '0')
     end
@@ -1272,7 +1289,7 @@ function P.learn(bot)
     local okLvl, corLvl = pcall(P.corLevel, bot)
     if not P.scrollsOn() and okLvl and corLvl > 0 then
         for _, r in ipairs(P.rolls()) do
-            if r.lvl <= corLvl then
+            if P.rollReady(bot, r, corLvl) then
                 pcall(function()
                     if not bot:hasLearnedAbility(r.ability) then
                         bot:addLearnedAbility(r.ability)
@@ -1285,6 +1302,9 @@ end
 
 -- (2026-12-05) the Corsair rolls: { ability, die item, level } (levels from sql/abilities.sql, dice from
 -- scripts/items/*_die.lua). Built on first use, when the enums are loaded.
+-- (2026-12-27, Rin and shamwow_guy, squad-bugs) the era data the server always loads
+-- (modules/era/data/abyssea/abilities.yaml) moves Drachen Roll to 52 and Puppet Roll to 23, as in 2007; the list had
+-- retail's 23 and 52. P.rollReady asks the game itself where it can.
 local ROLLS
 function P.rolls()
     if ROLLS then
@@ -1295,10 +1315,10 @@ function P.rolls()
     local list = {
         { 'CORSAIRS_ROLL', 'CORSAIR_DIE', 5 }, { 'NINJA_ROLL', 'NINJA_DIE', 8 }, { 'HUNTERS_ROLL', 'RANGER_DIE', 11 },
         { 'CHAOS_ROLL', 'DARK_KNIGHT_DIE', 14 }, { 'MAGUSS_ROLL', 'BLUE_MAGE_DIE', 17 }, { 'HEALERS_ROLL', 'WHITE_MAGE_DIE', 20 },
-        { 'DRACHEN_ROLL', 'DRAGOON_DIE', 23 }, { 'CHORAL_ROLL', 'BARD_DIE', 26 }, { 'MONKS_ROLL', 'MONK_DIE', 31 },
+        { 'PUPPET_ROLL', 'PUPPETMASTER_DIE', 23 }, { 'CHORAL_ROLL', 'BARD_DIE', 26 }, { 'MONKS_ROLL', 'MONK_DIE', 31 },
         { 'BEAST_ROLL', 'BEASTMASTER_DIE', 34 }, { 'SAMURAI_ROLL', 'SAMURAI_DIE', 37 }, { 'EVOKERS_ROLL', 'SUMMONER_DIE', 40 },
         { 'ROGUES_ROLL', 'THIEF_DIE', 43 }, { 'WARLOCKS_ROLL', 'RED_MAGE_DIE', 46 }, { 'FIGHTERS_ROLL', 'WARRIOR_DIE', 49 },
-        { 'PUPPET_ROLL', 'PUPPETMASTER_DIE', 52 }, { 'GALLANTS_ROLL', 'PALADIN_DIE', 55 }, { 'WIZARDS_ROLL', 'BLACK_MAGE_DIE', 58 },
+        { 'DRACHEN_ROLL', 'DRAGOON_DIE', 52 }, { 'GALLANTS_ROLL', 'PALADIN_DIE', 55 }, { 'WIZARDS_ROLL', 'BLACK_MAGE_DIE', 58 },
         { 'DANCERS_ROLL', 'DANCER_DIE', 61 }, { 'SCHOLARS_ROLL', 'SCHOLAR_DIE', 64 }, { 'NATURALISTS_ROLL', 'GEOMANCER_DIE', 67 },
         { 'RUNEISTS_ROLL', 'RUNE_FENCER_DIE', 70 }, { 'BOLTERS_ROLL', 'BOLTERS_DIE', 76 }, { 'CASTERS_ROLL', 'CASTERS_DIE', 79 },
         { 'COURSERS_ROLL', 'COURSERS_DIE', 81 }, { 'BLITZERS_ROLL', 'BLITZERS_DIE', 83 }, { 'TACTICIANS_ROLL', 'TACTICIANS_DIE', 86 },
@@ -1329,6 +1349,21 @@ function P.corLevel(bot)
     return lvl
 end
 
+-- (2026-12-27) can it learn this roll now: the game's own check where the bot has one (canLearnAbility: 0 = it can,
+-- 443 = not at its job and level, 444 = it knows it), else the list's level (a stand-in server in the tests).
+-- BotUseItem only sends the use and the die's own check refuses it later, so without this a Corsair from 23 to 51
+-- tried its Dragoon Die on every pass and never reached a die after it.
+function P.rollReady(bot, r, corLvl)
+    local ok, msg = pcall(function()
+        return bot:canLearnAbility(r.ability)
+    end)
+    if ok and type(msg) == 'number' then
+        return msg == 0
+    end
+
+    return r.lvl <= corLvl
+end
+
 -- (2026-12-05, switch on) a die in its bag teaches the roll, as a player uses it: with BotUseItem (bots.cpp) the game
 -- uses the die and its item script teaches the roll; without it the die is used up and the roll added here. One per
 -- call (a use takes a moment). Returns the ability id it learned or started to learn, else nil.
@@ -1344,7 +1379,7 @@ function P.learnDice(bot)
 
     for _, r in ipairs(P.rolls()) do
         if
-            r.lvl <= corLvl and
+            P.rollReady(bot, r, corLvl) and
             not bot:hasLearnedAbility(r.ability) and
             bot:hasItem(r.die, xi.inv.INVENTORY)
         then
@@ -1375,6 +1410,8 @@ xi.bots.learnDice = P.learnDice
 
 -- (2026-12-05) is this die worth keeping (switch on, a roll it does not know, at its Corsair level or within 10 levels)?
 -- The sell guard asks it (bots_live_fixes.lua), so a looted die is not sold before it is used.
+-- (2026-12-27) and any die of a roll up to level 75, the era's cap: the Dragoon Die (Drachen Roll at 52) given to a
+-- Corsair at 35 waits in its bag for 52 instead of going to the shop
 function P.dieUse(bot, itemId)
     if not P.scrollsOn() then
         return false
@@ -1383,7 +1420,7 @@ function P.dieUse(bot, itemId)
     local corLvl = P.corLevel(bot)
     for _, r in ipairs(P.rolls()) do
         if r.die == itemId then
-            return corLvl > 0 and r.lvl <= corLvl + 10 and not bot:hasLearnedAbility(r.ability)
+            return corLvl > 0 and r.lvl <= math.max(corLvl + 10, 75) and not bot:hasLearnedAbility(r.ability)
         end
     end
 
@@ -1475,7 +1512,7 @@ function P.buyScrolls(bot)
     local corLvl = P.corLevel(bot)
     for _, r in ipairs(corLvl > 0 and P.rolls() or {}) do
         if
-            r.lvl <= corLvl and
+            P.rollReady(bot, r, corLvl) and
             not bot:hasLearnedAbility(r.ability) and
             not bot:hasItem(r.die)
         then

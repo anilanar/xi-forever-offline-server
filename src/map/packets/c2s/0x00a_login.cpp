@@ -187,8 +187,11 @@ void GP_CLI_COMMAND_LOGIN::process(MapSession* PSession, CCharEntity* PChar) con
         if (isFirstZoneIn)
         {
             PChar->status = xi::Status::Normal;
+
+            // A retry needs a fresh reply, but it is still the same arrival.
+            PChar->PAI->QueueAction(queueAction_t(4000ms, false, zoneutils::AfterZoneIn));
         }
 
-        PChar->PAI->QueueAction(queueAction_t(4000ms, false, zoneutils::AfterZoneIn));
+        ShowDebugFmt("Zone load: zone={} stage={} mog={}", static_cast<uint16>(PChar->getZone()), isFirstZoneIn ? "reply" : "retry", PChar->inMogHouse());
     }
 }

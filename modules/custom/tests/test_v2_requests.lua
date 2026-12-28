@@ -28,7 +28,8 @@ end
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 }, [513] = { 15, 5 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 }, [513] = { 15, 5 },
+        [79] = { 4, 15 }, [74] = { 3, 15 }, [61] = { 5, 40 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -159,6 +160,7 @@ load('lua/squad_requests.lua')
 load('v2/party.lua')
 local Q = load('v2/requests.lua')
 load('v2/words.lua')
+load('v2/chain.lua')
 local file = assert(io.open(ROOT .. '/modules/custom/lua/bots.lua', 'rb'))
 local source = file:read('*a'):gsub('\r\n', '\n')
 file:close()
@@ -827,6 +829,147 @@ do
     world() mira.effects[6] = true say('haste') run(5)
     check(#asked() == 1 and asked()[1].who == 'Lina', 'one silenced: the other one casts')
     EFF.SILENCE, EFF.MUTE = nil, nil
+end
+
+-- ---------------------------------------------------------------- "elemental seal then sleepga", "sleepga add" (2026-12-26, blitz)
+do
+    local JA = xi.jobAbility
+    JA.ELEMENTAL_SEAL, JA.DIVINE_SEAL, JA.CONVERT = 79, 74, 61
+    EFF.ELEMENTAL_SEAL, EFF.DIVINE_SEAL = 79, 78
+    IDS.SLEEPGA, IDS.CURE_IV = 273, 4
+    local GIVES = { [79] = 79, [74] = 78 } -- (ability -> effect)
+    local kindOf, useAbility = SquadSpellKind, BotAbility
+    SquadSpellKind = function(id) return id == 273 and 'enemy' or kindOf(id) end
+    local late, fails = 0.8, false -- (the effect comes this long after the ability)
+    BotAbility = function(id, ability, target)
+        local n = #all[id].used
+        local out = useAbility(id, ability, target)
+        if #all[id].used > n and GIVES[ability] and not fails then
+            timers[#timers + 1] = { at = now + late, who = all[id], fn = function(b) b.effects[GIVES[ability]] = true end }
+        end
+        return out
+    end
+
+    local addIds, asks = {}, {}
+    SquadRequestAdds = function(b, spellId)
+        asks[#asks + 1] = { b.name, spellId }
+        return addIds
+    end
+
+    local main, add, add2
+    local function fight()
+        world()
+        late, fails, addIds, asks = 0.8, false, {}, {}
+        lina.job, mira.job = 4, 3 -- (Lina a Black Mage, Mira a White Mage)
+        main, add, add2 = entity(9, 'Main_Crab', 3), entity(10, 'Small_Crab', 3), entity(11, 'Other_Crab', 3)
+        you.target, you.fights = main, main
+    end
+
+    -- the ability first, its effect on, then the spell; no song between them
+    fight() lina.song = true
+    say('Lina elemental seal then sleepga <t>') -- (<t> goes out as the name, below; as typed it is "t": unknown)
+    run(0.1)
+    fight() lina.song = true say('Lina elemental seal then sleepga Main Crab') run(12)
+    local c = asked()
+    check(#lina.used == 1 and lina.used[1].id == 79 and #c == 1 and c[1].id == 273 and c[1].target == 'Main_Crab', 'Seal, then Sleepga on the target')
+    check(c[1] and c[1].at >= lina.used[1].at + late, 'the cast begins only when the Seal is on it')
+    local between = false
+    for _, one in ipairs(casts) do between = between or (one.own and one.at > lina.used[1].at and one.at < c[1].at) end
+    check(not between and heard('elemental seal, then sleepga on Main Crab'), 'its own rules cast nothing between, and it says what it does')
+    run(15)
+    check(lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() and state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'then its own rules go on')
+
+    fight() lina.song = true run(1)
+    local ends = lina.casting.done
+    say('Lina elemental seal then sleepga') run(14)
+    check(#lina.used == 1 and lina.used[1].at >= ends and asked()[1] and asked()[1].target == 'Main_Crab' and heard('right after this'), 'in the middle of a cast: that first; no target named: yours')
+
+    fight() say('elemental seal, then sleepga') run(8)
+    check(#lina.used == 1 and #mira.used == 0 and #asked() == 1 and asked()[1].who == 'Lina', 'nobody named: the one that can do both')
+    fight() you.hpp = 40 say('Mira divine seal then cure 2 me') run(8)
+    check(#mira.used == 1 and asked()[1] and asked()[1].id == 2 and asked()[1].target == 'Tester', 'Divine Seal, then that Cure on you')
+    fight() sten.hpp = 40 say('divine seal then cure Sten') run(8)
+    check(#mira.used == 1 and asked()[1] and asked()[1].id == 4 and asked()[1].target == 'Sten', '"cure": the best tier, as alone; on the one named')
+    fight() lina.job, you.hpp = 5, 40 say('Lina convert then cure me') run(8)
+    check(#lina.used == 1 and lina.used[1].id == 61 and #asked() == 1, 'an ability that leaves no effect: the cast after it')
+
+    fight() DUE.Sten, sten.dead = nil, true say('Mira divine seal then raise Sten') run(4)
+    check(asked()[1] and asked()[1].id == 12 and (DUE.Sten or 0) >= 12, 'a Raise after the ability: the fallen one is told to wait for it')
+
+    -- nothing is used when the spell cannot be cast
+    fight() you.hpp = 100 say('Mira divine seal then cure me') run(6)
+    check(#mira.used == 0 and #casts == 0 and heard("you don't need cure"), 'not hurt: no Seal')
+    fight() lina.mp = 3 say('Lina elemental seal then sleepga') run(6)
+    check(#lina.used == 0 and heard('not enough mp for sleepga'), 'no MP: no Seal')
+    fight() lina.recast['1:273'] = now + 100 say('Lina elemental seal then sleepga') run(30)
+    check(#lina.used == 0 and #casts == 0 and heard('i keep elemental seal') and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'the spell on a long recast: no Seal, says so, lets go')
+    fight() lina.recast['1:273'] = now + 5 say('Lina elemental seal then sleepga') run(16)
+    check(#lina.used == 1 and #asked() == 1 and lina.used[1].at >= now - 16 + 4.9, 'a short recast is waited out before the Seal')
+    fight() lina.recast['2:79'] = now + 100 say('Lina elemental seal then sleepga') run(5)
+    check(#casts == 0 and heard("elemental seal isn't ready yet"), 'the Seal on recast: no Sleepga without it')
+    fight() lina.recast['2:79'] = now + 100 lina.effects[79] = true say('Lina elemental seal then sleepga') run(5)
+    check(#lina.used == 0 and #asked() == 1, 'the Seal is on it already: the cast')
+    fight() lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina elemental seal then sleepga') run(1) main.dead = true run(8)
+    check(#lina.used == 0 and #asked() == 0 and heard('Main Crab is down, i keep elemental seal'), 'the target dies while it is busy: no Seal, says why')
+    fight() fails = true say('Lina elemental seal then sleepga') run(12)
+    check(#lina.used == 1 and #asked() == 0 and heard("elemental seal didn't take, no sleepga") and state[3].requestBusy == nil, 'the Seal never comes on: no cast, says so')
+    fight() lina.amnesia = true say('Lina elemental seal then sleepga') run(16)
+    check(#asked() == 0 and heard("can't use elemental seal right now") and state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'Amnesia: gives up and lets go')
+    fight() say('Lina elemental seal then sleepga') run(0.6) main.dead = true run(8)
+    check(#asked() == 0 and heard('Main Crab is down, no sleepga'), 'the target dies after the Seal: no cast on another')
+
+    -- in line with other requests; the same line twice; a change of area
+    fight() lina.spells[137], mira.spells = true, {} say('Lina sneak') say('Lina elemental seal then sleepga') say('Lina haste') run(22)
+    c = asked()
+    check(#c == 3 and c[1].id == 137 and c[2].id == 273 and c[3].id == 57 and lina.used[1].at > c[1].at and c[2].at > lina.used[1].at, 'the request before it and the one after it do not take the Seal')
+    fight() say('Lina elemental seal then sleepga') say('Lina elemental seal then sleepga') run(12)
+    check(#lina.used == 1 and #asked() == 1 and not heard("isn't ready"), 'typed twice: once')
+    fight() say('Lina elemental seal then sleepga') run(0.3) zone(lina) run(1)
+    check((Q.waiting[3] or 0) == 0 and xi.v2.chain.open[3] == nil, 'it changed area in the middle: nothing is left waiting')
+    fight() say('Lina elemental seal then sleepga') run(0.3) lina.dead = true run(3)
+    check(state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'it dies in the middle: nothing is left waiting')
+
+    -- what it does not do
+    for line, answerPart in pairs({
+        ['Lina elemental seal then sleepga then stone'] = 'two steps at most',
+        ['Lina elemental seal then Mira sleepga'] = 'one of us has to do both',
+        ['Lina provoke then sleepga'] = 'goes on an enemy',
+        ['Lina elemental seal then provoke'] = 'an ability, then a spell',
+        ['Mira divine seal then haste all'] = 'one spell on one target',
+        ['Lina elemental seal then slepgaa'] = "i don't know what to do after elemental seal",
+        ['Sten elemental seal then sleepga'] = "can't use elemental seal on this job",
+        ['Mira elemental seal then sleepga'] = "can't use elemental seal on this job",
+    }) do
+        fight() say(line) run(6)
+        check(#casts == 0 and #lina.used == 0 and #mira.used == 0 and heard(answerPart), '"' .. line .. '": nothing done, says "' .. answerPart .. '" - ' .. table.concat(said, ' / '))
+    end
+    for _, line in ipairs({ 'we kill it then sleep', 'then sleepga', 'ok then', 'first the crab then the boss', 'focus then fire' }) do
+        fight() say(line) run(4)
+        check(#casts == 0 and #lina.used == 0 and #mira.used == 0 and #said == 0, '"' .. line .. '": talk')
+    end
+
+    -- the add
+    fight() addIds = { 10, 11 } say('Lina sleepga add') run(6)
+    check(#asked() == 1 and asked()[1].target == 'Small_Crab' and asks[1][1] == 'Lina' and asks[1][2] == 273, '"sleepga add": the nearest add, not your target, chosen for that spell')
+    fight() addIds = { 10 } say('sleepga the add please') run(6)
+    check(#asked() == 1 and asked()[1].target == 'Small_Crab', '"sleepga the add please"')
+    fight() say('Lina sleepga add') run(6)
+    check(#casts == 0 and heard('no add to use sleepga on'), 'no add: says so, and nothing on the main target')
+    fight() addIds = { 10 } say('cure add') run(6)
+    check(#casts == 0 and heard("cure doesn't go on an enemy"), 'a cure goes on no add')
+    fight() addIds = { 10 } lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina sleepga add') run(1) addIds = { 11 } run(8)
+    check(#asked() == 0 and heard('Small Crab is no add to go on now'), 'it stopped being an add before the cast: skipped, no other one instead')
+    fight() addIds = { 10, 11 } say('Lina elemental seal then sleepga add') run(8)
+    check(#lina.used == 1 and #asked() == 1 and asked()[1].target == 'Small_Crab' and lina.used[1].at < asked()[1].at, 'the Seal, then Sleepga on the add')
+    fight() addIds = { 10, 11 } say('Lina elemental seal then sleepga add') run(0.6) addIds = { 11, 10 } run(8)
+    check(asked()[1] and asked()[1].target == 'Small_Crab', 'the add is the one chosen when you asked, also when another one is nearer now')
+    fight() say('Lina elemental seal then sleepga add') run(6)
+    check(#lina.used == 0 and heard('no add to use sleepga on'), 'no add: no Seal')
+    fight() addIds = { 10 } lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina elemental seal then sleepga add') run(1) addIds = {} run(8)
+    check(#lina.used == 0 and #asked() == 0 and heard('is no add to go on now, i keep elemental seal'), 'no add any more: no Seal')
+    fight() SquadRequestAdds = nil say('Lina sleepga add') run(4)
+    check(#casts == 0, 'an older map server: "add" is no word')
+    SquadSpellKind, BotAbility = kindOf, useAbility
 end
 
 print = realPrint

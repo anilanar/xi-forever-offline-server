@@ -229,7 +229,7 @@ local function ownedSet(bot)
     local id = bot:getID()
     local c = owned[id]
     if c and os.time() - c.at < 2 then -- (os.time: os.clock is CPU time on Linux; review 2026-12-01)
-        return c.set, c.play
+        return c.set, c.play, c
     end
 
     local set = {}
@@ -262,8 +262,10 @@ local function ownedSet(bot)
     end
 
     local play = playable(bot) -- (cached with the bag: makeRoom / sellables ask once per item)
-    owned[id] = { at = os.time(), set = set, play = play }
-    return set, play
+    -- (2026-12-27) keep / any: this bag's answers (keepFor, L.usefulAnyJob), kept as long as the bag itself
+    c = { at = os.time(), set = set, play = play, keep = {}, any = {} }
+    owned[id] = c
+    return set, play, c
 end
 
 local function reqLevel(itemId)
@@ -275,7 +277,7 @@ local function reqLevel(itemId)
 end
 
 -- the job (and why) this piece is worth keeping for, or nil; also the value table's weight for that job (0 if none)
-local function keepFor(bot, itemId, jobs)
+local function findKeep(bot, itemId, jobs)
     local set, play = ownedSet(bot)
     play = jobs or play
     -- (D3) players' gear sets first: a core piece (weight 3) for one of its jobs is always kept, whatever the level gap
@@ -313,8 +315,12 @@ local function keepFor(bot, itemId, jobs)
         for _, mine in ipairs(entriesFor(p.job, itemId)) do
             local cap = math.max(mine.level, p.level)
             -- (best now, or the best it grows into at any later level: 2026-12-04, the user)
-            local better = 0
+            local better, enough = 0, PAIR[mine.slot] and 2 or 1
             for otherId, n in pairs(set) do
+                if better >= enough then
+                    break
+                end
+
                 if otherId ~= itemId then
                     for _, o in ipairs(entriesFor(p.job, otherId)) do
                         -- (review) a strictly better piece, or an equal one with a lower item id: two equal pieces must not
@@ -328,13 +334,30 @@ local function keepFor(bot, itemId, jobs)
                 end
             end
 
-            if better < (PAIR[mine.slot] and 2 or 1) then
+            if better < enough then
                 return p.job, string.format('%s Lv%d, slot %d, item Lv%d', p.job, p.level, mine.slot, mine.level), 0, p.id
             end
         end
     end
 
     return nil
+end
+
+-- (2026-12-27, krazy's FFXI-4001: the map server stood still in this rule while bots tidied their bags) one tidy asks
+-- about the same piece many times, and each answer goes through everything the bot owns: the answer is kept with the bag
+local function keepFor(bot, itemId, jobs)
+    if jobs then
+        return findKeep(bot, itemId, jobs)
+    end
+
+    local _, _, bag = ownedSet(bot)
+    local known = bag.keep[itemId]
+    if not known then
+        known = { findKeep(bot, itemId) }
+        bag.keep[itemId] = known
+    end
+
+    return known[1], known[2], known[3], known[4]
 end
 
 local logged = {} -- ['bot:item:what'] = os.time()
@@ -1001,8 +1024,12 @@ function L.levelingPiece(bot, id)
     for job in pairs(JOB_ID) do
         for _, mine in ipairs(entriesFor(job, id)) do
             local bracket = math.ceil(math.max(mine.level, 1) / 10)
-            local better = 0
+            local better, enough = 0, PAIR[mine.slot] and 2 or 1
             for otherId, n in pairs(set) do
+                if better >= enough then
+                    break
+                end
+
                 if otherId ~= id then
                     for _, o in ipairs(entriesFor(job, otherId)) do
                         if
@@ -1016,7 +1043,7 @@ function L.levelingPiece(bot, id)
                 end
             end
 
-            if better < (PAIR[mine.slot] and 2 or 1) then
+            if better < enough then
                 return true, job
             end
         end
@@ -1028,7 +1055,7 @@ end
 -- (D3, review 3) worth keeping while storage has room: useful for any job it has levelled (not only its favorites), or
 -- a core or likely piece in players' sets for any job at all (a job it may take up later). bots_inventory.lua keeps
 -- these until its wardrobes and Mog Case run short, then sells them first.
-function L.usefulAnyJob(bot, id)
+local function findUsefulAny(bot, id)
     for _, v in pairs(VALUE[id] or {}) do
         if v[1] >= 2 then
             return true
@@ -1051,7 +1078,16 @@ function L.usefulAnyJob(bot, id)
         return true
     end
 
-    return L.levelingPiece(bot, id)
+    return (L.levelingPiece(bot, id))
+end
+
+function L.usefulAnyJob(bot, id)
+    local _, _, bag = ownedSet(bot)
+    if bag.any[id] == nil then
+        bag.any[id] = findUsefulAny(bot, id)
+    end
+
+    return bag.any[id]
 end
 
 xi.botsGearUsefulAny = L.usefulAnyJob

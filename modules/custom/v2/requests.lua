@@ -606,6 +606,22 @@ function Q.free(bot)
     return doing == ATTACK or doing == ROAM or doing == 0
 end
 
+-- (2026-12-06 review) which job and level each ability needs (squad_ja_jobs_data.lua, from abilities.sql): only a bot whose
+-- main job (or support job, where allowed) has it is asked; BotAbility only says the request was sent
+function Q.canUseAbility(bot, id)
+    local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
+    local e = okD and type(jaData) == 'table' and jaData.abilities and jaData.abilities[id] or nil
+    if e == nil then
+        return false
+    end
+
+    if bot:getMainJob() == e[1] and bot:getMainLvl() >= math.max(1, e[2]) then
+        return true
+    end
+
+    return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
+end
+
 -- a job ability. failed(bot) when it never started. -> true when it waits for something first
 function Q.ability(bot, id, recastId, E, failed)
     local function started(b)

@@ -2181,9 +2181,9 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
 
                 if (!elementValid)
                 {
-                    ShowWarning("CStatusEffectContainer::TickRegen() - Pet %s (PetID %u) has invalid element %u for avatar perpetuation. Check pet_list.sql.",
+                    ShowWarning("CStatusEffectContainer::TickRegen() - Pet %s (PetID %u) has invalid element %u for avatar perpetuation. Check data/pets.yaml.",
                                 PPet->getName(),
-                                PPet->petID(),
+                                std::to_underlying(PPet->petID()),
                                 PPet->m_Element);
                 }
                 else
@@ -2200,7 +2200,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
                 perp.weatherMatch = elementValid && (weather == weatherStrong[petElementIdx] || weather == static_cast<xi::Weather>(static_cast<uint16_t>(weatherStrong[petElementIdx]) + 1));
 
                 // Halve perpetuation cost before all regular reductions.
-                const bool halfFromCarby   = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_CARBUNCLE) != 0 && PPet->petID() == PETID_CARBUNCLE;
+                const bool halfFromCarby   = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_CARBUNCLE) != 0 && PPet->petID() == xi::PetId::Carbuncle;
                 const bool halfFromDay     = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_DAY) != 0 && perp.dayMatch;
                 const bool halfFromWeather = m_POwner->getMod(xi::Mod::HALF_PERPETUATION_WEATHER) != 0 && perp.weatherMatch;
                 perp.halved                = halfFromCarby || halfFromDay || halfFromWeather;
@@ -2211,8 +2211,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
                 perp.weatherReduction = m_POwner->getMod(xi::Mod::WEATHER_REDUCTION);
 
                 // Avatar's Favor multiplier after all regular reductions.
-                perp.avatarsFavor = m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AvatarsFavor) &&
-                                    ((PPet->petID() >= PETID_CARBUNCLE && PPet->petID() <= PETID_CAIT_SITH) || PPet->petID() == PETID_SIREN);
+                perp.avatarsFavor = m_POwner->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::AvatarsFavor) && PPet->isAvatar();
             }
 
             // Astral Flow.
@@ -2224,7 +2223,7 @@ void CStatusEffectContainer::TickRegen(timer::time_point tick)
             if (m_POwner->health.mp == 0 && m_POwner->PPet != nullptr && m_POwner->PPet->objtype == TYPE_PET)
             {
                 CPetEntity* PPet = static_cast<CPetEntity*>(m_POwner->PPet);
-                if (PPet->getPetType() == PET_TYPE::AVATAR)
+                if (PPet->getPetType() == xi::PetType::Avatar)
                 {
                     petutils::DespawnPet(m_POwner);
                 }

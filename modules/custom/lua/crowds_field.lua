@@ -374,8 +374,9 @@ local function spawnMember(zone, party, r, idx)
         z                     = z,
         rotation              = rnd(0, 255),
         look                  = env.makeLook(race, rnd(0, 15), r.job, bracketOf(party.lvl)),
-        groupId               = 1,
-        groupZoneId           = xi.zone.GM_HOME,
+        -- (2026-12-27) the Garrison template of GM Home (data/zones/gm_home/mobs.yaml; mob group 1 of that zone before)
+        template              = 'Garrison',
+        templateZone          = xi.zone.GM_HOME,
         minLevel              = party.lvl,
         maxLevel              = party.lvl,
         releaseIdOnDisappear  = true,

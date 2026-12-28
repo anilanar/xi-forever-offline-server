@@ -128,10 +128,24 @@ local function character(id, name, sizes)
         end
         return false
     end
+    function c:delItemAt(item, n, loc, slot)
+        local row = self.bags[loc][slot]
+        if not row or row.id ~= item or row.qty ~= n or self:wornAt(loc, slot) then return false end
+        self.bags[loc][slot] = nil
+        return true
+    end
     local function handle(self, loc, s, r)
         return {
             getID = function() return r.id end, getQuantity = function() return r.qty end,
             getLocationID = function() return loc end, getSlotID = function() return s end,
+            getSignature = function() return r.signature or '' end,
+            getExDataRaw = function()
+                if r.unreadable then error('no instance data') end
+                local raw = {}
+                for i = 0, 23 do raw[i] = 0 end
+                raw[23] = r.augment or 0
+                return raw
+            end,
             state = function() return self:wornAt(loc, s) and xi.itemState.EQUIPPED or 0 end,
         }
     end
@@ -348,5 +362,148 @@ local recSrc = readAll(ROOT .. '/modules/custom/lua/squad_recruits.lua'):gsub('\
 check(not recSrc:find('local function watchLoot', 1, true) and recSrc:find('R.bagKeep(bot, owner, e, r)', 1, true) ~= nil,
     'the hand-back is the kit\'s bag keeping now')
 check(type(K.bagKeep) == 'function', 'K.bagKeep is there')
+
+-- A persisted pair can be the exact reverse of the two copies still worn on login.
+-- The native equip action rejects an attempt to use the copy on the opposite hand.
+do
+    local main, sub = 16450, 16480
+    local saved = { [0] = main, [1] = sub }
+    local function reversed(id)
+        local bot = character(id, 'Pair', { [INV] = 10, [W1] = 10, [W2] = 10 })
+        bot:put(W1, main)
+        bot:put(W2, sub)
+        bot:equipItem(sub, W2, 0)
+        bot:equipItem(main, W1, 1)
+        return bot
+    end
+    local b = reversed(22000001)
+    local changedPair, absent = K.outfit(b, mate, true, nil, saved)
+    check(changedPair and absent == 0 and b:getEquipID(0) == main and b:getEquipID(1) == sub,
+        'shared outfit moves both original copies to their saved hands')
+    check(b:getItemCount(main) == 1 and b:getItemCount(sub) == 1, 'no extra copies on recall')
+    check(not K.outfit(b, mate, false, nil, saved), 'the next pass does not repeat the swap')
+    local own = reversed(22000002)
+    local moved, missingPair = K.wear(own, saved, true)
+    check(moved and missingPair == 0 and own:getEquipID(0) == main and own:getEquipID(1) == sub,
+        'the owned bag path restores a reversed pair as well')
+    local busy = reversed(22000003)
+    busy.isEngaged = function() return true end
+    K.outfit(busy, mate, true, nil, saved)
+    check(busy:getEquipID(0) == sub and busy:getEquipID(1) == main, 'no swapping during combat')
+    local denied = reversed(22000004)
+    local equip = denied.equipItem
+    denied.equipItem = function(self, id, loc, slot)
+        if id == sub and slot == 1 then return end
+        equip(self, id, loc, slot)
+    end
+    K.wear(denied, saved, true)
+    check(denied:getEquipID(0) == sub and denied:getEquipID(1) == main, 'a rejected offhand restores the previous pair')
+
+    -- The desired main can be the current offhand even if an unrelated weapon occupies main.
+    local function partial(id)
+        local bot = reversed(id)
+        bot:put(W1, SWORD)
+        bot:equipItem(SWORD, W1, 0)
+        return bot
+    end
+    local ownedPair = partial(22000401)
+    local changedOwned, pending = K.wear(ownedPair, saved, true)
+    check(changedOwned and pending == 0 and ownedPair:getEquipID(0) == main and ownedPair:getEquipID(1) == sub,
+        'owned: the saved main moves from sub in one pass with an unrelated main')
+    local sharedPair = partial(22000402)
+    K.outfit(sharedPair, mate, true, nil, saved)
+    check(sharedPair:getEquipID(0) == main and sharedPair:getEquipID(1) == sub,
+        'shared: the saved main moves from sub in one pass with an unrelated main')
+    local refused = partial(22000403)
+    local normalEquip = refused.equipItem
+    refused.equipItem = function(self, id, loc, slot)
+        if slot == 0 and id == main then return end
+        normalEquip(self, id, loc, slot)
+    end
+    local changedRefused, absentPair = K.wear(refused, saved, true)
+    check(not changedRefused and absentPair == 0 and refused:getEquipID(0) == SWORD and refused:getEquipID(1) == main,
+        'a denied main preserves both original hands without a second equip pass')
+    local absent = partial(22000404)
+    absent:delItem(sub, 1, W2)
+    local _, absentCount = K.wear(absent, saved, true)
+    check(absentCount == 1 and absent:getEquipID(0) == SWORD and absent:getEquipID(1) == main,
+        'an absent replacement never disarms the original offhand')
+end
+
+-- In a full bag the previous stack has to leave before the replacement comes in.
+-- A capped refill can be smaller than what left and still belongs to the kit.
+do
+    local b = character(22000005, 'Reload', { [INV] = 1 })
+    b:put(INV, BOLT, 30)
+    b:setCharVar('[RG]' .. BOLT, 2)
+    local add = b.addItem
+    b.addItem = function(self, id, n) return add(self, id, math.min(n, 12)) end
+    local refilled, absent = K.outfit(b, mate, true, nil, { [3] = BOLT })
+    check(refilled and absent == 0 and b:getItemCount(BOLT) == 12 and b:getCharVar('[RG]' .. BOLT) == 2,
+        'a smaller full-bag refill is still marked as issued')
+    K.outfit(b, mate, true, nil, {})
+    check(b:getItemCount(BOLT) == 0, 'the replacement is taken back when the outfit changes')
+end
+
+-- A refused issue must not tag a piece the bot gets for itself later.
+for k, result in ipairs({ false, true }) do
+    local b = character(22000100 + k, 'Owned', { [INV] = 10, [W1] = 10 })
+    b.addItem = function() return result end -- neither call actually added anything
+    local _, absent = K.outfit(b, mate, true, nil, { [4] = HAT })
+    check(absent == 1 and b:getCharVar('[RG]' .. HAT) == 0 and b:getCharVar('[RN]' .. HAT) == 0,
+        'a failed issue has no claim to a future piece')
+    b:put(W1, HAT)
+    b:equipItem(HAT, W1, 4)
+    K.outfit(b, mate, true, nil, {})
+    check(b:getEquipID(4) == HAT and b:getItemCount(HAT) == 1, 'its own new gear survives the next outfit pass')
+end
+-- A pair may use one original and one issued copy, even on the first call.
+do
+    local ring = 13440
+    local pair = { [13] = ring, [14] = ring }
+    local b = character(22000200, 'Mixed', { [INV] = 10, [W1] = 10 })
+    b:put(W1, ring)
+    K.outfit(b, mate, true, nil, pair)
+    check(b:getItemCount(ring) == 2 and b:getCharVar('[RG]' .. ring) == 3 and
+        b:getCharVar('[RN]' .. ring) == 1 and b:getCharVar('[RO]' .. ring) == 1,
+        'first pair records both original and issued quantities')
+    local delete = b.delItemAt
+    b.delItemAt = function() return false end
+    K.outfit(b, mate, true, nil, {})
+    check(b:getItemCount(ring) == 2 and b:getCharVar('[RN]' .. ring) == 1 and b:getCharVar('[RG]' .. ring) == 3,
+        'a failed return keeps the outstanding quantity on a mixed pair')
+    b.delItemAt = delete
+    K.outfit(b, mate, true, nil, {})
+    check(b:getItemCount(ring) == 1 and b:getCharVar('[RN]' .. ring) == 0 and b:getCharVar('[RO]' .. ring) == 1,
+        'retry removes one and keeps the original reserved')
+    K.outfit(b, mate, true, nil, { [13] = ring })
+    K.outfit(b, mate, true, nil, pair)
+    b:unequipItem(14)
+    b:delItem(ring, 1, W1)
+    K.outfit(b, mate, true, nil, {})
+    check(b:getItemCount(ring) == 1 and b:getCharVar('[RN]' .. ring) == 0,
+        'a missing duplicate does not turn a mixed pair into a claim on the final original')
+end
+
+-- Ordinary delItem searches from the first matching slot, including augmented originals.
+for i, mode in ipairs({ 'augment', 'signature', 'both special', 'unknown', 'older api', 'legacy mixed' }) do
+    local ring = 13440
+    local b = character(22000300 + i, 'SameBag', { [INV] = 10, [W1] = 10 })
+    b:put(W1, ring)
+    local original = b.bags[W1][1]
+    if mode == 'signature' then original.signature = 'Crafted' else original.augment = 9 end
+    b:put(W1, ring)
+    b:setCharVar('[RG]' .. ring, mode == 'legacy mixed' and 1 or 3)
+    b:setCharVar('[RN]' .. ring, 1)
+    if mode == 'both special' then b.bags[W1][2].signature = 'Personal' end
+    if mode == 'unknown' then b.bags[W1][2].unreadable = true end
+    if mode == 'older api' then b.delItemAt = nil end
+    K.outfit(b, mate, true, nil, {})
+    check(b.bags[W1][1] == original, mode .. ' leaves the original untouched')
+    local defer = mode == 'both special' or mode == 'unknown' or mode == 'older api'
+    check(b:getItemCount(ring) == (defer and 2 or 1) and b:getCharVar('[RN]' .. ring) == (defer and 1 or 0),
+        mode .. ' removes only a plain copy or keeps the issue pending')
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

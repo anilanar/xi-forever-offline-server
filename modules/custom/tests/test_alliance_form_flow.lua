@@ -751,6 +751,24 @@ do
     xi.recruits.newBodies, recruits[id] = was, nil
 end
 
+-- Deleted profiles can keep a character in BotList while its old alias is reused.
+do
+    local old, new = 21000780, 21000781
+    recruits[old] = { owner = me.id, name = 'Retired', mn = 'Shared', mate = 4001 }
+    recruits[new] = { owner = me.id, name = 'Current', mn = 'Shared', mate = 4002 }
+    roster[old] = { name = 'Retired', online = false }
+    local api = xi.recruits
+    local before = api.callableIds
+    api.callableIds = function() return { new } end
+    local chosen = F.find(me, 'Shared')
+    check(chosen and chosen.id == new, 'a saved alias resolves to the current body')
+    check(F.find(me, 'Retired') == nil, 'an excluded owned body cannot reappear as a free bot')
+    api.callableIds = function() return {} end
+    check(F.find(me, 'Shared') == nil, 'an empty verified set is respected')
+    api.callableIds = before
+    recruits[old], recruits[new], roster[old] = nil, nil, nil
+end
+
 -- (2026-12-17) a New squad whose squadmate's character could not be made: the launcher's setting is no answer
 do
     local was = xi.recruits.newBodies

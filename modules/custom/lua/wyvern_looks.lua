@@ -277,6 +277,30 @@ end)
 -----------------------------------
 -- unlocking: defeats in each weather with a wyvern out
 -----------------------------------
+local function bodyCard(entity)
+    local member = xi.v2 and xi.v2.member
+    if member and type(member.cardOf) == 'function' then
+        return member.cardOf(entity)
+    end
+
+    return nil
+end
+
+-- petutils.cpp asks at spawn. Fouvia saves the selection on the owner under the squad card ID.
+function SquadWyvernLook(charId)
+    local mate, ownerId = bodyCard(charId)
+    local owner = mate and ownerId and GetPlayerByID(ownerId) or nil
+    if not owner then
+        return nil
+    end
+
+    return
+    {
+        colour = owner:getCharVar(string.format('[Wyv]C%d', mate)),
+        nameId = owner:getCharVar(string.format('[Wyv]N%d', mate)),
+    }
+end
+
 local function wyvernOut(player)
     local pet = player:getPet()
     if pet ~= nil and pet:getPetID() == xi.petId.WYVERN then
@@ -286,7 +310,10 @@ local function wyvernOut(player)
     for _, member in pairs(player:getPartyWithTrusts() or {}) do
         local ok, out = pcall(function()
             if member:getObjType() ~= xi.objType.TRUST then
-                return false
+                local mate, ownerId = bodyCard(member)
+                if not mate or ownerId ~= player:getID() then
+                    return false
+                end
             end
 
             local matePet = member:getPet()

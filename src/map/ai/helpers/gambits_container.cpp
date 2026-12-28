@@ -20,6 +20,7 @@
 */
 
 #include "gambits_container.h"
+#include "gambits_cast_policy.h"
 #include "gambits_reach.h"
 #include "gambits_sata.h"
 #include "gambits_support.h"
@@ -456,8 +457,9 @@ auto SquadRollRadius(const CBattleEntity* PCaster, const CAbility* PAbility) -> 
 
 // XI: Forever Offline (Squad healer range, see gambits_reach.h): the spell or ability a rule will use, when it is known
 // before a target is chosen (a specific spell, or the best of a family), as the reach it gives the rule. A rule made only of
-// spells, or only of job abilities, counts; a spell picked against the target, a ranged attack or a mix gives no reach (the
-// inherited 15). Songs and job abilities with an area only count when the area reach is retail (areaRetail).
+// spells, or only of job abilities, counts, and so does a support spell picked for its target (SQUAD_PICK); a spell picked
+// against the target, a ranged attack or a mix gives no reach (the inherited 15). Songs and job abilities with an area only
+// count when the area reach is retail (areaRetail).
 auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gambit_t& gambit, const bool areaRetail) -> std::optional<reach::SpellReach>
 {
     const Action_t* first       = nullptr;
@@ -508,6 +510,12 @@ auto RuleSpellReach(CBattleEntity* POwner, CMobSpellContainer* spells, const Gam
     else if (first->select == G_SELECT::HIGHEST)
     {
         spellId = spells->GetBestAvailable(static_cast<xi::SpellFamily>(first->select_arg));
+    }
+    else if (first->select == G_SELECT::SQUAD_PICK)
+    {
+        // (2026-12-26) Cure to fit, Remove ailment, Erase: the spell is picked for the target, but every candidate (the Cures, the
+        // -na spells, Erase: squad_smart.lua) has the range of Cure. Without it a White Mage at its own 15 yalms healed nobody
+        spellId = xi::Spell::Cure;
     }
 
     const CSpell* PSpell = spellId.has_value() ? spell::GetSpell(spellId.value()) : nullptr;
@@ -603,6 +611,39 @@ auto RuleSpellSample(const Action_t& action) -> CSpell*
 
     samples[action.select_arg] = sample;
     return spell::GetSpell(static_cast<xi::Spell>(sample));
+}
+
+// (2026-12-26) the kinds of a spell picked by squad_smart.lua (S.KIND there: select_arg = kind * 65536 + value) the engine knows apart
+constexpr uint32 PickKindCleanse    = 2; // "Remove ailment"
+constexpr uint32 PickKindBuffs      = 4; // "Keep buffs up"
+constexpr uint32 PickKindWeaken     = 5; // "Weaken enemy"
+constexpr uint32 PickKindBuffsEarly = 6; // "Keep buffs up" with Refresh early
+constexpr uint32 PickKindCuragaFit  = 8; // "Curaga to fit"
+
+auto PickKind(const uint32 arg) -> uint32
+{
+    return arg >> 16;
+}
+
+// (2026-12-26, Discord blitz) a "Remove ailment" rule that has Doom / Curse ticked (squad_smart.lua S.AILMENTS): a member with Doom is
+// helped before the others. The members were looked at in party order, so a Paralysis on the first one went before it
+auto DoomedFirst(const Gambit_t& gambit) -> bool
+{
+    constexpr uint32 CurseTick = 16;
+    if (gambit.actions.empty())
+    {
+        return false;
+    }
+
+    const auto& first = gambit.actions.front();
+    return first.reaction == G_REACTION::MA && first.select == G_SELECT::SQUAD_PICK && PickKind(first.select_arg) == PickKindCleanse &&
+           (first.select_arg & CurseTick) != 0;
+}
+
+// "Weaken enemy": a spell picked for its target like the cures, but cast on a monster
+auto PicksForEnemy(const Action_t& action) -> bool
+{
+    return action.reaction == G_REACTION::MA && action.select == G_SELECT::SQUAD_PICK && PickKind(action.select_arg) == PickKindWeaken;
 }
 
 // damage over time: Dia, Bio, Poison, the elemental ones (Burn ...), Requiem, the helixes
@@ -832,7 +873,7 @@ auto RuleScopeWide(const Gambit_t& gambit) -> bool
     {
         if (action.select == G_SELECT::SQUAD_PICK)
         {
-            return true;
+            return !PicksForEnemy(action);
         }
 
         const auto* PSpell = RuleSpellSample(action);
@@ -1118,6 +1159,44 @@ void CGambitsContainer::StartTimer(const Gambit_t& gambit, const CBattleEntity* 
     m_timerConditionLastTrigger.insert_or_assign(timerKey(gambit, PSubject), timer::now());
 }
 
+// XI: Forever Offline (2026-12-26) the area spell a rule walked in for has started (IGambitsHost::StartedStepIn): the rule acted now,
+// so its wait and its TIMER count from here. Before, neither started and the rule could cast the same spell again at once.
+void CGambitsContainer::SteppedCastStarted(const timer::time_point tick)
+{
+    const std::string id = std::exchange(m_steppedRule, {});
+    if (id.empty())
+    {
+        return;
+    }
+
+    for (auto& gambit : gambits)
+    {
+        if (gambit.identifier == id)
+        {
+            if (gambit.retry_delay != 0)
+            {
+                gambit.last_used = tick;
+            }
+
+            StartTimer(gambit, nullptr); // (an area action: the whole party had it)
+            gambit.NoteUsed(tick, POwner->getName());
+            return;
+        }
+    }
+}
+
+// XI: Forever Offline (2026-12-26) the monster its conditions about "the enemy" read: the one it fights, or in the wake pass (it rests
+// and has no target of its own) the fight's
+auto CGambitsContainer::CombatEnemy() const -> CBattleEntity*
+{
+    if (auto* PEnemy = POwner->GetBattleTarget(); PEnemy != nullptr)
+    {
+        return PEnemy;
+    }
+
+    return WakeTarget != nullptr && WakeTarget->isAlive() ? WakeTarget : nullptr;
+}
+
 void CGambitsContainer::CastFinished(const xi::Spell spell)
 {
     if (m_timerOfCast && m_timerOfCast->first == spell)
@@ -1134,6 +1213,7 @@ void CGambitsContainer::RemoveAllGambits()
     m_wsRuleFlags = -1;
     m_timerConditionLastTrigger.clear();
     m_timerOfCast.reset();
+    m_steppedRule.clear();
     m_AreaGuard.Clear();
     m_sataFollowUp    = false; // (XI: Forever Offline: a new set of rules starts without a pending weapon skill)
     m_sataAwaitWs     = false;
@@ -1450,6 +1530,7 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
     // (2026-11-23, final batch I-B) whether a rule before the current one acted on this pass: a Sneak/Trick Attack request made
     // after another rule's action is not completed between passes (that rule had priority on this pass)
     bool passActed = false;
+    std::optional<timer::time_point> rangedReady;
 
     // XI: Forever Offline (alliances, 2026-12-13, squad_alliance.h): the member's alliance settings (all 0 outside an alliance
     // and its calls). (2026-12-14, the owner) Nothing acts before the rules: the sleep duty is the Stock sets' sleep rows, gated
@@ -1487,6 +1568,11 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             gambit.Note(note::Reason::Held, tick);
             continue;
         }
+
+        // (2026-12-26) "Weaken enemy" goes on under a hold, without its damage over time (SquadPickSpell)
+        m_pickNoDamage       = al::Held(al::Category::Magic, gambit.target_selector == G_TARGET::ENEMY_ADD ? ally.addGates : ally.gates, false);
+        m_pickLeavesAreaBuff = squadMate && supportOnly && !wakeOnly;
+        m_pickTick           = tick;
 
         // (design 7.1, swap) an off tank's hate rows on the monster being fought wait while a tank before it stands; its
         // rules for an add keep going. So do a kiter's: it holds its monster with them. (soak 2026-12-14) A member that is
@@ -1922,7 +2008,8 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
             }
             else
             {
-                // Enemy sleeps have no party reach. Use the bot's actual cast and step range once.
+                // Enemy spells have no party reach. Use the bot's actual cast and step range once.
+                // (2026-12-26: every enemy spell, not only the sleeps: Bind, Silence or a nuke stopped at 20 yalms)
                 // Only a sleep on its own may treat the camp pull as a link.
                 CSpell* PSleep = nullptr;
                 if (gambit.actions.size() == 1)
@@ -1931,9 +2018,17 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 }
 
                 const bool sleepOnly = PutsToSleep(PSleep);
-                if (sleepOnly && POwner->objtype == TYPE_PC && battleutils::PlaysBySquadRules(POwner))
+                if (POwner->objtype == TYPE_PC && battleutils::PlaysBySquadRules(POwner) && !gambit.actions.empty() &&
+                    gambit.actions.front().reaction == G_REACTION::MA &&
+                    (gambit.actions.front().select != G_SELECT::SQUAD_PICK || PicksForEnemy(gambit.actions.front())))
                 {
-                    reachYalms = reach::SquadAddSpellReach(PSleep->getRange(), POwner->modelHitboxSize, m_Host->CastWalkReach(true));
+                    // (a spell picked against the monster is not known yet: attack magic reaches 20 yalms in its data)
+                    const CSpell* PRule = RuleSpellSample(gambit.actions.front());
+                    if (PRule == nullptr || PRule->canTargetEnemy())
+                    {
+                        const float range = PRule != nullptr && PRule->getRange() > 0.0f ? PRule->getRange() : reach::SquadCastFloor;
+                        reachYalms        = reach::SquadAddSpellReach(range, POwner->modelHitboxSize, m_Host->CastWalkReach(sleepOnly));
+                    }
                 }
 
                 potentialTargets = PickAdds(reachYalms, sleepingOkay, abilityRule, sleepOnly);
@@ -1975,6 +2070,12 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     }
                 });
             // clang-format on
+        }
+
+        if (potentialTargets.size() > 1 && DoomedFirst(gambit))
+        {
+            std::ranges::stable_partition(potentialTargets, [](const CBattleEntity* PMember)
+                                          { return PMember != nullptr && PMember->StatusEffectContainer->HasStatusEffect(xi::StatusEffect::Doom); });
         }
 
         // For each potential target, check if the predicates resolves
@@ -2027,6 +2128,23 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                         // (fix 5, review 3-A #2) in a formed alliance a member a Cure (or the same -na) is already coming for is
                         // passed over and the row goes on to the next one; before, the row ended there for this pass
                         if (targetMatchAllPredicates && ally.party != 0 && HealComing(PFirst, potentialTarget))
+                        {
+                            targetMatchAllPredicates = false;
+                        }
+
+                        // (2026-12-26) and in a party: a member another mate is already casting this on (a Cure, a -na, Haste ...)
+                        // is passed over. The cast would be refused (gambits_cast_policy.cpp), and the rule ended there
+                        if (action.select == G_SELECT::HIGHEST && targetMatchAllPredicates && Spells() != nullptr)
+                        {
+                            if (const auto best = Spells()->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg)); best.has_value())
+                            {
+                                PFirst = spell::GetSpell(*best);
+                            }
+                        }
+
+                        if (targetMatchAllPredicates && PFirst != nullptr && potentialTarget->objtype != TYPE_MOB && !IsRealAreaSpell(PFirst) &&
+                            (PFirst->getValidTarget() & xi::TargetType::PlayerParty) != xi::TargetType::None &&
+                            castpolicy::CoveredByAnother(Master(), potentialTarget, PFirst))
                         {
                             targetMatchAllPredicates = false;
                         }
@@ -2204,6 +2322,16 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 {
                     firstMAIndex    = static_cast<int>(i);
                     auto maybeSpell = ResolveMA(action, target);
+                    // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
+                    // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
+                    // (2026-12-26: asked here; it stood in a branch that was never reached.) For 20 seconds at most, so nobody goes
+                    // without when that mate does not get to it
+                    // ("Keep buffs up" asks the same for each of its spells: SquadPickSpell)
+                    if (maybeSpell.has_value() && action.select == G_SELECT::HIGHEST && squadMate && supportOnly && !wakeOnly && LeaveAreaBuff(maybeSpell.value(), tick))
+                    {
+                        maybeSpell = std::nullopt;
+                    }
+
                     // XI: Forever Offline (2026-12-06, Discord reports / play test: a resting mage never woke to nuke) only the
                     // out-of-combat pass refuses a spell on an enemy; the wake pass (resting in a fight) is in a fight
                     // (alliances, 2026-12-14) an add rule's spell is not refused there: it goes on a monster that fights the party
@@ -2366,6 +2494,20 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
 
             if (action.reaction == G_REACTION::RATTACK)
             {
+                // CRangeState enforces this free phase after the weapon returns.
+                // Do not swap ammo or submit a shot the state will refuse as too early.
+                if (const auto* PChar = dynamic_cast<CCharEntity*>(POwner))
+                {
+                    const auto delay = std::chrono::milliseconds(settings::get<uint32>("main.RANGED_ATTACK_FREE_PHASE_DELAY"));
+                    const auto ready = PChar->m_LastRangedAttackTime + delay;
+                    if (tick < ready)
+                    {
+                        rangedReady = ready;
+                        TraceRefusal(POwner, "ra", 0, target->entityId(), "ranged recovery");
+                        continue;
+                    }
+                }
+
                 // (Squadmates V2, 2026-12-12) "Ranged attack with <ammunition>": a character puts that ammunition on first
                 // (RequestRuleAmmo). A Trust wears none: it shoots as with a plain ranged attack.
                 if (!RequestRuleAmmo(action.select_arg))
@@ -2403,6 +2545,10 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                 if (resolvedSpells[i].has_value())
                 {
                     executedAnyAction = controller->Cast(target->entityId(), resolvedSpells[i].value()) || executedAnyAction;
+                    if (controller->StartedStepIn())
+                    {
+                        m_steppedRule = gambit.identifier; // (its wait starts when the cast does: SteppedCastStarted)
+                    }
                 }
                 else
                 {
@@ -2418,12 +2564,6 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
                     else if (action.select == G_SELECT::HIGHEST)
                     {
                         auto spell_id = Spells()->GetBestAvailable(static_cast<xi::SpellFamily>(action.select_arg));
-                        // XI: Forever Offline (2026-12-03, Discord Y'shtola; the owner: try it) out of combat, Protectra / Shellra are
-                        // left to the squad mate with the highest tier: a /WHM no longer casts its lower one first
-                        if (spell_id.has_value() && squadMate && supportOnly && !wakeOnly && HigherAreaBuffElsewhere(spell_id.value()))
-                        {
-                            spell_id = std::nullopt;
-                        }
                         if (spell_id.has_value())
                         {
                             executedAnyAction = controller->Cast(target->entityId(), spell_id.value()) || executedAnyAction;
@@ -3072,6 +3212,13 @@ auto CGambitsContainer::Tick(timer::time_point tick, const bool supportOnlyIn, c
         // (2026-11-30) a rule of Blood Pacts only leaves the mate's turn free: its avatar acts (squad_pact_rule.h)
         passActed = passActed || (executedAnyAction && !pactOnly);
     }
+
+    // Re-evaluate all conditions on the first eligible tick if no other action won.
+    // The cadence gate above tests tick + position_offset against this deadline.
+    if (rangedReady && !passActed)
+    {
+        m_lastAction = std::min(m_lastAction, *rangedReady + position_offset);
+    }
 }
 
 // XI: Forever Offline: does a member have a party role (bit 1 tank, 2 melee, 4 caster, 8 ranged)? A party role set with
@@ -3186,7 +3333,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
         {
             namespace cs            = squad::condsubject;
             const auto     subject  = cs::SubjectOf(raw);
-            CBattleEntity* PSubject = subject == cs::Subject::Self ? static_cast<CBattleEntity*>(POwner) : POwner->GetBattleTarget();
+            CBattleEntity* PSubject = subject == cs::Subject::Self ? static_cast<CBattleEntity*>(POwner) : CombatEnemy();
             if (subject == cs::Subject::Pet)
             {
                 // (Gambits-only plan, phase 2c) the mate's own pet; none out: no subject, the condition is false
@@ -3673,7 +3820,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
             case G_CONDITION::IN_MELEE_REACH:
             {
                 // (ranged attacks as a Stock row) this member and its enemy: farther apart than its melee reach, or within it
-                const auto* PFoe = POwner->GetBattleTarget();
+                const auto* PFoe = CombatEnemy();
                 if (PFoe == nullptr || PFoe->isDead())
                 {
                     predicateResults.push_back(false);
@@ -3928,7 +4075,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const auto* PEnemy = dynamic_cast<const CMobEntity*>(triggerTarget);
                 if (PEnemy == nullptr)
                 {
-                    PEnemy = dynamic_cast<const CMobEntity*>(POwner->GetBattleTarget());
+                    PEnemy = dynamic_cast<const CMobEntity*>(CombatEnemy());
                 }
 
                 predicateResults.push_back(PEnemy != nullptr && !PEnemy->isDead() && PEnemy->m_Family == static_cast<uint16>(predicate.condition_arg & 0xFFFF));
@@ -3947,7 +4094,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 auto* PEnemy = dynamic_cast<CMobEntity*>(const_cast<CBattleEntity*>(triggerTarget));
                 if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB)
                 {
-                    PEnemy = dynamic_cast<CMobEntity*>(POwner->GetBattleTarget());
+                    PEnemy = dynamic_cast<CMobEntity*>(CombatEnemy());
                 }
 
                 if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB || PEnemy->isDead())
@@ -4070,7 +4217,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 auto* PEnemy = dynamic_cast<CMobEntity*>(const_cast<CBattleEntity*>(triggerTarget));
                 if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB)
                 {
-                    PEnemy = dynamic_cast<CMobEntity*>(POwner->GetBattleTarget());
+                    PEnemy = dynamic_cast<CMobEntity*>(CombatEnemy());
                 }
 
                 if (PEnemy == nullptr || PEnemy->objtype != TYPE_MOB || PEnemy->isDead())
@@ -4143,7 +4290,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const auto* PEnemy = dynamic_cast<const CMobEntity*>(triggerTarget);
                 if (PEnemy == nullptr)
                 {
-                    PEnemy = dynamic_cast<const CMobEntity*>(POwner->GetBattleTarget());
+                    PEnemy = dynamic_cast<const CMobEntity*>(CombatEnemy());
                 }
 
                 const bool is   = predicate.condition == G_CONDITION::ENEMY_ECOSYSTEM;
@@ -4211,7 +4358,7 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                         return triggerTarget;
                     }
 
-                    return POwner->GetBattleTarget();
+                    return CombatEnemy();
                 }();
                 // (2026-12-14, soak S) around an add only the adds an area sleep is for count: the add itself and other awake ones
                 // nobody fights (not a monster already asleep, not the fight)
@@ -5182,6 +5329,14 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
         return false;
     }
 
+    const auto traceNamed = [&](const char* reason)
+    {
+        if (!dryRun && action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
+        {
+            TraceRefusal(POwner, "ws", action.select_arg, target->entityId(), reason);
+        }
+    };
+
     Maybe<TrustSkill_t> chosen_skill;
     if (action.select == G_SELECT::SPECIFIC && action.select_arg != 0)
     {
@@ -5217,28 +5372,33 @@ auto CGambitsContainer::TryRuleWeaponSkill(const Action_t& action, const bool dr
 
     if (!chosen_skill || chosen_skill->skill_type != G_REACTION::WS)
     {
+        traceNamed("not among usable weapon skills");
         return false;
     }
 
     CWeaponSkill* PWeaponSkill = battleutils::GetWeaponSkill(chosen_skill->skill_id);
     if (PWeaponSkill == nullptr)
     {
+        traceNamed("weapon skill data unavailable");
         return false;
     }
 
     auto* wsTarget = (chosen_skill->valid_targets & xi::TargetType::Self) != xi::TargetType::None ? static_cast<CBattleEntity*>(POwner) : target;
     if (wsTarget != POwner && !InWeaponSkillRange(PWeaponSkill, wsTarget))
     {
+        traceNamed("outside weapon skill range");
         return false; // too far: keep the TP, the rule tries again on the next pass
     }
 
     if (wsTarget != POwner && SkillchainTooFresh(wsTarget))
     {
+        traceNamed("skillchain window too early");
         return false; // (2026-12-09) lands 3 s after the last one at the earliest, or it would not chain
     }
 
     if (wsTarget != POwner && WeaponSkillHeld(PWeaponSkill, wsTarget))
     {
+        traceNamed("held by weapon skill policy");
         return false; // (alliances: a hold call, sleep safety; the TP is kept)
     }
 
@@ -5636,6 +5796,32 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
             return;
         }
 
+        // (2026-12-26) and it has a rule that casts it: one that only knows the spell never would
+        const bool casts = std::ranges::any_of(POther->gambits, [&](const Gambit_t& other)
+        {
+            if (other.actions.empty())
+            {
+                return false;
+            }
+
+            // ("Keep buffs up" with Protectra / Shellra ticked: squad_smart.lua S.BUFFS; they are cast by a rule for itself only)
+            const auto& first = other.actions.front();
+            const auto  kind  = PickKind(first.select_arg);
+            if (first.reaction == G_REACTION::MA && first.select == G_SELECT::SQUAD_PICK && (kind == PickKindBuffs || kind == PickKindBuffsEarly))
+            {
+                const uint32 tick = family == xi::SpellFamily::Protectra ? 32 : 64;
+                return (first.select_arg & tick) != 0 &&
+                       (other.target_selector == G_TARGET::SELF || other.target_selector == G_TARGET::TRIGGER_TARGET_ACTION_SELF);
+            }
+
+            CSpell* PRule = RuleSpellSample(first);
+            return PRule != nullptr && PRule->getSpellFamily() == family;
+        });
+        if (!casts)
+        {
+            return;
+        }
+
         if (const auto best = PSpells->GetBestAvailable(family);
             best.has_value() && static_cast<uint16>(best.value()) > static_cast<uint16>(spellId))
         {
@@ -5645,6 +5831,22 @@ auto CGambitsContainer::HigherAreaBuffElsewhere(const xi::Spell spellId) const -
     // clang-format on
 
     return higher;
+}
+
+// true: the area buff is left to that mate now. For 20 seconds at most, so nobody goes without when it does not get to it
+auto CGambitsContainer::LeaveAreaBuff(const xi::Spell spellId, const timer::time_point tick) -> bool
+{
+    if (!HigherAreaBuffElsewhere(spellId))
+    {
+        return false;
+    }
+
+    if (tick - m_areaBuffLeftAt > 60s)
+    {
+        m_areaBuffLeftAt = tick;
+    }
+
+    return tick - m_areaBuffLeftAt < 20s;
 }
 
 // currently only used for Uka Totlihn to determin what samba to use.
@@ -5804,7 +6006,19 @@ auto CGambitsContainer::InCampOrRoaming(const CBattleEntity* PEntity) const -> b
     return distance(camp, PEntity->loc.p, true) <= reach + PEntity->modelHitboxSize;
 }
 
-auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds, const bool sleepOnly) -> std::vector<CBattleEntity*>
+auto CGambitsContainer::AddsForRequest(CSpell* PSpell, const float reach) -> std::vector<CBattleEntity*>
+{
+    const bool sleepOnly = PutsToSleep(PSpell);
+    auto       adds      = PickAdds(reach, false, false, sleepOnly, true);
+    if (adds.empty())
+    {
+        adds = PickAdds(reach, false, true, sleepOnly, true);
+    }
+
+    return adds;
+}
+
+auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, const bool ignoreHolds, const bool sleepOnly, const bool ignoreTries) -> std::vector<CBattleEntity*>
 {
     namespace at = squad::addtarget;
     std::vector<CBattleEntity*> out;
@@ -5902,7 +6116,7 @@ auto CGambitsContainer::PickAdds(const float reach, const bool allowAsleep, cons
         c.isMainTarget         = PFoe == PMain || at::FocusIsFight(isFocus, PMain != nullptr, held, sleepOnly);
         c.inReach       = distance(POwner->loc.p, PFoe->loc.p) <= reach + PFoe->modelHitboxSize;
         c.reservedOther = at::ReservedByOther(PFoe->GetLocalVar(at::VarBy), PFoe->GetLocalVar(at::VarUntil), POwner->id, now);
-        c.backedOff     = at::BackedOff(tries, now);
+        c.backedOff     = !ignoreTries && at::BackedOff(tries, now);
         if (c.asleep)
         {
             tries = at::Tries{}; // (asleep: the resists before do not count any more)
@@ -6265,8 +6479,19 @@ auto CGambitsContainer::TryUseSataWhenReady(const timer::time_point tick, const 
 // and the next rule is tried. At most MaxCandidates questions, only when the rule's conditions already hold.
 auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) -> Maybe<xi::Spell>
 {
-    constexpr uint32 MaxCandidates = 12;
+    bool leftProtect = false; // (Protectra is left to another mate: no Protect in its place either)
+    bool leftShell   = false;
+    constexpr uint32 MaxCandidates = 16; // (one for each tick of "Keep buffs up")
+    const uint32     kind          = PickKind(arg);
+    const bool       several       = kind == PickKindBuffs || kind == PickKindBuffsEarly || kind == PickKindWeaken;
     if (target == nullptr || Spells() == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    // (2026-12-26) one Curaga at a time: it heals the same members whoever of them it is cast on, so a second healer waits to see
+    // what the first one left
+    if (kind == PickKindCuragaFit && castpolicy::AnotherCasts(Master(), POwner, xi::SpellFamily::Curaga))
     {
         return std::nullopt;
     }
@@ -6283,6 +6508,31 @@ auto CGambitsContainer::SquadPickSpell(CBattleEntity* target, const uint32 arg) 
         if (!CanReachMember(spell::GetSpell(static_cast<xi::Spell>(id)), target))
         {
             continue;
+        }
+
+        // (2026-12-26) several different spells: one held back (damage under a hold call), or on its way from another mate, leaves
+        // the turn to the next ticked one
+        if (several)
+        {
+            CSpell* PSpell = spell::GetSpell(static_cast<xi::Spell>(id));
+            if (PSpell == nullptr || (m_pickNoDamage && squad::alliance::IsDamage(SpellCategory(PSpell))))
+            {
+                continue;
+            }
+
+            // (left to a mate with a higher tier, or another mate is casting it now: either way it covers this member too)
+            const auto family = PSpell->getSpellFamily();
+            if (castpolicy::CoveredByAnother(Master(), target, PSpell) || (m_pickLeavesAreaBuff && LeaveAreaBuff(static_cast<xi::Spell>(id), m_pickTick)))
+            {
+                leftProtect = leftProtect || family == xi::SpellFamily::Protectra;
+                leftShell   = leftShell || family == xi::SpellFamily::Shellra;
+                continue;
+            }
+
+            if ((leftProtect && family == xi::SpellFamily::Protect) || (leftShell && family == xi::SpellFamily::Shell))
+            {
+                continue;
+            }
         }
 
         if (const auto available = Spells()->GetAvailable(static_cast<xi::Spell>(id)); available.has_value())

@@ -283,7 +283,7 @@ F.find = function(controller, word)
     local recruits = type(xi.recruits) == 'table' and xi.recruits or {}
     if type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
         local st = recruits.loadState()
-        for _, id in ipairs(recruits.of(pid)) do
+        for _, id in ipairs((recruits.callableIds or recruits.of)(pid)) do
             local e = st[id]
             local named = e ~= nil and (string.lower(tostring(e.name)) == key or string.lower(tostring(e.mn or '')) == key)
             if named and F.staysHome(controller, id) then
@@ -311,7 +311,9 @@ F.find = function(controller, word)
     for id, row in pairs(BotList()) do
         if row.name and string.lower(row.name) == key then
             local owner = type(recruits.ownerOf) == 'function' and recruits.ownerOf(id) or nil
-            if owner ~= nil and owner ~= pid then
+            if owner == pid and type(recruits.callableIds) == 'function' then
+                return nil, string.format('%s is not available. Check your recruit list.', row.name)
+            elseif owner ~= nil and owner ~= pid then
                 return nil, string.format('%s is another player\'s squadmate.', row.name)
             end
 
@@ -2047,7 +2049,7 @@ local function pool(controller, lineup)
         end
     end
 
-    for _, id in ipairs(type(recruits.of) == 'function' and recruits.of(pid) or {}) do
+    for _, id in ipairs(type(recruits.of) == 'function' and (recruits.callableIds or recruits.of)(pid) or {}) do
         local e = st[id]
         if not F.staysHome(controller, id) then
             add({ id = id, name = string.lower(tostring(e.name)), show = tostring(e.name), kind = 'recruit', alt = string.lower(tostring(e.mn or '')) }, nil)

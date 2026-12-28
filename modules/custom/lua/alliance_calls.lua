@@ -1291,7 +1291,7 @@ function C.rosterNames(player)
         local recruits = rawget(xi, 'recruits')
         if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
             local okS, st = pcall(recruits.loadState)
-            for _, id in ipairs(okS and type(st) == 'table' and recruits.of(pid) or {}) do
+            for _, id in ipairs(okS and type(st) == 'table' and (recruits.callableIds or recruits.of)(pid) or {}) do
                 local e = st[id]
                 if e ~= nil then
                     roster[string.lower(tostring(e.name))] = true
