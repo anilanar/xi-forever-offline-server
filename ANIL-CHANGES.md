@@ -1,8 +1,34 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.5.8** (commit `60122eb9f5`, the version the launcher installed; merged 2026-12-26)
+This branch is upstream XI: Forever Offline server **v0.5.9** (commit `57ab0fd2c7`, the version the launcher installed; merged 2026-12-29)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## v0.5.9 merge (2026-12-29): no conflicts, one fix of our own (`zz_autoplay.lua`)
+
+Upstream v0.5.9 (`57ab0fd2c7`) merged. Both sides changed `bots.lua`, `bots_live_keep.lua`, `squad.lua`, `squad_rulesets.lua` and
+`tools/ci/phoenix/README.md`, in different places. The launcher overwrote 18 files on the PC this time: the 17 of before and
+`squad.lua`, which upstream changed and which holds the hooks for `squad_camp_ids.lua`.
+
+- `campTarget` in `bots.lua` has three new rules, and `late/zz_autoplay.lua` has a copy of it, so it got them too:
+  - a link that still runs after the puller waits up to 8 seconds for the pulled monster (`xi.bots.linkWaits`, which auto-play now asks,
+    with the same clock as the mates);
+  - the pulled monster goes before its links as soon as it is at the camp, also when its puller is not back yet;
+  - the tank takes a monster that the party has claimed before one that nobody has.
+  Without this Owl took the first link, and all mates follow Owl's target.
+- `zz_caster_camp.lua`, `zz_provoke_wait.lua` and `zz_party_foes.lua` fit as they are: `casterTurn`, `casterSpot`, `CASTER`, `campTankTurn`,
+  `CAMP_TANK`, `SQUAD_CAMPX.ready`, `campInfo`, `provoke.lua` and `player.lua` are unchanged. So are the two packets auto-play sends.
+- `!squad camp want #id`: `campPick` now also counts links on the way home and measures them with their height. That holds for a monster
+  named by its id as for one named by its name.
+- Pullers go for a lost monster again (3 times at most), and wait 8 seconds at the camp for one that is slow to come.
+- Healers wait for each other only when both cast on the same member; before, one healer's Silena held back another's Poisona.
+- Rule Sets 15-19: `squad_rulesets_data.lua` is untouched, and the merged rule check finds no problem in any of the 29 sets.
+- Upstream dropped the monster, NPC, instance, pet, blue magic and weather tables (`tools/migrations/092_drop_unused_tables.py`, run at the
+  first server start). Nothing of ours read them.
+- `addons/trackid/data` regenerated: no monster id moved. Odqan's two spots are one lottery now, and Misareaux Coast, Full Moon Fountain,
+  Sacrificial Chamber, Gustav Tunnel and Nyzul Isle have a few new entries or levels. `bots_nm_data.lua` still matches.
+- Upstream deleted `sql/lsb_mascot.sql` and `sql/safe_outposts.sql`. The launcher leaves such files on the PC, and the auto-save would bring
+  them back here, so they were moved to the backup folder.
 
 ## v0.5.8 merge (2026-12-26): one conflict (`bots_craft.lua`), one fix of our own (`zz_caster_camp.lua`)
 
@@ -225,7 +251,7 @@ Auto-play (2026-12-22, coordinator issue 241)
   It never walks over a zone line, and keeps 1.5 yalms away from the area where the game changes the zone. When a
   monster goes to somebody past a zone line, it does not follow: it fights what is on this side or waits at the camp.
   What the party fights is its fight by the mates' rule (2026-12-23, `campTarget` in `bots.lua`, copied because it is
-  local there; compare it after a server update): within the engage distance of the squad camp, and up to twice that far
+  local there; compare it after a server update, last done for v0.5.9): within the engage distance of the squad camp, and up to twice that far
   beside a member who is out there. It does not go home or sit down before that is over, and stands by when it cannot
   reach the monster. As the squad's Tank (Gambits, Party roles) it walks a monster that is on it to the camp spot, with the
   numbers of `xi.bots.CAMP_TANK` (`xi.bots.campTankTurn` does it for a bot). When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or
@@ -274,7 +300,7 @@ GitHub no longer loads the scripts in a real server for such a change, so our ow
 
 ## After an upstream server update
 
-1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, v0.5.6 and v0.5.8, listed above).
+1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, v0.5.6 and v0.5.8, 18 in v0.5.9, listed above).
 2. Bring this branch up to date with upstream:
    ```
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
