@@ -285,6 +285,24 @@ local function against(player, d, info, mob)
     return nil
 end
 
+-- is it the Tank of Gambits' Party roles? (1, or 16 and the roles as bits. The job alone does not count, as xi.bots.campTank)
+local function isTank(player)
+    local role = player:getCharVar('SQUAD_PROLE_ME')
+    return role == 1 or (role > 16 and role <= 47 and role % 2 == 1)
+end
+
+-- a link of the monster that is being pulled, still after the puller: that one goes first, for a few seconds (the mates' rule and
+-- their clock, xi.bots.linkWaits in lua/bots.lua. An older one has none)
+local function waits(info, mob)
+    local ask = info and xi.bots and xi.bots.linkWaits
+    if type(ask) ~= 'function' then
+        return false
+    end
+
+    local ok, wait = pcall(ask, info, mob)
+    return ok and wait == true
+end
+
 -- the monsters that the party fights, or that fight the party: func(monster) for each until it returns true
 local function eachFoe(player, d, func)
     local party = player:getPartyWithTrusts()
@@ -306,8 +324,8 @@ local function eachFoe(player, d, func)
     end
 end
 
--- what the mates would fight: the monster the puller brought, then what a member fights, then what fights the party, the nearest
--- to the camp first and after that further out
+-- what the mates would fight: the monster the puller brought, or brings and is at the camp already, then what a member fights (for
+-- the tank one that the party has claimed first), then what fights the party, the nearest to the camp first and after that further out
 local function partyFoe(player, d, info)
     local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
     local mob   = focus ~= 0 and player:getEntity(focus) or nil
@@ -315,11 +333,25 @@ local function partyFoe(player, d, info)
         return mob
     end
 
+    mob = info and info.state == 'pulling' and info.targetEnt or nil
+    if fightable(mob) and victim(player, mob) and not against(player, d, info, mob) then
+        return mob
+    end
+
+    local tank, unclaimed = info and isTank(player), nil
     for _, member in pairs(player:getPartyWithTrusts()) do
         mob = member:getZoneID() == d.zone and member:isEngaged() and member:getTarget() or nil
         if fightable(mob) and not against(player, d, info, mob) then
-            return mob
+            if not tank or player:hasClaim(mob) then
+                return mob
+            end
+
+            unclaimed = unclaimed or mob
         end
+    end
+
+    if unclaimed then
+        return unclaimed
     end
 
     -- (the map server's own answer, squad.cpp. An older one has none)
@@ -328,17 +360,17 @@ local function partyFoe(player, d, info)
         for _, range in ipairs({ d.range, math.min(d.range * WIDER, d.range + LEASH) }) do
             local ok, count, _, targid = pcall(ask, player, d.spot.x, d.spot.y, d.spot.z, range)
             mob = ok and count > 0 and player:getEntity(targid) or nil
-            if fightable(mob) and not against(player, d, info, mob) then
+            if fightable(mob) and not against(player, d, info, mob) and not waits(info, mob) then
                 return mob
             end
         end
     end
 
-    -- (it names only the nearest, and that may be one that he cannot reach)
+    -- (it names only the nearest, and that may be one that he cannot reach, or a link that waits)
     local best, bestAt = nil, math.huge
     eachFoe(player, d, function(foe)
         local far = dist(d.client, foe:getPos())
-        if far < bestAt and not against(player, d, info, foe) then
+        if far < bestAt and not against(player, d, info, foe) and not waits(info, foe) then
             best, bestAt = foe, far
         end
     end)
@@ -678,12 +710,6 @@ local function noWay(player, d, mob, helps)
         note(player, d, mob, 'stands by', NO_WAY)
         say(player, 'No way to %s, it waits as near as it gets.', name)
     end
-end
-
--- is it the Tank of Gambits' Party roles? (1, or 16 and the roles as bits. The job alone does not count, as xi.bots.campTank)
-local function isTank(player)
-    local role = player:getCharVar('SQUAD_PROLE_ME')
-    return role == 1 or (role > 16 and role <= 47 and role % 2 == 1)
 end
 
 local function bound(mob)
