@@ -25,8 +25,9 @@ Upstream v0.5.9 (`57ab0fd2c7`) merged. Both sides changed `bots.lua`, `bots_live
 - Rule Sets 15-19: `squad_rulesets_data.lua` is untouched, and the merged rule check finds no problem in any of the 29 sets.
 - Upstream dropped the monster, NPC, instance, pet, blue magic and weather tables (`tools/migrations/092_drop_unused_tables.py`, run at the
   first server start). Nothing of ours read them.
-- `addons/trackid/data` regenerated: no monster id moved. Odqan's two spots are one lottery now, and Misareaux Coast, Full Moon Fountain,
-  Sacrificial Chamber, Gustav Tunnel and Nyzul Isle have a few new entries or levels. `bots_nm_data.lua` still matches.
+- `addons/trackid/data` regenerated: no monster id moved. Misareaux Coast, Full Moon Fountain, Sacrificial Chamber, Gustav Tunnel and
+  Nyzul Isle have a few new entries or levels. Odqan's two spots share one timer now and it comes only in fog: `tools/gen_nmdata.py`
+  took such a spot for a lottery and did not know fog; both are fixed. `bots_nm_data.lua` still matches.
 - Upstream deleted `sql/lsb_mascot.sql` and `sql/safe_outposts.sql`. The launcher leaves such files on the PC, and the auto-save would bring
   them back here, so they were moved to the backup folder.
 

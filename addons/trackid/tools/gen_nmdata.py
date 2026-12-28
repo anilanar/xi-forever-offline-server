@@ -134,6 +134,7 @@ def zone_nms(zone_id, files, listed, rates, script):
             "level": s.get("level") or [0],
             "respawn": respawn_of(t),
             "nm": "notorious" in (t.get("type") or []),
+            "fog": "fog" in (((t.get("attributes") or {}).get("spawn") or {}).get("type") or []),
         }
         by_script.setdefault(str(s.get("script") or name), []).append(mob_id)
     spot = {}
@@ -173,6 +174,8 @@ def zone_nms(zone_id, files, listed, rates, script):
         members, how, timer = spot.get(mob_id) or {}, [], None
         if len(members) > 1:
             one["spot"] = min(members)
+        # Spots of one monster alone, with no chance named, hold no placeholder: it comes back by its own timer, at one of them.
+        if len(members) > 1 and any(m.get("chance") or i in mobs and mobs[i]["name"] != name for i, m in members.items()):
             own = members[mob_id].get("chance") or 0
             one["ph"] = [i for i, m in members.items() if i != mob_id and not m.get("chance")]
             if own:
@@ -210,6 +213,8 @@ def zone_nms(zone_id, files, listed, rates, script):
             how.append("Only from %d:00 to %d:00, game time." % tuple(nm["hours"]))
         if "in its weather" in (nm.get("cond") or []):
             how.append("Only in its weather.")
+        if mob_id in mobs and mobs[mob_id]["fog"]:
+            how.append("Only in fog.")
         one["how"] = " ".join(how) or "Not known how it comes."
         if one["ph"]:
             one["group"] = 1
