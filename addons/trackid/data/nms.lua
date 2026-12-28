@@ -2274,9 +2274,8 @@ return {
     { "Jabbos", 139, 139, 4, { 119, 124, 129 }, {}, "Only inside a battlefield." },
   },
   [25] = { -- misareaux_coast
+    { "Odqan", 49, 51, 1, { 121, 142 }, {}, "One of those on this spot, at random after each kill." },
     { "Upyri", 45, 45, 2, { 194 }, {}, "Comes back 21 to 24 hours after its death." },
-    { "Odqan", 49, 51, 2, { 121 }, {}, "Comes back 2 to 5 hours after its death." },
-    { "Odqan", 49, 51, 2, { 142 }, {}, "Comes back 2 to 5 hours after its death." },
     { "Ziphius", 55, 55, 3, { 284 }, {}, "Trade a slice of moat carp to one of the six traps on the shore (out from 22:00 to 03:59)." },
     { "Gration", 85, 85, 3, { 283 }, {}, "Trade hickory shield and picaroons shield to its ???." },
     { "Bloody Coffin", 50, 52, 4, { 280 }, {}, "Only during the quest The Call of the Sea." },
