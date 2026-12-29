@@ -3068,22 +3068,18 @@ end
 -- alliance rows), num R.ALLIANCE_NUM, id 'alliance.WAR', alliance = true. nil when the file has none (an older file).
 R.DEFAULTS_MODULE = 'modules/custom/lua/squad_default_sets'
 R.DEFAULTS_FORMAT = 'xifo-default-sets'
--- (2026-12-12, world bots) sets for bots whose party has no real player (a bot leads it, or it hunts alone): same format
--- as squad_default_sets.lua; a job missing there falls back to the Stock set. Bots in a player's party are not affected.
-R.WORLD_MODULE = 'modules/custom/lua/bots_world_sets'
 local lastStockProblems = ''
-function R.stockSet(jobId, kind, module)
+function R.stockSet(jobId, kind)
     local job = type(jobId) == 'number' and R.jobName(jobId) or jobId
     if R.JOB_IDS[job] == nil then
         return nil
     end
 
-    module = module or R.DEFAULTS_MODULE
-    package.loaded[module] = nil
-    local ok, data = pcall(require, module)
-    package.loaded[module] = nil
+    package.loaded[R.DEFAULTS_MODULE] = nil
+    local ok, data = pcall(require, R.DEFAULTS_MODULE)
+    package.loaded[R.DEFAULTS_MODULE] = nil
     if not ok or type(data) ~= 'table' or data.format ~= R.DEFAULTS_FORMAT or type(data.sets) ~= 'table' then
-        local text = module .. '.lua could not be read: ' .. tostring(ok and 'not a default-sets file' or data)
+        local text = 'squad_default_sets.lua could not be read: ' .. tostring(ok and 'not a default-sets file' or data)
         if text ~= lastStockProblems then
             print('[squad] Rule Sets: ' .. text)
             lastStockProblems = text
@@ -3140,15 +3136,7 @@ end
 -- only fights, and the built-in lists are still not used.
 -- (alliances) kind 'alliance': the Stock Alliance set, else the Stock set when the file has none
 function R.stockFor(m, kind)
-    local stock = nil
-    local okBot, isBot = pcall(function()
-        return m.owner ~= nil and type(rawget(_G, 'BotIsBot')) == 'function' and BotIsBot(m.owner:getID()) == true
-    end)
-    if okBot and isBot and kind ~= 'alliance' then
-        stock = R.stockSet(m.job, nil, R.WORLD_MODULE)
-    end
-
-    stock = stock or (kind == 'alliance' and R.stockSet(m.job, 'alliance')) or R.stockSet(m.job)
+    local stock = kind == 'alliance' and R.stockSet(m.job, 'alliance') or R.stockSet(m.job)
     if stock == nil then
         return nil, 0
     end
