@@ -190,6 +190,19 @@ Squad camp: pull exact monsters by id (2026-12-27, coordinator issue 506)
      `!squad camp want any` clears that.
 - Tests: `tests/test_squad_camp_ids.lua`, `tests/test_trackid_pull.lua`, and `test_menu_pull_ids.lua` in the backup folder.
 
+Squad Watch: what the party does and what is done to it (2026-12-29, coordinator issue 620)
+- `late/zz_squad_actions.lua` (new): writes `log/moves_<name>.json` for the page's battle effects, status icons and puller. In it: the
+  last 40 spells, weapon skills, abilities, monster moves and skillchains with whom they reached (message number and amount), the
+  effects of you, the mates and the monsters on you, who of you rests, whom each monster attacks (coordinator
+  issue 626), and whether the squad camp's puller is home, out or on the way back.
+  At most once a second and only when something changed. Real players only, no bots.
+- It puts listeners on the party members and the monsters they fight, and wraps `xi.player.onGameIn` and
+  `xi.combat.skillchain.calculateSkillchainDamage`, whose damage it passes on as it is. Every part of it runs guarded: an error is one
+  line a minute in the log. It reads the squad camp through `xi.squad.campInfo` and the local vars `SQUAD_ID` and `SQUAD_PULL_PHASE`:
+  look at these after a server update. `beats` and `ms` in the file say what it has cost since the server started.
+- Read by the Squad Watch page on this PC, which works without it too. Delete the file (and restart) to undo.
+- Test: `tests/test_squad_actions.lua` (with `cost` behind the folder: how long a second of a big fight takes).
+
 Squad Watch: every monster on the party (2026-12-27, coordinator issue 520)
 - `late/zz_party_foes.lua` (new): while a monster fights you, a mate or a pet of yours, or one of you fights it, `log/foes_<name>.json`
   gets all of them once a second, with id, name, level, health and how many of you fight it. The released files name a monster only
