@@ -28,6 +28,7 @@
 #include "battlefield.h"
 #include "campaign_system.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "conquest_system.h"
 #include "data/datasets/weather/dataset.h"
 #include "data/datasets/zones/mobs/dataset.h"
@@ -294,6 +295,48 @@ namespace
 detail::LazyLoadState lazyLoad;
 
 std::map<xi::WeatherPool, xi::weather::WeatherSchedule> weatherSchedules;
+
+// XI: Forever Offline (2026-12-27, Meli): the setting a zone's expansion is switched on with, nullptr for a zone of the
+// base game, Zilart, Chains of Promathia or Treasures of Aht Urhgan. With the setting at 0 the zone is not loaded when
+// the server starts (its monsters cost CPU and memory for nobody); it is loaded when somebody enters it after all.
+auto expansionSetting(const xi::ZoneId zoneId) -> const char*
+{
+    const auto id      = static_cast<uint16>(zoneId);
+    const auto between = [&](const uint16 first, const uint16 last)
+    {
+        return id >= first && id <= last;
+    };
+    const auto anyOf = [&](const std::initializer_list<uint16> ids)
+    {
+        return std::ranges::contains(ids, id);
+    };
+
+    // The [S] areas, Everbloom Hollow, Ruhotz Silvermines, Ghoyu's Reverie, Walk of Echoes
+    if (between(80, 99) || between(136, 138) || anyOf({ 129, 155, 156, 164, 171, 175, 182 }))
+    {
+        return "main.ENABLE_WOTG";
+    }
+
+    // Abyssea, Legion, Provenance
+    if (between(215, 218) || between(253, 255) || anyOf({ 15, 45, 132, 183, 222, 287 }))
+    {
+        return "main.ENABLE_ABYSSEA";
+    }
+
+    // Adoulin and Ra'Kaznar
+    if (between(256, 278) || between(280, 285) || anyOf({ 133, 189 }))
+    {
+        return "main.ENABLE_SOA";
+    }
+
+    // Escha, Reisenjima, Dynamis Divergence, the later Walks of Echoes, Throne Room [V], Gwora
+    if (between(288, 299) || anyOf({ 229, 279 }))
+    {
+        return "main.ENABLE_ROV";
+    }
+
+    return nullptr;
+}
 
 } // namespace
 
@@ -757,6 +800,8 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
 
     ShowInfo(fmt::format("Loading {} zones", zonesIdsToLoad.size()));
 
+    lazyLoad.loading.insert(zonesIdsToLoad.begin(), zonesIdsToLoad.end());
+
     for (auto zoneId : zonesIdsToLoad)
     {
         g_PZoneList[zoneId] = CreateZone(scheduler, config, zoneId);
@@ -866,6 +911,22 @@ auto LoadZones(Scheduler& scheduler, MapConfig config, const std::vector<xi::Zon
     for (auto zoneId : zonesIdsToLoad)
     {
         g_PZoneList[zoneId]->createZoneTimers();
+        lazyLoad.loading.erase(zoneId);
+    }
+
+    // XI: Forever Offline: a switched off expansion's zone entered later. The others got these when the server started.
+    if (lazyLoad.switchedOff && !weatherSchedules.empty())
+    {
+        for (const auto zoneId : zonesIdsToLoad)
+        {
+            auto* PZone = g_PZoneList[zoneId];
+            if (const auto schedule = weatherSchedules.find(PZone->weatherPool()); schedule != weatherSchedules.end())
+            {
+                PZone->StartWeather(schedule->second);
+            }
+
+            PZone->TOTDChange(vanadiel_time::get_totd());
+        }
     }
 }
 
@@ -890,7 +951,31 @@ auto LoadZoneList(Scheduler& scheduler, MapConfig config) -> Task<void>
         std::exit(1);
     }
 
-    co_await LoadZones(scheduler, config, zoneIds);
+    // XI: Forever Offline: the zones of switched off expansions wait until somebody enters them (expansionSetting)
+    std::vector<xi::ZoneId> now;
+    for (const auto zoneId : zoneIds)
+    {
+        const auto* setting = expansionSetting(zoneId);
+        if (setting == nullptr || settings::get<bool>(setting))
+        {
+            now.emplace_back(zoneId);
+        }
+    }
+
+    if (now.empty() || config.rebuildNavmeshes)
+    {
+        now = zoneIds;
+    }
+
+    if (now.size() < zoneIds.size())
+    {
+        ShowInfoFmt("{} zones of switched off expansions are left out until somebody enters them", zoneIds.size() - now.size());
+        lazyLoad.enabled      = true;
+        lazyLoad.switchedOff  = true;
+        lazyLoad.managedZones = std::set(zoneIds.begin(), zoneIds.end());
+    }
+
+    co_await LoadZones(scheduler, config, now);
     luautils::InitInteractionGlobal();
 }
 
@@ -978,6 +1063,12 @@ auto GetManagedZones() -> std::vector<std::pair<xi::ZoneId, std::string>>
 // for requesting the zone is loaded if it isn't ready.
 auto IsZoneReady(Scheduler& scheduler, MapConfig config, xi::ZoneId zoneId) -> Task<bool>
 {
+    // XI: Forever Offline: still loading (somebody else got here first): ask again
+    if (lazyLoad.switchedOff && lazyLoad.loading.contains(zoneId))
+    {
+        co_return false;
+    }
+
     // Zone already loaded, or lazy loading disabled (all zones loaded at startup)
     if (GetZone(zoneId) || !lazyLoad.enabled)
     {

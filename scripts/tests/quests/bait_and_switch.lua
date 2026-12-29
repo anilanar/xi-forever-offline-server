@@ -41,7 +41,7 @@ describe('Quest: Bait and Switch', function()
 
     before_each(function()
         player = xi.test.world:spawnPlayer({ zone = xi.zone.METALWORKS, level = 75 })
-        player:setFame(xi.fameArea.BASTOK, 125)
+        player:setFame(xi.fameArea.BASTOK, xi.data.fame.rankPoints[3])
 
         -- Keep the expansion intro cutscenes from playing on zone-in.
         player:addMission(xi.mission.log_id.ASA, xi.mission.id.asa.BURGEONING_DREAD)
@@ -94,8 +94,15 @@ describe('Quest: Bait and Switch', function()
     end
 
     it('is not offered below Bastok fame 3', function()
-        player:setFame(xi.fameArea.BASTOK, 124)
+        player:setFame(xi.fameArea.BASTOK, xi.data.fame.rankPoints[3] - 1)
         player.entities:gotoAndTrigger('Salim', { eventId = 400, finishOption = 0 })
+    end)
+
+    it('offers the quest at maximum Bastok fame on the first interaction', function()
+        player:setFame(xi.fameArea.BASTOK, 2500)
+        assert(player:getFameLevel(xi.fameArea.BASTOK) == 9)
+        player.entities:gotoAndTrigger('Salim', { eventId = 899, finishOption = 0 })
+        assert(player:getQuestStatus(questLog, questId) == xi.questStatus.QUEST_ACCEPTED)
     end)
 
     it('gives Salim his default line between the request and the tool', function()

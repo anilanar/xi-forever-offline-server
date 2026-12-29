@@ -979,7 +979,7 @@ function LS.tick(players)
 
                 if not said and #members > 0 and xi.crowds and xi.crowds.sayLine then
                     local b = pick(members)
-                    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+                    local JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
                     local ok, line = pcall(xi.crowds.sayLine, { name = b:getName(), job = JOBS[b:getMainJob()] or 'WAR', lvl = b:getMainLvl() }, b:getZoneID())
                     if ok and type(line) == 'string' and line ~= '' and not (b:getMainLvl() < 70 and (line:lower():find('meri') or line:find('75'))) then
                         -- (bots wear their pearl as linkshell 2, and kind 5 is linkshell 1: every line they said in

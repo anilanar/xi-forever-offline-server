@@ -192,34 +192,41 @@ local function whatMenu(player, target)
     }
 end
 
-local function whoMenu(player, page)
-    local list = mates(player)
-    local perPage = 5
+local function whoMenu(list, page)
+    -- CHAT_STD carries 150 bytes including the quotes around each choice.
+    -- Keep the roster stable between pages. The client echoes the label, not the card id.
+    local perPage = 4
+    local pages = math.max(1, math.ceil(#list / perPage))
     local options = {}
     if page == 1 then
-        table.insert(options, { 'Your own wyvern', function(p)
+        table.insert(options, { 'My wyvern', function(p)
             sendLater(p, whatMenu(p, 0))
+        end })
+    else
+        table.insert(options, { 'Back', function(p)
+            sendLater(p, whoMenu(list, page - 1))
         end })
     end
 
     local first = (page - 1) * perPage + 1
     for i = first, math.min(#list, first + perPage - 1) do
         local mate = list[i]
-        table.insert(options, { mate.name .. "'s wyvern", function(p)
+        local name = string.gsub(mate.name, '[%c"]', '?')
+        table.insert(options, { string.format('%d. %.15s', i, name), function(p)
             sendLater(p, whatMenu(p, mate.id))
         end })
     end
 
-    if #list >= first + perPage then
-        table.insert(options, { 'More of your squad...', function(p)
-            sendLater(p, whoMenu(p, page + 1))
+    if page < pages then
+        table.insert(options, { 'Next', function(p)
+            sendLater(p, whoMenu(list, page + 1))
         end })
     end
 
-    table.insert(options, { 'Your wyvern colours', function(p)
+    table.insert(options, { 'Colours', function(p)
         W.tell(p)
     end })
-    return { title = 'Fouvia: which wyvern?', options = options }
+    return { title = string.format('Which wyvern? (%d/%d)', page, pages), options = options }
 end
 
 -----------------------------------
@@ -246,7 +253,7 @@ m:addOverride('xi.zones.Norg.npcs.Fouvia.onTrigger', function(player, npc)
         return
     end
 
-    player:customMenu(whoMenu(player, 1))
+    player:customMenu(whoMenu(mates(player), 1))
 end)
 
 m:addOverride('xi.zones.Norg.npcs.Fouvia.onEventFinish', function(player, csid, option, npc)

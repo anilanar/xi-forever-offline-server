@@ -193,6 +193,31 @@ crab.vars.ALLY_SLEPT, crab.effects[xi.effect.SLEEP_I] = nil, nil
 check(fights(oriel) == orc, 'it wakes: no jump back')
 engage(me, crab)
 check(fights(oriel) == crab, 'I engage one: mine, at once')
+
+-- A PLD assigned Tank finishes the pull. No-one has engaged a new foe.
+-- The nearer Soldier Crawler is asleep, without an alliance duty mark.
+do
+    fresh()
+    local down = monster('Fallen', 2)
+    local asleep = monster('Soldier_Crawler', 4)
+    local awake = monster('Soldier_Crawler', 8)
+    down.alive = false
+    engage(oriel, down)
+    asleep.target, awake.target = me, me
+    onParty, hate[me] = { asleep, awake }, { asleep, awake }
+    oriel.vars.SQUAD_ROLE = 1
+    local prior = me.hasClaim
+    me.hasClaim = function(_, other) return other == awake end
+    asleep.effects[xi.effect.SLEEP_I] = true
+    check(fights(oriel) == awake, 'PLD after kill selects the awake claimed crawler before the owner draws')
+    engage(oriel, asleep)
+    states[oriel:getID()].pick = nil
+    check(fights(oriel) == awake, 'PLD leaves a sleeping crawler already selected')
+    attack(asleep, { oriel })
+    check(fights(oriel) == asleep, 'explicit attack order retains its named crawler')
+    me.hasClaim, oriel.vars.SQUAD_ROLE = prior, 0
+    fresh()
+end
 crab.target, orc.target = nil, nil
 
 -----------------------------------
@@ -466,6 +491,11 @@ xi.alliance.calls.RAISE_WAIT = { default = 3 }
 check(xi.bots.raiseWait(oriel, me) == 180, 'no row: 3 minutes for a Raise, also when nobody near can cast one')
 A.setCall(me, { oriel }, 'raisewait', 10)
 check(xi.bots.raiseWait(oriel, me) == 600 and xi.bots.raiseWait(mira, me) == 180, 'Wait for Raise 10 for Oriel: ten minutes')
+-- (2026-12-20, the owner) "Don't wait": 0 minutes stays 0, not the default
+A.setCall(me, { oriel }, 'raisewait', 0)
+check(xi.bots.raiseWait(oriel, me) == 0, 'Wait for Raise 0 for Oriel: no wait (kept as 0, not the default)')
+check(src:find('local wait = leader and (xi.bots.raiseWait(bot, leader) or (', 1, true) ~= nil, '(the dead branch takes it with "or": a 0 stands)')
+A.setCall(me, { oriel }, 'raisewait', 10)
 local coming = false
 SquadRaiseComing = function(member) return member == oriel and coming end
 check(not xi.bots.raiseNear(oriel, me, false), 'no Raise in sight: its time runs')

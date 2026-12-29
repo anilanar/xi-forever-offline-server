@@ -56,6 +56,12 @@ local function entity(id, isBot)
                 it.worn, self.worn[slot] = slot, item
                 if slot <= 2 then self.tp = 0 end
                 if slot == 0 and TWO_HANDED[item] and self.worn[1] then self:unequipItem(1) end
+                -- Native EquipArmor removes a conflicting hat or cloak only on success.
+                if slot == 5 and (item == 15100 or item == 15201) then
+                    self:unequipItem(4)
+                elseif slot == 4 and (self.worn[5] == 15100 or self.worn[5] == 15201) then
+                    self:unequipItem(5)
+                end
                 return
             end
         end
@@ -328,6 +334,40 @@ S.rules(bot, { idle = 'Cloak' }); S.tick(bot)
 check('at its own level the cloak goes on and the hat comes off', bot.worn[5] == 15201 and bot.worn[4] == nil)
 S.rules(bot, nil); S.tick(bot)
 bot.canEquipItem, bot.getJobLevel = hadCan, nil
+print('== missing or refused covering pieces')
+do
+    local body = entity(16000831, true)
+    local base = { [0] = 16500, [1] = 12300, [4] = 12432 }
+    for slot, item in pairs(base) do
+        body:add(item)
+        body:equipItem(item, 0, slot)
+    end
+
+    local function kept()
+        return body.worn[0] == 16500 and body.worn[1] == 12300 and body.worn[4] == 12432 and body.worn[5] == nil
+    end
+
+    body.tp = 1200
+    local target = S.overlay({ [0] = 16500, [1] = 12300, [4] = 12432 }, { [0] = 17001, [5] = 15201 })
+    check('the two-handed weapon and cloak cover the underlying slots', not target[1] and not target[4])
+    check('missing set pieces leave the shield and hat alone', S.put(body, me, base, target) == 0 and kept() and body.tp == 1200)
+    S.put(body, me, base, base)
+    body:add(17001)
+    body:add(15201)
+    local equip = body.equipItem
+    body.equipItem = function(self, id, loc, slot)
+        if id ~= 17001 and id ~= 15201 then
+            equip(self, id, loc, slot)
+        end
+    end
+    check('a native refusal leaves covered slots equipped', S.put(body, me, base, target) == 0 and kept())
+    body.equipItem = equip
+    S.put(body, me, base, target)
+    check('equipping both replacements removes the conflicts', body.worn[0] == 17001 and body.worn[5] == 15201 and not body.worn[1] and not body.worn[4])
+    S.put(body, me, base, base)
+    check('the original outfit returns', kept())
+end
+
 GetSquadItemInfo, squadSubConflict = nil, nil
 print('== a set for the start of a cast only (2026-12-15, the owner: Fast Cast > switch > Cure Potency)')
 local LISTEN = {}
@@ -401,6 +441,44 @@ check('its job changed: the sets of the job before are not its own', S.before(bo
 bot.job = 3
 S.forget(bot.id)
 check('forgotten: nothing left', S.before(bot, 'ma', 3, 1) == false and not S.acting(bot))
+
+print('== saved hand positions')
+do
+    package.loaded['modules/module_utils'] = true
+    for _, name in ipairs({ 'bots_gear', 'bots_inventory', 'bots_craft', 'bots_party', 'bots_live' }) do
+        package.loaded[string.format('modules/custom/lua/%s', name)] = {}
+    end
+    dofile('modules/custom/lua/squad_recruit_kit.lua')
+    local main, sub = 16448, 16480
+    local saved = { [0] = main, [1] = sub }
+    local body = entity(16000832, true)
+    CARD[body.id] = { 31, 5 }
+    mate.mjob, mate.equip, body.job = 6, { [6] = saved }, 6
+    body:add(main, 8)
+    body:add(sub, 10)
+    body:equipItem(sub, 10, 0)
+    body:equipItem(main, 8, 1)
+    S.rules(body, { idle = 'NoWeapons' })
+    SETS['6:noweapons'] = { [4] = 12432 }
+    body:add(12432)
+    body.engaged = true
+    body.tp = 1200
+    S.apply(body)
+    check('an engaged body keeps its pair and TP', body.worn[0] == sub and body.worn[1] == main and body.tp == 1200)
+    body.engaged = false
+    local equip = body.equipItem
+    body.equipItem = function(self, id, loc, slot)
+        if id ~= sub or slot ~= 1 then
+            equip(self, id, loc, slot)
+        end
+    end
+    S.tick(body)
+    check('refusal rolls the pair back and unrelated slots still apply', body.worn[0] == sub and body.worn[1] == main and body.worn[4] == 12432)
+    body.equipItem = equip
+    check('idle restores both saved hands in one pass', S.apply(body) == 2 and body.worn[0] == main and body.worn[1] == sub)
+    check('rechecking is stable and uses only the two original copies', S.apply(body) == 0 and body:getItemCount(main) == 1 and body:getItemCount(sub) == 1)
+    check('the saved card stays unchanged', saved[0] == main and saved[1] == sub and saved[4] == nil)
+end
 
 os.time = realTime
 print(string.format('test_v2_gearswap: %d passed, %d failed', passed, failed))

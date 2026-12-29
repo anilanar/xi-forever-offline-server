@@ -480,6 +480,21 @@ function M.target(bot)
     return into
 end
 
+-- A lone bot hunts under its own ID. A party White Mage stays back.
+local function soloWhiteMage(bot, leader)
+    if
+        bot:getID() ~= leader:getID() or
+        bot:getMainJob() ~= xi.job.WHM or
+        type(BotIsBot) ~= 'function' or not BotIsBot(bot:getID()) or
+        bot:getPartySize() > 1
+    then
+        return false
+    end
+
+    local v2 = rawget(xi, 'v2')
+    return not (v2 and v2.member and v2.member.heldBy and v2.member.heldBy(bot))
+end
+
 -- the player's squad settings for this bot that the rule build reads: a change puts the rules in again
 function M.settingsKey(leader, bot)
     local id = M.memberId(bot, leader)
@@ -501,6 +516,10 @@ function M.settingsKey(leader, bot)
     -- rules go in again when one starts or ends
     for _, key in ipairs(type(xi.squad.settingNow) == 'function' and { 'pos', 'range', 'autoattack' } or {}) do
         parts[#parts + 1] = tostring(xi.squad.settingNow(leader, bot, key) or '-')
+    end
+
+    if soloWhiteMage(bot, leader) then
+        parts[#parts + 1] = 'solo'
     end
 
     return table.concat(parts, ':')
@@ -582,7 +601,21 @@ function M.autoAttack(member, leader, tuned)
 
     local value = M.attackValue(member, leader)
     if value ~= nil then
-        BotAutoAttack(member:getID(), M.attackMode(value, member:getMainJob(), M.shootsByRule(member)).mode == 'melee')
+        local shoots = M.shootsByRule(member)
+        local melee = M.attackMode(value, member:getMainJob(), shoots).mode == 'melee'
+        if
+            value == 0 and not shoots and soloWhiteMage(member, leader) and
+            xi.squad.settingNow(leader, member, 'autoattack') == nil
+        then
+            -- Only the default Stock set. Keep explicit orders and custom sets intact.
+            local ok, rules = pcall(require, 'modules/custom/lua/squad_rulesets')
+            if ok and type(rules) == 'table' and type(rules.choice) == 'function' then
+                local pick = rules.choice(leader, member, M.memberId(member, leader), member:getMainJob())
+                melee = pick.kind == 'stock' and pick.num == 0 and not pick.plan
+            end
+        end
+
+        BotAutoAttack(member:getID(), melee)
         return
     end
 

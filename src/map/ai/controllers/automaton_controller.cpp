@@ -488,6 +488,14 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         }
     }
 
+    // A distant or unavailable ally must not displace a reachable cure target.
+    const auto canHeal = [&](CBattleEntity* PMember)
+    {
+        return PMember && PMember->isAlive() &&
+               PMember->loc.zone == PAutomaton->loc.zone && PMember->PBattlefield == PAutomaton->PBattlefield &&
+               PMember->GetHPP() <= threshold && distance(PAutomaton->loc.p, PMember->loc.p) < 20.0f;
+    };
+
     // Prioritize hate
     if (haveHate)
     {
@@ -495,14 +503,14 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         { // Automaton only heals itself when <= 50%
             PCastTarget = PAutomaton;
         }
-        else if (PAutomaton->PMaster->GetHPP() <= threshold && distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+        else if (canHeal(PAutomaton->PMaster))
         {
             PCastTarget = PAutomaton->PMaster;
         }
     }
     else
     {
-        if (PAutomaton->PMaster->GetHPP() <= threshold)
+        if (canHeal(PAutomaton->PMaster))
         {
             PCastTarget = PAutomaton->PMaster;
         }
@@ -520,11 +528,10 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
             uint16 highestEnmity = 0;
             partyOwner(PAutomaton->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
             {
-                if (PMember->id != PAutomaton->PMaster->id)
+                if (PMember != PAutomaton->PMaster && canHeal(PMember))
                 {
                     auto enmity_obj = enmityList->find(PMember->id);
-                    if (enmity_obj != enmityList->end() && highestEnmity < enmity_obj->second.CE + enmity_obj->second.VE && PMember->GetHPP() <= threshold &&
-                        distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+                    if (enmity_obj != enmityList->end() && highestEnmity < enmity_obj->second.CE + enmity_obj->second.VE)
                     {
                         highestEnmity = enmity_obj->second.CE + enmity_obj->second.VE;
                         PCastTarget   = PMember;
@@ -536,12 +543,9 @@ auto CAutomatonController::TryHeal(const CurrentManeuvers& maneuvers) -> bool
         {
             partyOwner(PAutomaton->PMaster)->ForPartyWithTrusts([&](CBattleEntity* PMember)
             {
-                if (PMember->id != PAutomaton->PMaster->id && distance(PAutomaton->loc.p, PAutomaton->PMaster->loc.p) < 20)
+                if (PMember != PAutomaton->PMaster && canHeal(PMember))
                 {
-                    if (PMember->GetHPP() <= threshold)
-                    {
-                        PCastTarget = PMember;
-                    }
+                    PCastTarget = PMember;
                 }
             });
         }

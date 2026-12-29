@@ -156,6 +156,66 @@ check(#said == 2 and said[1]:find('lockedspell|kurayami_ichi', 1, true) and said
 said = {}
 withBody.sheet(owner, { id = 8, mjob = 13 }, 25, 0, 0, {}, ctx)
 check(#said == 2 and said[2] == 'squadsheet:lockedlater|0', 'the Classic response is unchanged')
+do
+    -- New jobs wait for town on some worlds. An active body still plays its old jobs.
+    package.loaded['modules/custom/lua/core_spell_data'].SPELL.ASPIR = { id = 247, lv = { [4] = 25 } }
+    local card = { id = 7, mjob = 13, lvl = 25 }
+    local job, level, sub, subLevel, zone = 5, 31, 4, 15, 100
+    function owner:getZoneID()
+        return 100
+    end
+
+    function body:getZoneID()
+        return zone
+    end
+
+    function body:getMainJob()
+        return job
+    end
+
+    function body:getMainLvl()
+        return level
+    end
+
+    function body:getSubJob()
+        return sub
+    end
+
+    function body:getSubLvl()
+        return subLevel
+    end
+
+    local shared = { [60024] = true }
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|1|gravity',
+        'RDM31/BLM15 has personal Gravity, automatic Fire, shared Dia II and future Aspir')
+    said = {}
+    withBody(owner, { card }, shared, ctx)
+    check(said[1]:find('Nothing is locked', 1, true) and said[2] and said[2]:find('1 more', 1, true),
+        'the locked command also follows the active jobs')
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, { [60024] = true, [60216] = true }, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|0|', 'a newly shared spell leaves the personal count')
+    job, level, sub, subLevel = 13, 18, 0, 0
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|1|0|0|', 'at synced NIN18 the scroll is for later')
+    level = 19
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 2 and said[1]:find('lockedspell|kurayami_ichi|19|', 1, true), 'at NIN19 the scroll is missing')
+    knows[347] = true
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 1 and said[1] == 'squadsheet:lockedlater|0|0|1|kurayami_ichi', 'a personally learned spell stays personal')
+    zone = 101
+    said = {}
+    withBody.sheet(owner, card, 25, 0, 0, shared, ctx)
+    check(#said == 2 and said[2] == 'squadsheet:lockedlater|0', 'a body in another zone uses the same fallback as an absent mate')
+    check(card.mjob == 13 and card.lvl == 25 and shared[60216] == nil, 'no card or shared unlock is changed')
+    owner.getZoneID, body.getZoneID, body.getMainJob = nil, nil, nil
+end
 local sample = {}
 for i = 1, 4 do
     sample[string.format('SPELL_%d', i)] = { id = i, lv = { [5] = 20 } }

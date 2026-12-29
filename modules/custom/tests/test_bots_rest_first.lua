@@ -207,6 +207,21 @@ end
 
 W = world(100, 95, 100) W.run(2, nil, camp)
 check(sitting(W), 'camp, rest 100: 95 % sits')
+CAMP_REST = false
+W.run(1, nil, camp)
+check(not sitting(W), 'switching camp rest off stands a seated member up before full MP')
+CAMP_REST = true
+local height = 30
+function W.bot:getPos() return { x = 0, y = height, z = 0 } end
+W.run(6, nil, camp)
+check(not sitting(W), 'the same map coordinates on another floor are outside the camp')
+height = 0
+W.run(1, nil, camp)
+check(sitting(W), 'the member rests after reaching the right floor')
+W = world(100, 95, 100)
+function W.bot:getPos() return { x = 0, y = 3.5, z = 0 } end
+W.run(2, nil, camp)
+check(sitting(W), 'a camp on a slope: a member a few yalms higher than the spot sits at once')
 W = world(100, 70, 50) W.run(5, nil, camp)
 check(W.sits == 0, 'camp, rest 50: 70 % stands (the row, not the 75 % of before)')
 W = world(60, 60, 0) W.run(5, nil, camp)

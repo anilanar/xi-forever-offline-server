@@ -445,6 +445,34 @@ do
     check(b:getItemCount(BOLT) == 0, 'the replacement is taken back when the outfit changes')
 end
 
+-- A recruit can bring its own armor into the shared outfit. Replacing
+-- that armor must not leave it undressed if the new issue or equip fails.
+for _, refusedStep in ipairs({ 'issue', 'equip' }) do
+    local b = character(22000310, 'Original', { [INV] = 1, [W1] = 4 })
+    local replacement = BODYP + 1
+    b:put(W1, BODYP)
+    b:equipItem(BODYP, W1, 5)
+    K.outfit(b, mate, true, nil, { [5] = BODYP })
+    check(b:getCharVar('[RG]' .. BODYP) == 3, 'the recruit owns the original armor')
+    local add, equip = b.addItem, b.equipItem
+    if refusedStep == 'issue' then
+        b.addItem = function() return false end
+    else
+        b.equipItem = function() end
+    end
+
+    K.outfit(b, mate, true, nil, { [5] = replacement })
+    check(b:getEquipID(5) == BODYP and b:getCharVar('[RG]' .. BODYP) == 3,
+          'refused ' .. refusedStep .. ' leaves the original armor in use')
+    b.addItem, b.equipItem = add, equip
+    K.outfit(b, mate, false, nil, { [5] = replacement })
+    check(b:getEquipID(5) == replacement and b:getItemCount(replacement) == 1 and b:getCharVar('[RG]' .. BODYP) == 0,
+          'retry equips a single replacement and retires the old outfit mark')
+    K.strip(b)
+    check(b:getItemCount(BODYP) == 1 and b:getItemCount(replacement) == 0 and b:getCharVar('[RO]' .. BODYP) == 1,
+          'release reclaims exactly the issued replacement')
+end
+
 -- A refused issue must not tag a piece the bot gets for itself later.
 for k, result in ipairs({ false, true }) do
     local b = character(22000100 + k, 'Owned', { [INV] = 10, [W1] = 10 })

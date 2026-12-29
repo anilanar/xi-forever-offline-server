@@ -82,6 +82,9 @@ local function world(setting, level, lists)
         npc.getLocalVar = function(_, k) return npc.vars[k] or 0 end
         npc.setLocalVar = function(_, k, v) npc.vars[k] = v end
         npc.getZoneID = function() return 143 end
+        npc.getID = function() return 100 end
+        npc.getPos = function() return { x = def.x, y = def.y, z = def.z } end
+        npc.clearTimerQueue = function() npc.timers = {} end
         for _, f in ipairs({ 'setModelId', 'setAnimationSub', 'setStatus', 'entityAnimationPacket', 'timer', 'setUntargetable' }) do
             npc[f] = function() end
         end
@@ -317,6 +320,122 @@ do
     local stranger = person(9, 12)
     npc.def.onTrigger(stranger, npc)
     check(#stranger.temps == 0 and npc.vars.OPENED ~= 1, 'off: another party gets nothing and the casket stays shut')
+end
+
+-- Let the real bot controller open the dynamic casket and pay the rewards.
+for _, setting in ipairs({ 0, 1 }) do
+    local p, commands, casket = world(setting, 12)
+    local clock = 100
+    GetSystemTime = function() return clock end
+    BotIsBot = function(id) return id == p:getID() end
+    BotStop = function() end
+    BotHeal = function() return true end
+    GetItemFlagsByID = function() return 0 end
+    xi.itemFlag = { RARE = 1, EXCLUSIVE = 2 }
+    p.getName = function() return 'Testbot' end
+    p.getNotorietyList = function() return {} end
+    p.getHP = function() return 100 end
+    p.getFreeSlotsCount = function() return 5 end
+    p.checkDistance = function() return 1 end
+    p.lookAt = function() end
+    p.isEngaged = function() return false end
+    p.isDead = p.isEngaged
+    p.hasPreventActionEffect = p.isEngaged
+    p.addTempItem = npcUtil.giveTempItem
+    p.addItem = function(_, item)
+        p.treasure[#p.treasure + 1] = item
+        return true
+    end
+
+    dofile('modules/custom/lua/bots_caskets.lua')
+    countPick = setting == 0 and 2 or 1
+    commands['extracasket'].onTrigger(p)
+    local npc = casket()
+    local expected = setting == 0 and temps(npc) or items(npc)
+    for _, seconds in ipairs({ 100, 104, 106, 120 }) do
+        clock = seconds
+        xi.bots.caskets.tick(p, {})
+    end
+
+    check(npc.vars.GONE == 1 and p.gil > 0 and p.gil == npc.vars.GIL, 'bot removes the chest and receives gil exactly once')
+    if setting == 0 then
+        check(#p.temps == 3 and #p.treasure == 0 and sum(temps(npc)) == 0, 'bot collects all three temporary slots once')
+        check(p.has[expected[1]] and p.has[expected[2]] and p.has[expected[3]], 'bot receives the rolled temporary items')
+    else
+        check(#p.temps == 0 and #p.treasure == 1 and p.treasure[1] == expected[1], 'bot keeps the everyday reward')
+    end
+
+    p.getAlliance = function() return { p, person(2, 12) } end
+    commands['extracasket'].onTrigger(p)
+    check(not casket().vars['[bots-caskets]SERIAL'], 'a party with a player keeps control of its casket')
+end
+
+-- A monster drops a blue chest for two bots. The nearest bot works on it
+-- while both brains tick. A player can also join between opening and payout.
+for _, mode in ipairs({ 'bots', 'mixed', 'joined' }) do
+    local leader, _, casket, hooks = world(0, 12)
+    local worker, player = person(2, 12), person(3, 12)
+    local party = { leader, worker }
+    if mode == 'mixed' then party[3] = player end
+    local clock = 100
+    GetSystemTime = function() return clock end
+    BotIsBot = function(id) return id == 1 or id == 2 end
+    BotStop = function() end
+    BotHeal = function() return true end
+    GetItemFlagsByID = function() return 0 end
+    xi.itemFlag = { RARE = 1, EXCLUSIVE = 2 }
+    player.getLeaderID = leader.getLeaderID
+    for _, bot in ipairs({ leader, worker }) do
+        bot.getName = function(self) return 'Bot' .. self:getID() end
+        bot.getLeaderID = leader.getLeaderID
+        bot.getAlliance = function() return party end
+        bot.getNotorietyList = function() return {} end
+        bot.getHP = function() return 100 end
+        bot.checkDistance = function(self) return self == worker and 1 or 2 end
+        bot.lookAt = function() end
+        bot.isEngaged = function() return false end
+        bot.isDead, bot.hasPreventActionEffect, bot.hasStatusEffect = bot.isEngaged, bot.isEngaged, bot.isEngaged
+        bot.addTempItem = npcUtil.giveTempItem
+    end
+
+    dofile('modules/custom/lua/bots_caskets.lua')
+    local mob = { getMaster = function() end, getZone = leader.getZone,
+        getPos = leader.getPos, getMainLvl = function() return 30 end }
+    floats, countPick = { 0, 1, 1 }, 2
+    hooks['xi.mob.onMobDeathEx'](mob, leader, true, false)
+    local npc = assert(casket())
+    local loot, gil = temps(npc), npc.vars.GIL
+    check(sum(loot) == 3 and gil > 0 and npc.def.look == 965, mode .. ': monster rolled a blue chest with three temporary items')
+    local function tick(seconds)
+        clock = seconds
+        xi.bots.caskets.tick(leader, {})
+        xi.bots.caskets.tick(worker, {})
+    end
+
+    leader.has[loot[1]], leader.refuse[loot[2]] = true, true
+    tick(100)
+    tick(104)
+    if mode == 'joined' then
+        check(npc.vars.OPENED == 1 and worker.gil == 0, 'the bots opened the chest but have not been paid')
+        party[3] = player
+    end
+
+    tick(106)
+    tick(120)
+    if mode == 'bots' then
+        check(#leader.temps == 1 and leader.temps[1] == loot[3], 'leader takes the one item it can accept')
+        check(#worker.temps == 2 and worker.has[loot[1]] and worker.has[loot[2]], 'second bot gets duplicate and refused items')
+        check(leader.gil == 0 and worker.gil == gil, 'nearest worker gets the rolled gil only once')
+        check(sum(temps(npc)) == 0 and npc.vars.GONE == 1, 'all slots cleared and chest removed')
+    else
+        check(#leader.temps + #worker.temps == 0 and leader.gil + worker.gil == 0, mode .. ': bots take nothing')
+        check(sum(temps(npc)) == 3 and npc.vars.OPENED ~= 1 and npc.vars.GONE ~= 1, mode .. ': chest is available for the player')
+        npc.def.onTrigger(player, npc)
+        npc.def.onTrigger(player, npc)
+        tick(130)
+        check(#player.temps == 3 and player.has[loot[1]] and player.has[loot[2]] and player.has[loot[3]] and player.gil == gil,
+            mode .. ': player collects all three rolled items and gil exactly once')
+    end
 end
 
 print(('%d passed, %d failed'):format(pass, fail))

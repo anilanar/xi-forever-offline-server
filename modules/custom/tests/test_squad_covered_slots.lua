@@ -28,10 +28,10 @@ function squadGearIsRare() return false end
 function SetSquadEquip(id, job, slot, item) SET[slot] = item end
 assert(loadstring(source:sub(a, b - 1), 'squadAutoEquip'))()
 local function item(level, slot, rslot) return { valid = true, level = level, jobs = 0xFFFFFF, slot = slot, rslot = rslot } end
-local function run(items, worn, locks)
+local function run(items, worn, locks, pool)
     ITEMS, UNLOCKS, LOCKS, SET = items, {}, locks or 0, {}
     SQUAD_ITEM_INFO = {}       -- (auto-equip keeps what an item is for the whole run: each case has its own items)
-    for id in pairs(items) do UNLOCKS[id] = true end
+    for id in pairs(items) do if not pool or not pool[id] then UNLOCKS[id] = true end end
     local mate = { id = 1, mjob = 4, equip = { [4] = worn or {} } }
     squadAutoEquip({ getID = function() return 1 end }, mate)
     return mate.equip[4]
@@ -83,6 +83,40 @@ e = run({ [3] = things[3], [4] = things[4] }, { [2] = 4, [3] = 3 }, 2 ^ 3)
 check(e[2] == 4, 'arrows locked and no bow: Ranged stays as it is')
 e = run(things, {})
 check(e[2] == 1 and e[3] == 3, 'nothing locked: the best bow and its arrows, as before')
+
+-- Marksmanship uses two incompatible projectile types. Match charutils::EquipArmor.
+local crossbow, gun = things[5], things[4]
+local bolt, bullet = things[6], weapon(48, AMMO, 26, 1)
+local highBolt, cheapBullet = weapon(48, AMMO, 26, 0), weapon(12, AMMO, 26, 1)
+e = run({ [5] = crossbow, [6] = bolt, [10] = bullet }, {})
+check(e[2] == 5 and e[3] == 6, 'the crossbow keeps the lower ranked bolt over a higher ranked bullet')
+e = run({ [4] = gun, [6] = highBolt, [10] = cheapBullet }, { [2] = 4 }, RANGED)
+check(e[2] == 4 and e[3] == 10, 'a locked gun chooses the bullet over higher ranked bolts')
+e = run({ [5] = crossbow, [10] = bullet }, { [3] = 10 })
+check(e[2] == 5 and not e[3] and SET[3] == 0, 'a crossbow with only the wrong ammo clears the incompatible bullet')
+e = run({ [4] = gun, [6] = bolt }, {})
+check(e[2] == 4 and not e[3], 'a gun with only bolts available leaves Ammo empty')
+e = run({ [7] = things[7], [3] = things[3] }, {})
+check(e[2] == 7 and e[3] == 3, 'bow subtype never restricts its arrows')
+-- Bulk All Gear rows in v0.5.9 lack the subtype. Single-item data still has it.
+do
+    local items = { [4] = gun, [5] = crossbow, [6] = highBolt, [10] = cheapBullet }
+    local pool = {}
+    for id, i in pairs(items) do pool[id] = weapon(i.level, i.slot, i.skill, nil) end
+    local old = squadAllGear
+    SQUAD_GEAR_SCORE = { rate = function(i) return i.level end }
+    function squadAllGear() return true end
+    function squadGearPool() return pool end
+    function squadAutoPoolFits() return true end
+    function squadGearEraFits() return true end
+    e = run(items, {}, 0, pool)
+    check(e[2] == 4 and e[3] == 10, 'All Gear resolves both subtypes when the native pool omits them')
+    e = run(items, { [3] = 6 }, AMMO, pool)
+    check(e[2] == 5 and e[3] == 6, 'All Gear keeps a locked bolt beside the compatible crossbow')
+    e = run(items, { [3] = 10 }, AMMO, pool)
+    check(e[2] == 4 and e[3] == 10, 'All Gear can find a gun for locked bullets')
+    squadAllGear, SQUAD_GEAR_SCORE, squadGearPool, squadAutoPoolFits, squadGearEraFits = old, nil, nil, nil, nil
+end
 -- a Classic mate is a Trust and wears both, as before 2026-12-13
 comesNew = false
 local harp = { [2] = things[2], [8] = weapon(40, RANGED, 41, 0), [9] = weapon(20, RANGED, 41, 0) }
@@ -119,6 +153,25 @@ e = run(shuriken, { [3] = 9 })
 check(e[3] == 9 and SET[3] == nil, 'shuriken worn in Ammo, nothing in Ranged: it stays, no tathlum over it')
 e = run({ [10] = weapon(1, AMMO, 0, 0), [11] = weapon(30, AMMO, 0, 0) }, { [3] = 10 })
 check(e[3] == 11, 'weaker stat ammunition worn: the better one')
+-- (2026-12-28, Discord Yurial) a fishing rod (skill 48) is never chosen, and one worn from before comes off
+do
+    local oldSkill = xi.skill
+    xi.skill = { FISHING = 48 }
+    local rods = { [2] = things[2], [12] = weapon(1, RANGED, 48, 0) }
+    e = run(rods, {})
+    check(e[2] == nil and e[3] == 2, 'a rod and a tathlum given: the tathlum')
+    e = run(rods, { [2] = 12 })
+    check(e[2] == nil and SET[2] == 0 and e[3] == 2, 'a rod worn from before: it comes off and the tathlum goes on')
+    e = run({ [12] = rods[12], [300] = item(30, HANDS, 0) }, { [2] = 12 })
+    check(e[2] == nil and SET[2] == 0 and e[3] == nil, 'a rod worn and nothing else for Ranged or Ammo: it still comes off')
+    e = run(rods, { [2] = 12 }, RANGED)
+    check(e[2] == 12 and SET[2] == nil and e[3] == nil, 'a rod in a locked Ranged stays, no tathlum beside it')
+    e = run({ [1] = things[1], [2] = things[2], [3] = things[3], [12] = rods[12] }, { [2] = 12 })
+    check(e[2] == 1 and e[3] == 3, 'a rod worn and a bow to wear: the bow and its arrows')
+    e = run({ [2] = things[2], [8] = harp[8] }, { [2] = 8 })
+    check(e[2] == 8 and e[3] == nil, 'an instrument in Ranged is no rod: it stays')
+    xi.skill = oldSkill
+end
 -- Use the full module so this check also exercises missing, 0 and 1 launcher values.
 package.preload['modules/module_utils'] = function()
     Module = { new = function(_, name) return setmetatable({ name = name }, { __index = function() return function() end end }) end }

@@ -101,7 +101,10 @@ for id, job in ipairs(JOBS) do
     end
 end
 
-check(R.stockSet(19) == nil and R.stockSet('SCH') == nil, 'no Stock set for a job a squad mate cannot have')
+-- (2026-12-26) Dancer, Scholar, Geomancer and Rune Fencer are optional jobs with Stock sets of their own now; a number
+-- past them and a name that is no job still give none
+check(R.stockSet(19) ~= nil and R.stockSet('SCH') ~= nil and R.stockSet(22) ~= nil, 'the optional jobs have their Stock sets')
+check(R.stockSet(23) == nil and R.stockSet('XYZ') == nil, 'no Stock set for a job a squad mate cannot have')
 do
     -- an older map server (no ecosystem conditions): only the rules it cannot read are left out, never the whole set
     local saved = SquadNotEcoEngine

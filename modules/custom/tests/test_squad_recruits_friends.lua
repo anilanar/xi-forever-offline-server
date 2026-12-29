@@ -278,6 +278,25 @@ for _, on in ipairs({ true, false }) do
     xi.alliance, xi.effect = nil, nil
 end
 
+-- one line for all who are refused for one reason, however many are called
+do
+    local R6, W6 = boot(mySrc, false, 'mine_off8')
+    local me6 = entity(W6, 21, 'Sprinkles')
+    for i, name in ipairs({ 'Ann', 'Ben', 'Cid' }) do
+        local id = 17000070 + i
+        W6.bots[id] = { online = false, name = name, zone = 102 }
+        R6.loadState()[id] = { owner = 21, name = name, out = 0 }
+    end
+
+    local callTimer = require('modules/custom/lua/call_timer')
+    local refusal = callTimer.refusal
+    callTimer.refusal = function(player, id) return id == 17000072 and "can't join you." or "can't reach you." end
+    W6.told = {}
+    check(R6.call(me6, 'all', true) == false and #W6.told == 2 and W6.told[1] == "[Recruit] Ann, Cid can't reach you." and
+        W6.told[2] == "[Recruit] Ben can't join you.", 'refused: one line per reason')
+    callTimer.refusal = refusal
+end
+
 -- ---------------------------------------------------------------- 4. (2026-12-17, the owner) two squadmates never have one name: a bot
 -- player whose name is on one of the player's cards is not recruited (squad.lua xi.squad.nameFree)
 do
@@ -385,6 +404,43 @@ do
 
     restore({}, '1,2,3,4,5', 'login_default')
     restore({ [4] = 1, [2] = 2 }, '4,2,1,3,5', 'login_custom')
+end
+
+-- Realistic travel: while its owner loads another area it seems to be in nobody's party. It is never put beside
+-- its owner; still apart a few seconds later, it makes the way and joins the party where it is
+do
+    local R, W = boot(mySrc, false, 'apart')
+    local owner = entity(W, 21, 'Owner')
+    owner.party = { owner }
+    owner.getZoneID = function() return 245 end
+    owner.getPos = function() return { x = 0, y = 0, z = 0, rot = 0 } end
+    owner.timer = function() end
+    R.sync = function() return false end
+    W.bots[17100001] = { online = true, name = 'Aria', zone = 234 }
+    local mate = entity(W, 17100001, 'Aria')
+    local moved, calls, joins = 0, 0, 0
+    mate.getZoneID = function() return 234 end
+    mate.isDead = function() return false end
+    mate.setPos = function() moved = moved + 1 end
+    R.loadState()[17100001] = { owner = 21, at = 1, out = 1, name = 'Aria', mate = SaveSquadMate(21, 1, { name = 'Aria', race = 6, face = 3, mjob = 5, sjob = 3 }),
+        rec = 0, built = 1, off = 0, mj = 5, ml = 30, sj = 3, sl = 15, ws = {}, snap = '', g = 0, seen = os.time(), on = 'Owner', mn = 'Aria', lk = 1539 }
+    BotJoinParty = function() joins = joins + 1 table.insert(owner.party, mate) return true end
+    local T = xi.callTimer or require('modules/custom/lua/call_timer')
+    local realistic, arrive, travel = T.realistic, T.arrive, xi.botTravel
+    T.realistic = function() return { staysOn = function() end } end
+    xi.botTravel = { travelling = function() return false end, onErrand = function() return false end }
+    T.arrive = function() calls = calls + 1 return 'travel' end
+    local t = os.time() + 100
+    R.tick(t)
+    R.tick(t + 2)
+    check(moved == 0 and calls == 0 and joins == 0, 'realistic travel, apart for a moment: left where it is')
+    R.tick(t + 2 + R.APART_S)
+    check(moved == 0 and calls == 1 and joins == 1, string.format('... still apart: it makes the way and joins there (%d moved, %d trips, %d joins)', moved, calls, joins))
+    owner.party = { owner }
+    T.realistic = function() return nil end
+    R.tick(t + 200)
+    check(moved == 1 and calls == 1, string.format('timed mode: brought at once, as before (%d moved, %d trips, %d joins)', moved, calls, joins))
+    T.realistic, T.arrive, xi.botTravel = realistic, arrive, travel
 end
 
 print = realPrint

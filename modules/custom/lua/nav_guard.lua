@@ -596,6 +596,13 @@ function NG.watch(e, opts)
             return false
         end
 
+        -- (realistic travel: one that is only behind its player walks up to it by its own way, where there is one)
+        local real = isBot and why == 'cut off from its owner' and xi.callTimer ~= nil and xi.callTimer.realistic() or nil
+        if real ~= nil and not owner:isEngaged() and not real.comesAlong(owner) and real.catchUp(owner, e) then
+            st.bad, st.ownerD = 0, nil
+            return true
+        end
+
         -- still stuck: put it there
         if isBot then
             pcall(BotStop, id)

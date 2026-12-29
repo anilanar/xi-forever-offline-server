@@ -424,6 +424,12 @@ local function freeMob(mob, bot, players, partyIds)
 
     local mp, bp = mob:getPos(), bot:getPos()
     for _, p in ipairs(players) do
+        -- An opener can claim the target before it engages. A nearby spectator
+        -- who has that claim is already fighting, even within WATCH_RANGE.
+        if p:hasClaim(mob) and not bot:hasClaim(mob) then
+            return false
+        end
+
         local pp = p:getPos()
         if d2(pp, mp) <= PLAYER_SPACE * PLAYER_SPACE and d2(pp, bp) > WATCH_RANGE * WATCH_RANGE then
             return false

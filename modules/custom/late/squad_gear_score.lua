@@ -217,6 +217,15 @@ G.rate = function(info, job, lvl, parts)
             parts[#parts + 1] = string.format('%s %+.3f', name, amount)
         end
     end
+    -- Summoners use the same per-point accuracy weight for their avatar as a melee job.
+    if job == 15 and info.avatarAccuracy and info.avatarAccuracy ~= 0 then
+        local amount = info.avatarAccuracy * G.kinds.melee.ACC
+        score = score + amount
+        if parts then
+            parts[#parts + 1] = string.format('Avatar ACC %+.3f', amount)
+        end
+    end
+
     local stats = score
 
     -- a weapon: damage per second, by the slot it goes in
@@ -266,7 +275,7 @@ G.explain = function(info, job, lvl)
     for i = 1, #parts, 4 do
         lines[#lines + 1] = table.concat(parts, ', ', i, math.min(i + 3, #parts))
     end
-    lines[#lines + 1] = 'Pet bonuses and unweighted stats are excluded. Slot locks and level sync also affect the final outfit.'
+    lines[#lines + 1] = 'Only SMN counts avatar accuracy. Other pet bonuses and unweighted stats are excluded. Slot locks and level sync also affect the final outfit.'
     return lines
 end
 

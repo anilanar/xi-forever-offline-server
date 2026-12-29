@@ -297,6 +297,11 @@ enum class G_CONDITION : uint16
     // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
     // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
     MAIN_TANK_NOT_ON = 162,
+    // XI: Forever Offline (2026-12-27, the optional jobs; from 180: clear of the alliance block and of upstream's own count)
+    // The subject's pet (a Geomancer's luopan) stands farther than N yalms from the enemy the subject fights; false without
+    // a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it has cast one.
+    PET_FAR_FROM_ENEMY = 180,
+    NO_RUNE_FOR_CAST   = 181,
 };
 
 enum class G_REACTION : uint16

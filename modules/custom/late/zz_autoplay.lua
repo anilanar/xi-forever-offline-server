@@ -325,7 +325,8 @@ local function eachFoe(player, d, func)
 end
 
 -- what the mates would fight: the monster the puller brought, or brings and is at the camp already, then what a member fights (for
--- the tank one that the party has claimed first), then what fights the party, the nearest to the camp first and after that further out
+-- the tank one that the party has claimed first), then what fights the party, the nearest to the camp first and after that further out.
+-- A link that waits is nobody's, also when a member hits it already (since server v0.5.10)
 local function partyFoe(player, d, info)
     local focus = info and player:getLocalVar('SQUAD_CAMP_FOCUS') or 0
     local mob   = focus ~= 0 and player:getEntity(focus) or nil
@@ -341,7 +342,7 @@ local function partyFoe(player, d, info)
     local tank, unclaimed = info and isTank(player), nil
     for _, member in pairs(player:getPartyWithTrusts()) do
         mob = member:getZoneID() == d.zone and member:isEngaged() and member:getTarget() or nil
-        if fightable(mob) and not against(player, d, info, mob) then
+        if fightable(mob) and not against(player, d, info, mob) and not waits(info, mob) then
             if not tank or player:hasClaim(mob) then
                 return mob
             end

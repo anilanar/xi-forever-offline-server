@@ -52,6 +52,12 @@ local function readTable()
     package.loaded[A.DATA_MODULE] = nil
     local ok, data = pcall(require, A.DATA_MODULE)
     package.loaded[A.DATA_MODULE] = nil
+    -- (2026-12-25) this world's levels for the optional jobs (Curing Waltz III at 50)
+    local okOpt, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    if ok and okOpt and type(optionalJobs) == 'table' then
+        optionalJobs.patchAbilities(data)
+    end
+
     local problem = nil
     if not ok then
         problem = 'squad_ja_jobs_data.lua is missing or unreadable (' .. tostring(data) .. ')'

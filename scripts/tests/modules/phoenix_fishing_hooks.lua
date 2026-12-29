@@ -158,16 +158,25 @@ describe('Module: phoenix fishing hooks', function()
 
     it('records a landed item', function()
         local player = spawnItemAngler()
-        local before = catchLog(player)
+        -- The quest increases the item weight, but the first bite can still be
+        -- a fish or a lost catch. Compare the history of the actual landing.
+        for _ = 1, maxCasts do
+            castAndCheck(player)
+            if hasBite(player) then
+                local before = catchLog(player)
+                endFight(player, reeledIn)
+                if holdsQuestPoolItem(player) then
+                    assert(catchLog(player) ~= before, 'The catch was not recorded')
+                    sendFishing(player, release)
+                    assert(player:getAnimation() == xi.animation.NONE, 'The release did not finish the cast')
+                    return
+                end
+            end
 
-        castUntilBite(player)
-        endFight(player, reeledIn)
+            releaseLine(player)
+        end
 
-        assert(holdsQuestPoolItem(player), 'The item did not land')
-        assert(catchLog(player) ~= before, 'The catch was not recorded')
-
-        sendFishing(player, release)
-        assert(player:getAnimation() == xi.animation.NONE, 'The release did not finish the cast')
+        assert(false, 'No item from the quest pool landed within the cast limit')
     end)
 
     -- Whitegate has two regular items. Without the quest weight in the draw, the last item in the map cannot win.

@@ -86,7 +86,7 @@ env.BotSetSize = nil
 check(R.bodySize(9001, e, owner({ SQUAD_SIZE_7 = 3 })) == false, 'an older map server (no BotSetSize): nothing happens, no error')
 
 -- ---------------------------------------------------------------- 2. it is asked for before the log in of a called mate
-local login = cut(src, 'pcall(R.followRename, id, e, list)', 'elseif r.calledAt then', 'the log in of a called mate')
+local login = cut(src, 'pcall(R.followRename, id, e, list)', 'if r.calledAt then', 'the log in of a called mate')
 local at = login:find('pcall(R.bodySize, id, e, owner)', 1, true)
 local logs = login:find('BotLogin(id)', 1, true)
 check(at ~= nil and logs ~= nil and at < logs, 'the size is put on the character before BotLogin')

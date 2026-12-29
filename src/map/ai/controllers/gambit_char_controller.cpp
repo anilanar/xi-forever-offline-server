@@ -519,8 +519,16 @@ public:
             return m_PChar->m_Weapons[slot]->getID();
         };
 
+        // XI: Forever Offline (2026-12-25, optional jobs) a Scholar's Addendum, Enlightenment and Tabula Rasa open spells
+        // (spell::CanUseSpell asks for them): the list is read again the moment one starts or ends, not up to 30 s later
+        auto*       PEffects = m_PChar->StatusEffectContainer.get();
+        const uint8 grimoire = static_cast<uint8>((PEffects->HasStatusEffect(xi::StatusEffect::AddendumWhite) ? 1 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::AddendumBlack) ? 2 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::Enlightenment) ? 4 : 0) |
+                                                  (PEffects->HasStatusEffect(xi::StatusEffect::TabulaRasa) ? 8 : 0));
+
         const auto now       = timer::now();
-        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV")); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
+        const auto signature = std::make_tuple(m_PChar->GetMJob(), m_PChar->GetSJob(), m_PChar->GetMLevel(), m_PChar->GetSLevel(), weaponId(SLOT_MAIN), weaponId(SLOT_RANGED), m_PChar->GetLocalVar("SQUAD_WSP_REV"), grimoire); // (2026-12-10: the preferred list changed, squad.cpp SquadPreferWeaponSkills; was the unused SQUAD_WSC_WS)
         const bool refresh = signature != m_Signature || now >= m_RefreshedAt + RefreshEvery;
         if (refresh)
         {
@@ -1145,7 +1153,7 @@ private:
     bool                                                               m_StepInStarted{ false }; // (a walk in has just begun: StartedStepIn)
     bool                                                               m_StepInCasting{ false }; // (StepInTick's own cast: not held again)
     timer::time_point                                                  m_RefreshedAt{};
-    std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32> m_Signature{};
+    std::tuple<xi::Job, xi::Job, uint8, uint8, uint16, uint16, uint32, uint8> m_Signature{};
     decltype(CCharEntity::m_SpellList) m_KnownSpells{};
     std::array<uint8, sizeof(CCharEntity::m_WeaponSkills)> m_KnownWeaponSkills{};
 };

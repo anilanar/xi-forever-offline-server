@@ -40,7 +40,7 @@ local NUKE_OF = { fire = 'fire', ice = 'blizzard', wind = 'aero', earth = 'stone
 local TIERS = { '_iv', '_iii', '_ii', '' }
 
 -- 2-hours by main job: id, when (see S.twoHourWhen)
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local TWO_HOUR = {
     WAR = { 16, 'attack' }, MNK = { 17, 'attack' }, WHM = { 18, 'heal' }, BLM = { 19, 'magic' }, RDM = { 20, 'magic' },
     THF = { 21, 'self' }, PLD = { 22, 'self' }, DRK = { 23, 'attack' }, BRD = { 25, 'party' }, SAM = { 27, 'attack' },
@@ -267,7 +267,7 @@ function C.badFight(members, foes, held, target, size)
             end
 
             local job = JOB_NAMES[m:getMainJob()]
-            if (job == 'WHM' or job == 'RDM') and m:getMaxMP() > 0 then
+            if (job == 'WHM' or job == 'RDM' or job == 'SCH') and m:getMaxMP() > 0 then
                 healMP = math.max(healMP or 0, m:getMPP())
             end
         end

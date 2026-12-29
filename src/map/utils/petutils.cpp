@@ -1883,9 +1883,15 @@ void LoadPet(CBattleEntity* PMaster, xi::PetId petId, bool spawningFromZone)
         // this is calculated in the action packet to avoid incorrect placement after casting
         // m_ActionOffsetPos is a combination of targets pos + action offset pos
         // a squad mate (a trust) has no action packet: the luopan starts at her feet and the spell script puts it on the target
+        // XI: Forever Offline (2026-12-25, optional jobs) a character with no game client (a squad mate's body, a bot) sends
+        // no action packet either, so its offset is empty: its luopan then starts at its own feet too, not at 0, 0, 0
         if (const auto* PCharMaster = dynamic_cast<const CCharEntity*>(PMaster))
         {
-            PPet->loc.p = PCharMaster->m_ActionOffsetPos;
+            const auto& offset = PCharMaster->m_ActionOffsetPos;
+            if (offset.x != 0.0f || offset.y != 0.0f || offset.z != 0.0f)
+            {
+                PPet->loc.p = offset;
+            }
         }
     }
     else if (PPet->isTemporaryAvatar())

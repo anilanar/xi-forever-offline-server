@@ -40,7 +40,14 @@ local C = R.COMMANDS
 local GM = dofile(SERVER .. '/modules/custom/lua/gambits_member.lua')
 local ids = 0
 local function foe(id) return { getID = function() return id end, isAlive = function() return true end } end
-local function pet(hpp, target) return { getHPP = function() return hpp end, getTarget = function() return target end } end
+local function pet(hpp, target, other)
+    return
+    {
+        getHPP = function() return hpp end,
+        getTarget = function() return target end,
+        isAutomaton = function() return not other end,
+    }
+end
 local function you(job, lvl, hasPet, target)
     ids = ids + 1
     local p = { id = ids, pet = hasPet, target = target, vars = {}, recasts = {}, used = {}, said = {}, listeners = {}, dist = 3, mp = 100, over = 0, area = true }
@@ -104,6 +111,14 @@ check(ask(q, C.HEEL) == 140 and ask(q, C.RELEASE) == 139, 'Retrieve, Deactivate'
 check(ask(q, C.REPAIR) == nil and ask(q, C.REPAIR) == nil and #q.said == 1, 'Repair without oil: said once')
 ammo = 'oil'
 check(ask(q, C.REPAIR) == 137, 'Repair with oil')
+
+-- PUP/SMN with an avatar out. None of the automaton rules can act on it, even with oil equipped.
+local other = you(PUP, 75, pet(40, foe(8), true), foe(7))
+for _, command in ipairs({ C.FIGHT, C.HEEL, C.RELEASE, C.REPAIR, C.MANEUVER }) do
+    check(ask(other, command) == nil, 'refuses automaton command ' .. command .. ' on a different pet')
+end
+check(#other.used == 0 and #other.said == 0 and other:getLocalVar('GAMBIT_PET_NEXT') == 0, 'no side effects on a different pet')
+
 q.pet = pet(100)
 check(ask(q, C.REPAIR) == nil, 'nothing to repair')
 check(ask(q, C.MANEUVER) == 145 and ask(q, C.MANEUVER + R.WHICH_STEP * 7) == 147, 'maneuvers: the next one, the named one')

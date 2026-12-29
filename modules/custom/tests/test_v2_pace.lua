@@ -148,6 +148,27 @@ check(a.x == 88, 'the same level: its place in the line, also round a corner')
 ledge(0, 22); seconds(6)
 check(a.x > 94, 'standing still 22 yalms behind: put behind you')
 
+-- realistic travel: it makes its way down; put there only where no way leads
+local asked, leads, along = 0, true, false
+local real = { catchUp = function() asked = asked + 1; return leads end, comesAlong = function() return along end }
+xi.callTimer = { realistic = function() return real end }
+ledge(5, 6); seconds(6)
+check(asked == 1 and a.y == 0, 'realistic travel, you dropped off a ledge: it sets off after you')
+ledge(0, 40); moving = true
+for _ = 1, 10 do a.z = a.z + 3; seconds(1) end
+a.z, moving = you.z, false
+check(asked == 1 and a.x == you.x - 40, '... far behind and running: it runs on')
+leads = false; ledge(5, 6); seconds(6)
+check(asked == 2 and a.y == 5, '... no way down: put behind you')
+leads = true; ledge(5, 6); you.flags.engaged = true; seconds(6); you.flags.engaged = nil
+check(asked == 2 and a.y == 5, '... in your fight: put behind you, as in the other modes')
+along = true; ledge(5, 6); seconds(6)
+check(asked == 2 and a.y == 5, '... in an arena, or the game moved you: put behind you, as in the other modes')
+ledge(0, 40); moving = true; seconds(4); moving = false
+check(asked == 2 and a.x > 94, '... far behind there: put behind you')
+along = false
+xi.callTimer = nil
+
 -- (2026-12-14, Discord Quaiton) in a fight too
 local mob = char(9, 60)
 local function fights(dy, mobY) ledge(dy, 6); you.flags.engaged, a.flags.engaged, a.mob = true, true, mob; mob.x, mob.y = 102, mobY end

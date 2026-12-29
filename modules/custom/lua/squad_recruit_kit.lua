@@ -702,7 +702,7 @@ end
 -- Free a saved main worn in the offhand before applying the saved pair.
 -- No inventory changes. Restore the original pair if either native action fails.
 -- Returns changed, handled. A refused pair must not be retried piecemeal below.
-local function restoreHands(bot, want)
+K.restoreHands = function(bot, want)
     local main, sub = want[0], want[1]
     local previous = bot:getEquipID(0)
     if not main or not sub or main == sub or main <= 0 or sub <= 0 or
@@ -787,18 +787,36 @@ K.outfit = function(bot, mate, full, owner, outfit)
 
     local changed = false
     local have = K.issued(bot)
-    for id in pairs(have) do
+    -- A recruit's own armor frees no bag space when taken off. Keep it
+    -- through a failed issue or equip, then retire its mark on success.
+    -- Hands and ammunition have separate swap and refill rules.
+    local function stillWorn(id)
+        for slot, replacement in pairs(want) do
+            if slot > K.AMMO and replacement > 0 and bot:getEquipID(slot) == id then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local pending = {}
+    for id, kind in pairs(have) do
         if not need[id] then
-            takeBack(bot, id)
-            changed = true
+            if kind == 3 and bot:getCharVar(K.COUNT_PREFIX .. id) == 0 and stillWorn(id) then
+                pending[id] = true
+            else
+                takeBack(bot, id)
+                changed = true
+            end
         end
     end
 
     -- (2026-12-15, Discord Syfin) what was issued before into its inventory goes to its wardrobes (K.tidyIssued)
     K.tidyIssued(bot, K.issued(bot))
 
-    local missing = 0
-    for id, n in pairs(need) do
+    local missing, triedRoom = 0, false
+    local function issue(id, n)
         local stack = want[K.AMMO] == id and usedUp(id)
         local count = tonumber(bot:getItemCount(id)) or 0
         local add = 0
@@ -816,6 +834,16 @@ K.outfit = function(bot, mate, full, owner, outfit)
                 takeBack(bot, id)
                 count = tonumber(bot:getItemCount(id)) or 0 -- compare the refill against what remained after takeBack
                 free, add = tonumber(bot:getFreeSlotsCount()) or 0, K.AMMO_STACK
+            end
+
+            -- At recall the recruit can have zero staging slots even with
+            -- empty wardrobes. Move at most one unworn piece, never sell or
+            -- hand over an item to make room here.
+            if free < 1 and not triedRoom then
+                triedRoom = true
+                if K.makeOutfitRoom(bot) then
+                    free = tonumber(bot:getFreeSlotsCount()) or 0
+                end
             end
 
             -- (2026-12-15, Discord Syfin) a piece goes in through its inventory (one free place) and on into a wardrobe
@@ -873,7 +901,20 @@ K.outfit = function(bot, mate, full, owner, outfit)
         end
     end
 
-    local moved, handled = restoreHands(bot, want)
+    -- A new ammo stack stays in the inventory. Let the other pieces
+    -- pass through the last slot before filling it permanently.
+    local ammo = want[K.AMMO]
+    for id, n in pairs(need) do
+        if id ~= ammo then
+            issue(id, n)
+        end
+    end
+
+    if ammo and need[ammo] then
+        issue(ammo, need[ammo])
+    end
+
+    local moved, handled = K.restoreHands(bot, want)
     changed = moved or changed
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
@@ -889,6 +930,12 @@ K.outfit = function(bot, mate, full, owner, outfit)
                     end
                 end
             end
+        end
+    end
+
+    for old in pairs(pending) do
+        if not stillWorn(old) then
+            takeBack(bot, old)
         end
     end
 
@@ -940,7 +987,7 @@ end
 -- job change); else the ranged and ammunition slots are left alone while something is worn there. -> changed, how many
 -- pieces of the outfit it does not carry
 K.wear = function(bot, want, full)
-    local changed, handled = restoreHands(bot, want)
+    local changed, handled = K.restoreHands(bot, want)
     local missing = 0
     for _, slot in ipairs(K.SLOTS) do
         local id = want[slot]
@@ -1202,6 +1249,48 @@ end
 local loaded = {} -- [bot id] = { item id, the ranged weapon it was worn with }
 local carded = {} -- [bot id] = item id
 
+-- A full look can fail to replace the previous stack. Normally a quiet
+-- look leaves both ranged slots alone for pulls. Allow one more attempt
+-- only if the old stack, weapon and requested ammunition still match.
+local retryStack = {}
+local function retryAmmo(bot, want, full)
+    local id, ammoId = bot:getID(), want[K.AMMO]
+    local pending = retryStack[id]
+    retryStack[id] = nil
+    if (not full and not pending) or not ammoId or bot:getLocalVar('SQUAD_AMMO_ON') ~= 0 then
+        return false
+    end
+
+    local current, weapon = bot:getEquipID(K.AMMO), bot:getEquipID(K.RANGED)
+    if current == 0 or current == ammoId or weapon == 0 or weapon ~= want[K.RANGED] then
+        return false
+    end
+
+    local ammo = xi.v2 and xi.v2.ammo
+    if type(ammo) ~= 'table' or type(ammo.carried) ~= 'function' or type(ammo.fits) ~= 'function' or bot:isEngaged() then
+        return false
+    end
+
+    if full then
+        if ammo.carried(bot, ammoId) ~= nil then
+            retryStack[id] = { before = current, desired = ammoId, weapon = weapon }
+        end
+    elseif
+        current == pending.before and
+        ammoId == pending.desired and
+        weapon == pending.weapon and
+        ammo.fits(bot, ammoId)
+    then
+        local loc = ammo.carried(bot, ammoId)
+        if loc ~= nil then
+            pcall(bot.equipItem, bot, ammoId, loc, K.AMMO)
+            return bot:getEquipID(K.AMMO) == ammoId
+        end
+    end
+
+    return false
+end
+
 -- (2026-12-12) its outfit had ammunition and has none any more: you took it off, it is not used up. It comes off (K.wear only
 -- puts things on) and stays off, also after a rule's ammunition
 local function ammoChosen(bot, want)
@@ -1272,7 +1361,7 @@ K.dress = function(bot, owner, e, mate, why)
             end
         end
 
-        return stripped or changed
+        return retryAmmo(bot, want, full) or stripped or changed
     end
 
     dressed[id] = next(K.wanted(mate)) ~= nil
@@ -1292,6 +1381,7 @@ K.dress = function(bot, owner, e, mate, why)
     bot:setLocalVar(K.KIT_AMMO, want[K.AMMO] or 0)
     local full = why == 'apply' or worn[id] ~= last or bot:getLocalVar('[Recruit]KitJob') ~= mate.mjob
     local changed, missing = K.outfit(bot, mate, full, owner, want)
+    changed = retryAmmo(bot, want, full) or changed
     if full then
         bot:setLocalVar('[Recruit]KitJob', mate.mjob)
     end
@@ -1368,7 +1458,7 @@ K.leave = function(id, bot, owner, e)
     end
 
     fitted[id], told[id], dressed[id], worn[id], swaps[id] = nil, nil, nil, nil, nil
-    loaded[id], carded[id] = nil, nil
+    loaded[id], carded[id], retryStack[id] = nil, nil, nil
 end
 
 -----------------------------------
@@ -2128,8 +2218,8 @@ end
 -- (jobSupply). Food, medicines and scrolls (usable items) are not handed to you either; forRoom: when its bag is short of
 -- room they may be sold or put away like loot.
 local function loose(r, keep, ownGear, forRoom)
-    -- Alliance entry issues a glass for this member. Never put it aside as loot to give the owner later.
-    if r.busy or keep[r.id] or r.id == xi.item.PERPETUAL_HOURGLASS then
+    -- The starter coupon and Dynamis glass belong to the member, including during a full clean-out.
+    if r.busy or keep[r.id] or r.id == xi.item.PERPETUAL_HOURGLASS or r.id == xi.item.ADVENTURER_COUPON then
         return false
     end
 
@@ -2145,7 +2235,7 @@ end
 -- (2026-12-16) gear it carries that the kit did not issue (its starting gear, what it bought or won) goes from its inventory
 -- to its Mog Wardrobes, as issued pieces do; not arrows, bolts, bullets or anything thrown (they stack and are its job's).
 -- -> how many moved
-local function gearToWardrobes(bot, rows)
+local function gearToWardrobes(bot, rows, limit)
     if type(BotMoveItem) ~= 'function' then
         return 0
     end
@@ -2156,11 +2246,24 @@ local function gearToWardrobes(bot, rows)
             local info = itemInfo(r.id)
             if info.gear and not jobSupply(r.id, info) and K.toWardrobe(bot, r.id) then
                 n = n + 1
+                if limit and n >= limit then
+                    return n
+                end
             end
         end
     end
 
     return n
+end
+
+-- Only bags maintained by the shared kit may be reorganized. Free bots,
+-- personal bags, disabled gear sharing and cosmetic wardrobes are excluded.
+K.makeOutfitRoom = function(bot)
+    if not K.kitBag(bot) or not K.sharedGear(bot) or K.wardrobeRoom(bot) == 0 then
+        return false
+    end
+
+    return gearToWardrobes(bot, bagRows(bot, xi.inv.INVENTORY), 1) == 1
 end
 
 -- b) what carries no kit mark to its owner. rows: { row, ... } -> names handed
@@ -2185,8 +2288,11 @@ local function caseRows(bot)
 
     local left, out = marks(bot, K.CASE_PREFIX), {}
     for _, r in ipairs(bagRows(bot, case)) do
-        -- An older kit may have marked a run glass. Handing it back by ID would lose the run's data.
-        if (left[r.id] or 0) >= r.qty and not r.busy and r.id ~= xi.item.PERPETUAL_HOURGLASS then
+        -- A previous version may have marked a personal item for delivery.
+        if
+            (left[r.id] or 0) >= r.qty and not r.busy and
+            r.id ~= xi.item.PERPETUAL_HOURGLASS and r.id ~= xi.item.ADVENTURER_COUPON
+        then
             left[r.id] = left[r.id] - r.qty
             out[#out + 1] = r
         end

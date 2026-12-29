@@ -457,7 +457,7 @@ end
 
 -- it puts on a pearl from its bag (choosePearl). loud = it says hello and the members welcome it; tone = how it says it
 -- (G.standing, or 'later'). -> true when it wears one now
-function G.adopt(bot, giverName, loud, prefer, tone)
+function G.adopt(bot, giverName, loud, prefer, tone, exact)
     if not G.ready() then
         if not warned then
             warned = true
@@ -470,7 +470,7 @@ function G.adopt(bot, giverName, loud, prefer, tone)
     local id = bot:getID()
     local giver = giverName and GetPlayerByName and GetPlayerByName(giverName) or nil
     local choice = choosePearl(bot, giver, prefer)
-    if not choice then
+    if not choice or (exact and choice.ls ~= prefer) then
         return false
     end
 
@@ -755,6 +755,65 @@ function G.reconsider(bot)
     end
 end
 
+-- A trade reports the item id, but every linkpearl has the same id.
+-- Snapshot at trade OK, before the transfer, for a squad member only.
+local offers = {}
+local function offeredItem(info)
+    local id
+    for _, row in ipairs(info.items) do
+        local item = tonumber(row.id)
+        if item == 514 or item == 515 then
+            if id or tonumber(row.qty) ~= 1 then
+                return false
+            end
+
+            id = item
+        end
+    end
+
+    return id
+end
+
+local function beforeTrade(bot, info)
+    local id = bot:getID()
+    offers[id] = nil
+    local item = offeredItem(info)
+    if item and alwaysTakes(bot) then
+        local pearls = BotPearls(id)
+        if type(pearls) == 'table' then
+            local slots = {}
+            for _, p in ipairs(pearls) do
+                slots[p.slot] = { ls = p.ls, item = p.item }
+            end
+
+            offers[id] = { from = info.from, item = item, before = slots, at = now() }
+        end
+    end
+end
+
+local function received(bot, info, offer)
+    if offer.from ~= info.from or offer.item ~= offeredItem(info) or now() - offer.at > 10 then
+        return nil
+    end
+
+    local slots = offer.before
+    local added
+    for _, p in ipairs(pearlsOf(bot)) do
+        local old = slots[p.slot]
+        if old and old.ls == p.ls and old.item == p.item then
+            slots[p.slot] = nil
+        elseif not old and not added and p.item == offer.item then
+            added = p
+        else
+            return nil
+        end
+    end
+
+    if next(slots) == nil then
+        return added
+    end
+end
+
 -- a player traded it something (bots.lua xi.bots.onGift): a linkpearl (or a pearlsack) is weighed up. -> true when there was one
 function G.onGift(bot, info)
     if type(info) ~= 'table' or type(info.items) ~= 'table' then
@@ -772,6 +831,40 @@ function G.onGift(bot, info)
     end
 
     local from = info.from
+    local id = bot:getID()
+    local offer = offers[id]
+    offers[id] = nil
+    if alwaysTakes(bot) then
+        local added = offer and received(bot, info, offer)
+        if not offer then
+            local bag = pearlsOf(bot)
+            added = #bag == 1 and bag[1].item == offeredItem(info) and bag[1]
+        end
+
+        if not added then
+            return true -- ambiguous changes cannot replace a worn pearl
+        end
+
+        local previous = bot:getCharVar('[Bot]GivenLS')
+        bot:timer(1200, function(b)
+            if b:getCharVar('[Bot]GivenLS') ~= previous or not alwaysTakes(b) then
+                return
+            end
+
+            for _, p in ipairs(pearlsOf(b)) do
+                if p.slot == added.slot and p.item == added.item and p.ls == added.ls then
+                    local ok, err = pcall(G.adopt, b, from, true, p.ls, 'friend', true)
+                    if not ok then
+                        note('a linkpearl given to ' .. b:getName() .. ': ' .. tostring(err))
+                    end
+
+                    return
+                end
+            end
+        end)
+        return true
+    end
+
     bot:timer(1200, function(b)
         local ok, err = pcall(G.offered, b, from, false)
         if not ok then
@@ -1068,6 +1161,7 @@ end
 
 -- a bot is about to log out (bots.lua xi.bots.beforeLogout)
 function G.onBotLogout(bot)
+    offers[bot:getID()] = nil
     local ls = bot:getCharVar('[Bot]GivenLS')
     forget(ls)
     local players = ls ~= 0 and playersOn(ls) or {}
@@ -1272,6 +1366,7 @@ end
 
 function G.setup(t)
     env = t or {}
+    xi.bots.onPearlOffer = beforeTrade
 end
 
 -- for the tests

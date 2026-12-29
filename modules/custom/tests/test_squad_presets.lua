@@ -176,6 +176,13 @@ do
     p.mh = false
     xi.v2.arena = { closed = function() return 'begun' end }
     check(has(run(p, 'preset', 'call', '1'), 'nobody was sent home') and did() == '', 'in a battlefield nobody can enter')
+    xi.v2.arena = { closed = function() return 'instance' end }
+    OUT[101] = nil
+    check(has(run(p, 'preset', 'call', '1'), 'cannot come to you here now, so nobody was sent home') and did() == '', 'in an instance, one that is not with you is wanted')
+    OUT[101] = true
+    run(p, 'preset', 'call', '1')
+    local doneThere = did()
+    check(doneThere:find('2', 1, true) ~= nil, string.format('... all wanted are with you, the other goes home: %s', doneThere))
     xi.v2.arena = nil
     check(has(run(p, 'preset', 'call', '4'), 'no such preset') and has(run(p, 'preset', 'call'), 'no such preset'), 'no such preset')
     check(has(run(p, 'preset', 'dance'), '!squad preset'), 'another word: the usage')

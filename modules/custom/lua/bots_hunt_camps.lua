@@ -153,7 +153,7 @@ end
 -- /check (EMobDifficulty): 0 too weak, 1 incredibly easy prey, 2 easy prey, 3 decent challenge, 4 even match, 5 tough
 H.SOLO_CHECK = 3
 H.SOLO_CHECK_WEAK = 2
-H.SOLO_WEAK_JOBS = { [3] = true, [4] = true, [10] = true, [15] = true }
+H.SOLO_WEAK_JOBS = { [3] = true, [4] = true, [10] = true, [15] = true, [20] = true, [21] = true } -- (.. SCH, GEO)
 -- (2026-12-11 evening session: 60 of 464 hunts alone were Lv15+ bots on a quest errand, which the party rule above does
 -- not stop; 9 of them died) from SOLO_STOP (not a Beastmaster): "easy prey" at most, a job that does not melee
 -- "incredibly easy prey"

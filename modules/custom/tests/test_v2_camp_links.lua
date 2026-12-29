@@ -26,6 +26,8 @@ end
 states[puller:getID()] = { mode = 'follow' }
 F.party(me, oriel, mira, puller)
 xi.bots.campTank = function(e) return e == oriel end
+xi.v2.member.isCampPuller = assert(loadfile(root .. '/modules/custom/v2/member.lua'))().isCampPuller
+me.hasClaim = function(_, m) return m == red end
 
 for _, withPlans in ipairs({ false, true }) do
     local how = withPlans and ' (plans)' or ''
@@ -42,7 +44,7 @@ for _, withPlans in ipairs({ false, true }) do
         red.target, yellow.target, other.target = puller, puller, nil
         onParty, hate = { red, yellow }, { [puller] = { red, yellow } }
         F.clock = F.clock + 100
-        camp = { zone = 100, x = 0, y = 0, z = 0, fight = 20, state = 'pulling', targetEnt = red, pullStart = F.clock }
+        camp = { zone = 100, x = 0, y = 0, z = 0, fight = 20, state = 'pulling', targetEnt = red, pullStart = F.clock, pullerBot = puller:getID() }
     end
 
     pull()
@@ -64,6 +66,47 @@ for _, withPlans in ipairs({ false, true }) do
     pull()
     yellow.target, hate = mira, { [puller] = { red }, [mira] = { yellow } }
     check(fights(oriel) == yellow, 'a link on the healer is taken at once' .. how)
+
+    pull()
+    red.target, yellow.target, hate = mira, mira, { [mira] = { red, yellow } }
+    check(fights(oriel) == yellow, 'both turn on the healer: she is not the puller, defend at once' .. how)
+
+    pull()
+    camp.pullerBot, camp.puller, puller.vars.SQUAD_ID = nil, 7, 7
+    check(fights(oriel) == nil, 'a Classic puller also waits for the incoming target' .. how)
+    red.target, yellow.target, hate = mira, mira, { [mira] = { red, yellow } }
+    check(fights(oriel) == yellow, 'a Classic pull turning on the healer needs help immediately' .. how)
+    puller.vars.SQUAD_ID = nil
+
+    pull()
+    engage(mira, yellow)
+    check(fights(oriel) == nil, 'another member targeting a link does not make the tank abandon the incoming pull' .. how)
+    F.put(red, 9, 0)
+    check(fights(oriel) == red, 'the incoming target is still first when it reaches camp' .. how)
+
+    pull()
+    engage(oriel, yellow)
+    check(fights(mira) == nil, 'party assist respects the waiting link' .. how)
+
+    -- A caster at a forward mark can see both enemies before either
+    -- reaches the puller's camp. Its mark does not move that camp.
+    pull()
+    local outside = camp
+    camp = { zone = 100, x = 12, y = 0, z = 0, fight = 20, pullCamp = outside }
+    states[mira:getID()].markCamp = camp
+    check(fights(mira) == nil, 'the marked caster waits for arrival at the real camp' .. how)
+    check(not xi.bots.fightOnTarget(oriel, me, camp, true), 'defense at the forward mark also waits' .. how)
+    engage(puller, red)
+    check(fights(mira) == nil, 'the puller swinging does not trigger alliance assist from the mark' .. how)
+    engage(puller, nil)
+    F.put(red, 9, 0)
+    check(fights(mira) == red, 'the marked caster joins on arrival at the real camp' .. how)
+    check(xi.bots.fightOnTarget(oriel, me, camp, true) == red, 'defense takes the arrived pull before the link' .. how)
+
+    pull()
+    other.target = mira
+    onParty, hate = { red, yellow, other }, { [puller] = { red, yellow }, [mira] = { other } }
+    check(xi.bots.fightOnTarget(oriel, me, camp, true) == other, 'waiting for a link preserves defense against a separate attacker' .. how)
 
     pull()
     other.target = mira

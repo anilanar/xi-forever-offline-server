@@ -197,6 +197,33 @@ xi.bots.casterTurn(whm, st5, mob, nil)
 check(st5.space.want == 13, 'WHM 20 yalms from the tank: its range comes in 2 (15 -> 13)')
 mob.tgt = nil
 
+-- A tank across the arena. The WHM is inside the monster's stand-off
+-- tolerance even after its preferred distance drops to the minimum.
+reset()
+ground(function() return true end)
+do
+    local mage, ally = entity(14, -12, 0, 3), entity(15, 16, 0, 7)
+    local state = {}
+    mob.tgt = ally
+    xi.bots.casterTurn(mage, state, mob, nil)
+    check(#moves == 1, 'auto range steps inside cure reach even from the tolerance band')
+    check(moves[1] and dist(moves[1], ally.p) <= 17, 'destination can reach the ally')
+    check(moves[1] and dist(moves[1], mob.p) >= 8, 'destination avoids melee')
+    reset()
+    xi.bots.casterTurn(mage, {}, mob, 12, true)
+    check(#moves == 0, 'explicit plan distance wins')
+    reset()
+    casting = true
+    xi.bots.casterTurn(mage, {}, mob, nil)
+    check(#moves == 0, 'a cast must not be interrupted')
+    reset()
+    ground(function() return false end)
+    xi.bots.casterTurn(mage, {}, mob, nil)
+    check(#moves == 0, 'no safe cure spot, no blind step into melee')
+    mob.tgt = nil
+    GetFurthestValidPosition = nil
+end
+
 -- 9. a new monster starts from the full range again
 reset()
 local mob2 = entity(9, 50, 50)
@@ -229,6 +256,73 @@ xi.bots.behindTankTurn = function(_, _, radius) behind = radius return vars.TANK
     xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
     check(stops == 1 and #moves == 0, 'camp, a monster on it: it stands still')
     reset()
+    -- Read the saved Far value through the real range selector, then run backTurn.
+    do
+        local spec = readAll(ROOT .. '/modules/custom/lua/squad.lua'):gsub('\r\n', '\n')
+        local party = readAll(ROOT .. '/modules/custom/lua/bots_party.lua'):gsub('\r\n', '\n')
+        local oldSpec, oldPlayer, oldPlan = SQUAD_RANGE_SPEC, GetPlayerByID, xi.bots.planned
+        assert(loadstring(assert(spec:match('(SQUAD_RANGE_SPEC = {.-\n})'))))()
+        local range = assert(party:match('(local function squadRange%(bot%).-\nend\n)'))
+        local selectRange = assert(party:match('(function P%.standOff%(bot%).-\nend\n)'))
+        local play = assert(loadstring('local P = {}\nlocal function settingsId(b) return b:getID() end\n' ..
+                                      range .. selectRange .. '\nreturn P'))()
+        GetPlayerByID = function(id) return id == you.id and you or nil end
+        vars.GAMBIT_LEADER = you.id
+        function you:getCharVar(name) return name == 'SQUAD_RANGE_7' and SQUAD_RANGE_SPEC.byName.far or 0 end
+        check(play.standOff(whmFar) == 20, 'saved Range Far resolves to twenty yalms')
+        local state = {}
+        whmFar.p.x, mob.tgt = -20, entity(30, 16, 0, 7)
+        reset()
+        ground(function() return true end)
+        xi.bots.backTurn(whmFar, state, you, mob, nil, play)
+        check(#moves == 1, 'Far WHM takes a new angle when the ally is thirty-six yalms away')
+        check(moves[1] and math.abs(dist(moves[1], mob.p) - 20) < 0.2, 'a clear Far arc keeps twenty yalms')
+        check(moves[1] and dist(moves[1], mob.tgt.p) <= 17, 'the new angle puts the ally inside Cure reach')
+        xi.bots.backTurn(whmFar, state, you, mob, nil, play)
+        check(#moves == 1, 'Far correction still observes the movement cooldown')
+        reset()
+        xi.bots.planned = function() return true end
+        xi.bots.backTurn(whmFar, {}, you, mob, nil, play)
+        check(#moves == 0, 'a fixed plan takes precedence')
+        xi.bots.planned = oldPlan
+        reset()
+        casting = true
+        xi.bots.backTurn(whmFar, {}, you, mob, nil, play)
+        check(#moves == 0, 'Far recovery never interrupts a cast')
+        reset()
+        ground(function() return false end)
+        state = {}
+        for _ = 1, 5 do
+            xi.bots.backTurn(whmFar, state, you, mob, nil, play)
+            clock = clock + 3
+        end
+
+        check(#moves == 0 and state.space.want == 14, 'Far never accepts a blocked step into melee')
+        reset()
+        ground(function() return true end)
+        mob.tgt.p.x, state = 1.5, {}
+        xi.bots.backTurn(whmFar, state, you, mob, nil, play)
+        check(#moves == 0 and state.space.want == 18, 'no valid twenty-yalm ray, try eighteen next turn')
+        clock = clock + 3
+        xi.bots.backTurn(whmFar, state, you, mob, nil, play)
+        check(#moves == 1 and dist(moves[1], mob.tgt.p) <= 17 and dist(moves[1], mob.p) >= 17.8,
+              'a shorter safe ray is used when twenty cannot reach')
+        reset()
+        whmFar.playsBySquadRules = function() return true end
+        mob.tgt.p.x = 4
+        xi.bots.backTurn(whmFar, {}, you, mob, nil, play)
+        check(#moves == 0, 'a squad healer already able to Cure at twenty-four stays at Far')
+        reset()
+        mob.tgt.p.x = 16
+        xi.bots.backTurn(whmFar, {}, you, mob, camp, play)
+        check(#moves == 1 and dist(moves[1], mob.tgt.p) <= 23 and dist(moves[1], mob.p) >= 19.8,
+              'a Far squad healer at camp can reach both the ally and monster')
+        reset()
+        whmFar.playsBySquadRules, whmFar.p.x, mob.tgt = nil, 3, nil
+        vars.GAMBIT_LEADER = nil
+        SQUAD_RANGE_SPEC, GetPlayerByID, GetFurthestValidPosition = oldSpec, oldPlayer, nil
+    end
+
     vars.STEP = 1
     xi.bots.backTurn(whmFar, {}, you, mob, camp, far)
     check(steps == 0 and #moves == 1, 'camp: it does not walk to you for an area spell')
@@ -259,15 +353,15 @@ clock = clock + 1
 check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, '... follows at 300 s and clears the mark')
 vars['[Bot]BackAt'] = clock + 5000
 check(xi.bots.backReady(dead), 'a mark too far ahead (clock went back): never stuck')
--- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen one never comes while its player, party or alliance fight
+-- (2026-12-19, the owner's travel-time decisions, Q3) a member on its way never arrives while its player, party or alliance fight
 local fighting = true
 local player = { getID = function() return 21 end, getZoneID = function() return 100 end, isEngaged = function() return fighting end,
     getCharVar = function() return 0 end, hasEnmity = function() return false end }
 xi.callTimer.playerOf = function() return player end
-vars['[Bot]BackAt'], vars['[Bot]FellAt'] = 0, clock - 1000
-check(not xi.bots.backReady(dead), 'fell, its wait over, but its player fights: it does not come')
+vars['[Bot]BackAt'] = clock - 10
+check(not xi.bots.backReady(dead), 'its trip is over, but its player fights: it does not arrive')
 fighting = false
-check(xi.bots.backReady(dead) and vars['[Bot]FellAt'] == 0, 'the fight is over: it comes, and its fall is forgotten')
+check(xi.bots.backReady(dead) and vars['[Bot]BackAt'] == 0, 'the fight is over: it arrives, and its trip is done')
 
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -9,6 +9,8 @@
 --   rec                           rec|rate|hq|modern 0/1|skill cap|content tags on|seconds a craft|seconds until the next may be made
 --                                 rsk|8 skills (tenths)|8 ranks
 --                                 rgr|8 skill bonuses of gear|craft rings (8 digits 0/1)|8 skill-up bonuses|desynthesis success bonus
+--   rec 2                         the same, then (2026-12-28)
+--                                 rbo|success|HQ rate (512ths)|skill-up chance|less loss: all|8 elements|8 crafts
 --   have <scope> <after item>     hv|<item>,<in craft storage>,<in the trove>|...   (base 36; several lines), then
 --                                 hp|rows|rev|more 0/1   (items in rising order; more: ask again after the last one)
 --   synth <scope> <reqid> <recipe> <0/1: the result into storage>
@@ -20,7 +22,7 @@
 -- Refusals besides a withdrawal's: norecipe, content, key, skill, dead, wait, materials, rare, full, invfull, stack.
 --
 -- * The numbers are the game's own, as Craftzilla uses them (craftzilla_rules.lua, Hurami's: read here, never changed; the
---   character's skill with crafting gear and rings, no food or guild support). Desynthesis is not in that file: its
+--   character's skill with crafting gear, rings, guild support and food). Desynthesis is not in that file: its
 --   numbers below are the server's (src/map/utils/synthutils.cpp, calculateDesynthResult and doSynthSkillUp).
 -- * One craft every 30 seconds a character, SHARED with Craftzilla (the same '[CZ]next'): the two together are no faster.
 -- * The same request sent again makes nothing twice: the C++ module answers with what it did the first time.
@@ -80,8 +82,8 @@ function M.desynthRate(diff)
     return 40
 end
 
-function M.desynthHq(world)
-    return min(60 * world.hq, 80)
+function M.desynthHq(world, extra)
+    return min((60 + 100 * (extra or 0) / 512) * world.hq, 80)
 end
 
 function M.rollDesynth(R, recipe, s, world, bonus, rng)
@@ -93,11 +95,11 @@ function M.rollDesynth(R, recipe, s, world, bonus, rng)
         end
 
         if rng() * 100 > rate then
-            return 'fail'
+            return 'fail', e[1]
         end
     end
 
-    if not canHq or rng() * 100 > M.desynthHq(world) then
+    if not canHq or rng() * 100 > M.desynthHq(world, s.hq) then
         return 'nq'
     end
 
@@ -114,7 +116,7 @@ function M.desynthSkillUps(R, recipe, s, world, outcome, rng)
     local out = {}
     for _, e in ipairs(recipe[3]) do
         local c, level = e[1], e[2]
-        local chance = 0.05 * world.rate * (100 + ((s.up and s.up[c]) or 0)) / 100
+        local chance = (0.05 + (s.gain or 0) / 100) * world.rate * (100 + ((s.up and s.up[c]) or 0)) / 100
         local first, happens = true, rng() < chance
         local ups = R.rollSkillUps({ recipe[1], 0, { { c, level } } }, s, world, outcome, function()
             if first then
@@ -164,7 +166,7 @@ end
 -- (`h`: xitrove.lua's helpers: call, number, reqid, scopeWord, scopeOf, b36, REPLY_MAX)
 function M.rec(player, w, answer, h)
     local R, CZ = rules()
-    if #w ~= 3 or R == nil then
+    if (#w ~= 3 and not (#w == 4 and w[4] == '2')) or R == nil then
         return answer.add('err', 'badreq', '-')
     end
 
@@ -183,6 +185,10 @@ function M.rec(player, w, answer, h)
     answer.add('rec', string.format('%.6g', world.rate), string.format('%.6g', world.hq), world.modern and 1 or 0, world.cap, tags, R.CRAFT_SECONDS, waitOf(player))
     addSkills(answer, s)
     answer.add('rgr', join(s.bonus, 0, 7), (string.gsub(join(s.ring, 0, 7, function(v) return v and 1 or 0 end), ',', '')), join(s.up, 0, 7), desynthBonus(player))
+    if #w == 4 then
+        local loss = s.loss or { element = {}, craft = {} }
+        answer.add('rbo', s.success or 0, s.hq or 0, s.gain or 0, loss.all or 0, join(loss.element, 0, 7), join(loss.craft, 0, 7))
+    end
 end
 
 function M.have(player, w, answer, h)
@@ -263,11 +269,17 @@ function M.synth(player, w, answer, h, rng)
         end
 
         rng = rng or math.random
-        outcome = desynth and M.rollDesynth(R, recipe, s, world, desynthBonus(player), rng) or R.rollSynth(recipe, s, world, rng)
+        local broke
+        if desynth then
+            outcome, broke = M.rollDesynth(R, recipe, s, world, desynthBonus(player), rng)
+        else
+            outcome, broke = R.rollSynth(recipe, s, world, rng)
+        end
+
         if outcome == 'fail' then
             -- (one ingredient at a time, so that each of several alike has its own bit)
             for i, item in ipairs(recipe[5]) do
-                if #R.rollLoss({ 0, 0, {}, 0, { item } }, rng) > 0 then
+                if #R.rollLoss({ 0, 0, {}, recipe[4], { item } }, rng, s, broke) > 0 then
                     lostMask = lostMask + 2 ^ (i - 1)
                 end
             end

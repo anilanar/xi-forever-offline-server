@@ -578,6 +578,71 @@ if okD and type(D) == 'table' then
     check(plain, 'outside inShell it is the bot linkshell, as before (' .. #got .. ' lines)')
 end
 
+-- A giver wearing two linkshells replaces an earlier squad pearl.
+do
+    wornLs[1] = { 501, 502 }
+    local function offer(id, kind)
+        local mate = entity(id, 'Probe' .. id, true)
+        bodies[id] = 1
+        givePearl(id, 501)
+        wornLs[id][1] = 501
+        mate:setCharVar('[Bot]GivenLS', 501)
+        local info = { from = 'Hurami', items = { { id = kind or 515, qty = 1 } } }
+        if xi.bots.onPearlOffer then xi.bots.onPearlOffer(mate, info) end
+        return mate, info
+    end
+    local mate, info = offer(301)
+    givePearl(301, 502)
+    G.onGift(mate, info)
+    runTimers(mate)
+    check(wornLs[301][1] == 502 and mate:getCharVar('[Bot]GivenLS') == 502, 'equip the new shell despite an older matching pearl')
+    check(not BotHasPearl(301, 501), 'the previous player pearl leaves after successful replacement')
+
+    mate, info = offer(305)
+    wornLs[1] = { 502, 0 }
+    givePearl(305, 502)
+    G.onGift(mate, info)
+    runTimers(mate)
+    check(wornLs[305][1] == 502 and not BotHasPearl(305, 501), 'replacement with a single worn giver shell still retires the old pearl')
+    wornLs[1] = { 501, 502 }
+
+    mate, info = offer(302)
+    givePearl(302, 502)
+    givePearl(302, 900)
+    G.onGift(mate, info)
+    runTimers(mate)
+    check(wornLs[302][1] == 501, 'more than one new pearl is ambiguous')
+
+    mate, info = offer(303)
+    givePearl(303, 502)
+    G.onGift(mate, info)
+    BotRemovePearl(303, 502)
+    runTimers(mate)
+    check(wornLs[303][1] == 501 and BotHasPearl(303, 501), 'a vanished pearl cancels the delayed equip')
+
+    mate, info = offer(304, 514)
+    givePearl(304, 502, 514)
+    G.onGift(mate, info)
+    runTimers(mate)
+    check(wornLs[304][1] == 502, 'a traded pearlsack also has a shell identity')
+
+    mate, info = offer(306)
+    givePearl(306, 502)
+    local equip = BotEquipPearl
+    BotEquipPearl = function() return false end
+    G.onGift(mate, info)
+    runTimers(mate)
+    BotEquipPearl = equip
+    check(wornLs[306][1] == 501 and BotHasPearl(306, 501) and BotHasPearl(306, 502), 'a refused equip leaves both pearls alone')
+
+    mate, info = offer(307)
+    givePearl(307, 502)
+    info.from = 'Stranger'
+    G.onGift(mate, info)
+    runTimers(mate)
+    check(wornLs[307][1] == 501 and BotHasPearl(307, 501), 'a mismatched giver cannot replace the worn pearl')
+end
+
 print(string.format('%d checks, %d failed', checks, failed))
 if failed > 0 then
     error('test_bots_given_ls failed')

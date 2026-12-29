@@ -19,7 +19,7 @@ require('modules/module_utils')
 local m = Module:new('dynamis_squad_mates')
 
 -- the player holding this squad mate's body, when that player may pass for it in this run; nil otherwise
-local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpiration)
+local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpiration, recheckPersonalGlass)
     local members = xi.v2 ~= nil and xi.v2.member or nil
     if members == nil or type(members.heldBy) ~= 'function' then
         return nil
@@ -45,6 +45,13 @@ local function vouchingOwner(player, expectedStartTime, expectedZoneId, zoneExpi
         return owner
     end
 
+    -- Admission may have restored the held body's own glass during grace.
+    -- The ordinary check already accepts it. Keep that check responsible for
+    -- refreshing its extension and only inspect the glass in the timer.
+    if recheckPersonalGlass and #xi.dynamis.getMatchingGlasses(player, expectedZoneId, expectedStartTime) > 0 then
+        return owner
+    end
+
     -- read only (hasHourglass on the owner would eject the owner)
     if #xi.dynamis.getMatchingGlasses(owner, expectedZoneId, expectedStartTime) > 0 then
         return owner
@@ -60,6 +67,22 @@ m:addOverride('xi.dynamis.hasHourglass', function(player, expectedStartTime, exp
     end
 
     return super(player, expectedStartTime, expectedZoneId, zoneExpiration)
+end)
+
+-- A mate can get its owner's clearance back between the warning and the grace timer.
+-- Recheck that same run when the timer fires. Forced removal has no grace timer.
+m:addOverride('xi.dynamis.executeGracePeriodEject', function(player, zoneId)
+    local startKey = string.format('[DYNA]StartTime_%s', zoneId)
+    local startTime = GetServerVariable(startKey)
+
+    return super(player, zoneId, function(member)
+        if startTime == 0 or GetServerVariable(startKey) ~= startTime then
+            return false
+        end
+
+        local expiry = GetServerVariable(string.format('[DYNA]ExpirationTime_%s', zoneId))
+        return vouchingOwner(member, startTime, zoneId, expiry, true) ~= nil
+    end)
 end)
 
 -- (2026-12-19, Discord Albe: "if you dismiss all and call all without anybody dead in Dynamis they all come back with

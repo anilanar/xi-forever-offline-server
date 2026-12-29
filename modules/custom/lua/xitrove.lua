@@ -28,6 +28,8 @@
 --                                       invx|signature as hex or -|extra as hex or -
 --   put <scope> <reqid> <slot> <itemId> <qty> <fingerprint>
 --   take <scope> <reqid> <rowId> <itemId> <qty>   ok|op|reqid|rowId|slot|qty|left|rev|replay 0/1
+--   use <scope> <reqid> <rowId> <itemId>          ok|use|...  then  used|1 or 0   (2026-12-28) see ops.use
+--   toss <scope> <reqid> <rowId> <itemId> <qty> [200]   ok|toss|...               (2026-12-28) see ops.toss
 --   merge <scope> <reqid>               merge|reqid|slots freed|kinds of item|stacks before|stacks after|rev|replay 0/1
 --                                       (Merge Stacks, see ops.merge; "stat" reports a merge as op merge with
 --                                       rowId 0, slot 0, qty = slots freed, left = stacks after)
@@ -587,6 +589,54 @@ ops.take = function(player, w, answer)
     end
 end
 
+-- (2026-12-28, Xombie) use one of an item straight from the trove: it comes into the inventory and the game's own item use
+-- begins at once (used|0: it could not begin; the item stays in the inventory). Allowed in a fight. Refusals besides a
+-- withdrawal's: nouse (not an item one uses on oneself), noeffect (the game's own check says no now), rareused (a Rare
+-- item already used in this fight). The request log names it 'take': "stat" answers that.
+ops.use = function(player, w, answer)
+    local scope, id, row, itemId = scopeWord(w[4]), reqid(w[5]), number(w[6], 1, 4294967295), number(w[7], 1, 65534)
+    if
+        #w ~= 7 or
+        scope == nil or
+        id == nil or
+        row == nil or
+        itemId == nil or
+        backend('XiTroveUse') == nil
+    then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveUse', player, scope, id, row, itemId, 1)
+    if r then
+        transferred(answer, 'use', id, r)
+        answer.add('used', bit01(r.started == true))
+    end
+end
+
+-- (2026-12-28, Pyke) throw away `qty` of a stored stack, for good; 200 as the last word: out of the craft storage (any part
+-- of the total). Not in a fight. The question to the player is the add-on's.
+ops.toss = function(player, w, answer)
+    local scope, id = scopeWord(w[4]), reqid(w[5])
+    local row, itemId, qty = number(w[6], 1, 4294967295), number(w[7], 1, 65534), number(w[8], 1, 4294967295)
+    local craft = #w == 9 and w[9] == tostring(X.CRAFT) and backend('XiTroveCraft') ~= nil
+    if
+        (#w ~= 8 and not craft) or
+        scope == nil or
+        id == nil or
+        row == nil or
+        itemId == nil or
+        qty == nil or
+        backend('XiTroveDiscard') == nil
+    then
+        return answer.add('err', 'badreq', '-')
+    end
+
+    local r = call(answer, 'XiTroveDiscard', player, scope, id, row, itemId, qty, craft and X.CRAFT_ID or nil)
+    if r then
+        transferred(answer, 'toss', id, r)
+    end
+end
+
 -- ---------------------------------------------------------------------------------------------------------------
 -- (2026-12-16, owner: "maxa snabbheten", XITrove 0.6.2) several stacks in ONE request, for Store all / Store
 -- everything / Withdraw all. The add-on channel packet carries one request per 200 ms (rate_limiter.cpp), and every
@@ -1052,7 +1102,7 @@ ops.bags = function(player, w, answer)
     if rescue then
         local okRescue, moved = pcall(rescue, player)
         if okRescue and type(moved) == 'table' and moved.ok == true and (tonumber(moved.stacks) or 0) > 0 then
-            emit(player, nil, string.format('XITrove: %d stack%s of a squad mate that is gone %s moved to your trove.', moved.stacks,
+            emit(player, nil, string.format('Trove: %d stack%s of a squad mate that is gone %s moved to your trove.', moved.stacks,
                 moved.stacks == 1 and '' or 's', moved.stacks == 1 and 'was' or 'were'))
         end
     end
@@ -1401,25 +1451,24 @@ X.ops = ops
 X.bagMode = bagMode
 X.mateIn = mateIn
 
-
 -- "!trove" typed by hand: one plain line, no internal data
 local function plain(player, out)
-    local text = 'XITrove is not available in this world.'
+    local text = 'Trove is not available in this world.'
     local fn = backend('XiTroveInfo')
     if fn then
         local ok, r = pcall(fn, player)
         if ok and type(r) == 'table' then
             if r.ok == true then
                 -- (2026-12-04) a hardcore character has its own trove, not the account's (xitrove.cpp HardcoreVar)
-                text = string.format('%s: %d of %d slots used. Open the XITrove addon with /trove to move items.',
-                    r.own and 'Your own trove (hardcore: not shared with your other characters)' or 'XITrove',
+                text = string.format('%s: %d of %d slots used. Open the Trove addon with /trove to move items.',
+                    r.own and 'Your own trove (hardcore: not shared with your other characters)' or 'Trove',
                     tonumber(r.used) or 0, tonumber(r.capacity) or 0)
             elseif r.code == 'visitor' then
                 text = 'Your trove stays in your home world while you are visiting.'
             elseif r.code == 'disabled' then
-                text = 'XITrove is not switched on in this world.'
+                text = 'Trove is not switched on in this world.'
             else
-                text = 'XITrove is not available right now.'
+                text = 'Trove is not available right now.'
             end
         end
     end
@@ -1431,7 +1480,7 @@ end
 function X.handle(player, line, out)
     line = tostring(line or '')
     if #line > X.MAX_LINE then
-        emit(player, out, 'XITrove: that request is too long.')
+        emit(player, out, 'Trove: that request is too long.')
         return
     end
 
@@ -1448,7 +1497,7 @@ function X.handle(player, line, out)
     local tag = w[2]
     if not string.match(w[1], '^%d+$') or #w[1] > 3 or type(tag) ~= 'string' or not string.match(tag, '^[a-z0-9]+$')
         or #tag < 4 or #tag > 10 or w[3] == nil then
-        emit(player, out, 'XITrove: use the XITrove addon (/trove) to move items.')
+        emit(player, out, 'Trove: use the Trove addon (/trove) to move items.')
         return
     end
 

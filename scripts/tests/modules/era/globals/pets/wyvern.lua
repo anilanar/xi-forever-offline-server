@@ -27,8 +27,10 @@ describe('Era wyverns', function()
     end)
 
     describe('spawn and level loss #exhaustive', function()
-        it('gives its master no wyvern experience listener', function()
-            assert(not player:hasListener('EXPERIENCE_POINTS'), 'expected no experience listener on the master')
+        it('enables the wyvern experience listener from WotG onward', function()
+            local expected = not xi.pre(xi.expansion.WOTG)
+            assert(player:hasListener('EXPERIENCE_POINTS') == expected,
+                string.format('expected experience listener %s for this era', tostring(expected)))
         end)
 
         it('removes paralysis, blindness and poison, but not curse, with a healer support job', function()

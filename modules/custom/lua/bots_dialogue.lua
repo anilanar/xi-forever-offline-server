@@ -19,6 +19,7 @@
 --     says nothing (answers excepted: they reuse the line used longest ago).
 -----------------------------------
 local D = {}
+local context = require('modules/custom/lua/crowds_context')
 local okBorn, BORN = pcall(require, 'modules/custom/lua/bots_born') -- (2026-12-16) a renamed bot's birth name: what it is made of
 
 local DATA_PATH  = 'modules/custom/lua/bots_dialogue_data'
@@ -39,8 +40,8 @@ local SCENE_SHARE  = 0.25 -- share of linkshell chatter that is a short scene be
 local SAVE_EVERY   = 300
 local KEEP         = 72 * 3600
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local MAGE = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, SCH = true, GEO = true }
 
 local data, byTag, scenesByTag
 local env = {}             -- from bots.lua: facts(bot)
@@ -661,7 +662,7 @@ function D.lsAmbient(members, player)
     if aiOn() and math.random() < AI_LS_SHARE then
         local pool = aiLines()
         local raw = pool and pick(pool)
-        if raw then
+        if raw and context.fits(raw, b:getZoneID()) then
             local f = {}
             if env.facts then
                 local ok, got = pcall(env.facts, b)

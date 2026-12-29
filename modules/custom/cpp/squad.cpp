@@ -1463,6 +1463,36 @@ auto squadBodyLook(CLuaBaseEntity* member, const sol::object& looks) -> bool
     return true;
 }
 
+// The avatar's accuracy belongs to the pet. Keep it separate from the wearer's stats.
+void includeAvatarAccuracy(sol::table& info, const uint32 itemId)
+{
+    if (itemId == 0 || itemId > 0xFFFF)
+    {
+        return;
+    }
+
+    const auto* item = xi::items::lookup<CItemEquipment>(static_cast<uint16>(itemId));
+    if (item == nullptr)
+    {
+        return;
+    }
+
+    int32 accuracy = 0;
+    for (const auto& modifier : item->petModList)
+    {
+        const auto type = modifier.getPetModType();
+        if ((type == PetModType::Avatar || type == PetModType::All) && modifier.getModID() == xi::Mod::ACC)
+        {
+            accuracy += modifier.getModAmount();
+        }
+    }
+
+    if (accuracy != 0)
+    {
+        info["avatarAccuracy"] = accuracy;
+    }
+}
+
 auto getSquadItemInfo(const uint32 itemId) -> sol::table
 {
     auto info     = ::lua.create_table();
@@ -1509,6 +1539,7 @@ auto getSquadItemInfo(const uint32 itemId) -> sol::table
     }
 
     info["mods"] = mods;
+    includeAvatarAccuracy(info, itemId);
 
     return info;
 }
@@ -1579,6 +1610,7 @@ auto getSquadGearPool(const uint32 job, const uint32 level) -> sol::table
         info["dmg"]       = 0;
         info["delay"]     = 0;
         info["mods"]      = ::lua.create_table();
+        includeAvatarAccuracy(info, itemId);
         pieces.emplace(itemId, info);
         pool[itemId] = info;
     }
@@ -3004,6 +3036,9 @@ class SquadModule : public CPPModule
         ::lua.set_function("SquadHateNameEngine", []() -> int32 { return 1; });
         // (2026-12-16, Discord mark devlin) the condition JA_READY: an ability whose recast is not running (gambits_container.h)
         ::lua.set_function("SquadJaReadyEngine", []() -> int32 { return 1; });
+        // (2026-12-27, the optional jobs) the conditions PET_FAR_FROM_ENEMY (a luopan left behind) and NO_RUNE_FOR_CAST
+        // (gambits_container.h)
+        ::lua.set_function("SquadOptionalJobsEngine", []() -> int32 { return 1; });
         // (2026-12-17) a member that rests runs its rules too (gambit_char_controller.cpp; bots.lua xi.bots.restRules)
         ::lua.set_function("SquadRestRulesEngine", []() -> int32 { return 1; });
         // (alliances, 2026-12-13) marker: this xi_map reads a rule's scope, tactics gate, "in turn" and "fires on its own", the

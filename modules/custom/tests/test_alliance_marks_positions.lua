@@ -107,6 +107,14 @@ answer = M.CALLS.to(me, p3, { 'ledge' }, { { party = 3 } })
 check(answer == 'to ledge' and A.call(p3[1], 'to') == 'ledge' and A.call(oriel, 'to') == nil, '/p pt3 to ledge: the call stands on party 3 only')
 local st = begin(p3[1])
 check(st.markHold == true and st.markCamp ~= nil and st.markRun == nil, 'a member sent to a mark holds it')
+do
+    local previous = xi.squad.campInfo
+    local pull = { x = 0, y = 0, z = 0, state = 'pulling' }
+    xi.squad.campInfo = function() return pull end
+    check(begin(p3[1]).markCamp.pullCamp == pull, 'party 3 holds its mark but sees the real camp pull')
+    xi.squad.campInfo = previous
+    check(begin(p3[1]).markCamp.pullCamp == nil, 'lifting the real camp clears the pull at the mark')
+end
 check(st.markCamp.x == 100 and st.markCamp.z == 0 and st.markCamp.zone == 100, 'the mark is its camp this turn')
 check(st.markCamp.fight == M.CAST_REACH and st.markCamp.back == true, 'one that stays back casts on what the group fights within reach of the mark')
 check(begin(p3[5]).markCamp.fight == M.MELEE_REACH, 'one that fights up close attacks only what comes into reach')
@@ -155,6 +163,14 @@ M.command(me, 'mark', 'ledge')
 F.put(me, 0, 0)
 st = begin(p3[1])
 check(st.markCamp.x == 120 and near(st.campSpot, { x = 120, z = 40 }), 'the mark is placed again: the members sent to it go to the new spot')
+F.put(me, 120, 40, 30)
+M.command(me, 'mark', 'ledge')
+st = begin(p3[1])
+check(st.markCamp.y == 30 and st.campSpot.y == 30, 'placing a mark on a different floor refreshes the resting spot')
+F.put(me, 120, 40)
+M.command(me, 'mark', 'ledge')
+F.put(me, 0, 0)
+st = begin(p3[1])
 
 -- in a fight: the ones that stay back cast from their spot, the others fight as usual
 local mob = F.monster(17000001, 'Tiamat')

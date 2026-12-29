@@ -1,8 +1,21 @@
 # Anil's custom changes (branch `anil-custom`)
 
-This branch is upstream XI: Forever Offline server **v0.5.9** (commit `57ab0fd2c7`, the version the launcher installed; merged 2026-12-29)
+This branch is upstream XI: Forever Offline server **v0.5.10** (commit `1abc643ea7`, the version the launcher installed; merged 2026-12-29)
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
+
+## v0.5.10 merge (2026-12-29): one conflict, two fixes of our own
+
+Upstream v0.5.10 (`1abc643ea7`) merged, on top of v0.5.9 below, in the same pull request. The launcher installed it over the v0.5.9 files.
+
+- Conflict in `bots_live_keep.lua`: upstream's new job line, and our gear rule for squad mates before it.
+- `late/zz_caster_camp.lua`: `xi.bots.casterSpot` has a new last argument, the one a White Mage has to reach with its cures. Our file hands
+  it on, takes only places from where the cures reach, and no longer brings a White Mage into the camp's circle to a place without.
+- `late/zz_autoplay.lua`: a link that waits for the pulled monster is left alone also when a mate hits it already, as in `campTarget`.
+  The new `pullCamp` there is for the camps of alliance plans; auto-play asks the real camp.
+- `campTankTurn`, `CAMP_TANK`, `campTank`, `SQUAD_CAMPX.ready` and `campInfo` are unchanged.
+- PR Checks (`.github/workflows/pr_checks.yml`) no longer start by themselves on this fork, only by hand: decision #596. Upstream's own
+  files fail them. If a merge conflicts there, take upstream's version and put back `workflow_dispatch`.
 
 ## Our world bot features removed (2026-12-29, coordinator issue 613)
 
@@ -204,7 +217,7 @@ Auto-play (2026-12-22, coordinator issue 241)
   It never walks over a zone line, and keeps 1.5 yalms away from the area where the game changes the zone. When a
   monster goes to somebody past a zone line, it does not follow: it fights what is on this side or waits at the camp.
   What the party fights is its fight by the mates' rule (2026-12-23, `campTarget` in `bots.lua`, copied because it is
-  local there; compare it after a server update, last done for v0.5.9): within the engage distance of the squad camp, and up to twice that far
+  local there; compare it after a server update, last done for v0.5.10): within the engage distance of the squad camp, and up to twice that far
   beside a member who is out there. It does not go home or sit down before that is over, and stands by when it cannot
   reach the monster. As the squad's Tank (Gambits, Party roles) it walks a monster that is on it to the camp spot, with the
   numbers of `xi.bots.CAMP_TANK` (`xi.bots.campTankTurn` does it for a bot). When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or

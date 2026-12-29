@@ -463,7 +463,7 @@ end
 -- comes by itself on this world or below level 18, or it is a spirit pact. Before, the scroll went into the mate's bag
 -- and stayed there (onBodyGift used up nothing). Now it stays in your bag and you are told why. squadLearnScroll
 -- (squad.lua) decides, as it does after the trade; its take() answers false here, so nothing is learned or taken yet.
--- -> 'keep', or false (the trade goes on: the squad learns it after the trade, or the mate's spells are its own)
+-- -> 'keep' (none needed), 'one' (a new shared spell), or false (ordinary trade)
 local function scrollKept(bot, giver, owner, id)
     local member, learn = rawget(xi.v2, 'member'), rawget(_G, 'squadLearnScroll')
     local knows = type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(bot, 'spells') == true
@@ -478,7 +478,11 @@ local function scrollKept(bot, giver, owner, id)
         wouldTake = true
         return false
     end)
-    if not okL or not dealt or wouldTake then
+    if not okL then
+        return false
+    elseif wouldTake then
+        return 'one'
+    elseif not dealt then
         return false
     end
 
@@ -522,7 +526,11 @@ function IT.onTradeOffer(bot, info)
                 answers[id] = scrollKept(bot, giver, owner, id)
             end
 
-            if answers[id] == 'keep' then
+            if answers[id] == 'one' then
+                -- The unlock happens after OK. Reserve just the first scroll for it,
+                -- or later copies in this same offer end up in the mate's bag.
+                answers[id] = 'keep'
+            elseif answers[id] == 'keep' then
                 out[#out + 1] = row.slot
             end
         end
@@ -1471,6 +1479,11 @@ if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
     end
 
     xi.bots.onTradeOffer = function(bot, info)
+        -- The recipient still has its pre-trade inventory at this point.
+        if type(xi.bots.onPearlOffer) == 'function' then
+            pcall(xi.bots.onPearlOffer, bot, info)
+        end
+
         local ok, slots = pcall(IT.onTradeOffer, bot, info)
         if not ok then
             print('[v2] gear offered to a squad mate: ' .. tostring(slots))

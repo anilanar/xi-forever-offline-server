@@ -566,6 +566,38 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
     // level and the sub job at the sub level. This list is what the game checks when a spell is cast on request.
     if (spec != nullptr)
     {
+        // XI: Forever Offline (2026-12-28, optional jobs) A spell only the optional jobs learn up to level 75 (a Scholar's
+        // helices, storms and Klimaform, a Geomancer's -ra spells, a Rune Fencer's Foil): players are taught these at
+        // their level (optional_jobs_unlock.lua), their scrolls are sold in areas this world keeps closed and one has no
+        // scroll item at all (Anemohelix). So for a mate they count as known by level too: no scroll is asked for, with
+        // or without "spells from scrolls". Same rule as bots_party.lua ownSpell.
+        const auto optionalOwn = [](CSpell* PAsked) -> bool
+        {
+            if (PAsked == nullptr)
+            {
+                return false;
+            }
+
+            bool optional = false;
+            for (uint8 job = 1; job < MAX_JOBTYPE; ++job)
+            {
+                const uint8 at = PAsked->getJob(static_cast<xi::Job>(job));
+                if (at > 75)
+                {
+                    continue;
+                }
+
+                if (job <= 18)
+                {
+                    return false; // (an era job learns it: its scroll is the era's)
+                }
+
+                optional = optional || job <= 22;
+            }
+
+            return optional;
+        };
+
         auto*       known     = new CMobSpellList(Maybe<xi::MobSpellList>{});
         const uint8 mainLevel = PTrust->GetMLevel();
         const uint8 subLevel  = PTrust->GetSLevel();
@@ -597,7 +629,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 }
                 // (a job spell with no scroll is a monster's copy, e.g. Diaga II; blue magic and summons have none)
                 const auto  group    = PListed->getSpellGroup();
-                const bool  noScroll = group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning &&
+                const bool  noScroll = group != xi::SpellGroup::Blue && group != xi::SpellGroup::Summoning && !optionalOwn(PListed) &&
                                       xi::items::lookup(static_cast<uint16>(0x1200 + static_cast<uint16>(entry.spellId))) == nullptr;
                 if ((jobOk && !noScroll) || noJob)
                 {
@@ -645,7 +677,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
             // (2026-11-18) a spell players learn comes on a scroll (item 4608 + spell id). One with no scroll item is a
             // monster's version that only shares the job levels in the data (wildthing: a RDM mate knew Diaga II).
             // Blue magic is learned from monsters, so it has no scrolls and is left alone.
-            if (group != xi::SpellGroup::Blue && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
+            if (group != xi::SpellGroup::Blue && !optionalOwn(PSpell) && xi::items::lookup(static_cast<uint16>(0x1200 + id)) == nullptr)
             {
                 continue;
             }
@@ -695,7 +727,7 @@ auto LoadTrust(CCharEntity* PMaster, uint32 TrustID, const trustutils::SquadSpec
                 const auto* PKept   = spell::GetSpell(entry.spellId);
                 const bool  geomancy = PKept != nullptr && PKept->getSpellGroup() == xi::SpellGroup::Geomancy;
                 const bool learned = std::ranges::find(spec->learnedSpells, static_cast<uint16>(entry.spellId)) != spec->learnedSpells.end();
-                if (at < 18 || at == 255 || learned || geomancy)
+                if (at < 18 || at == 255 || learned || geomancy || optionalOwn(spell::GetSpell(entry.spellId)))
                 {
                     kept->AddSpell(entry.spellId, entry.min_level, entry.max_level);
                 }

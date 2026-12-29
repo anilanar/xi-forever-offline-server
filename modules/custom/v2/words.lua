@@ -164,6 +164,35 @@ function W.enemy(player, bots, asked)
     return nil
 end
 
+-- A plain Steal can arrive before anybody draws a weapon. Only infer a target
+-- when one awake, nearby monster is actually attacking the requesting party.
+-- Never search unclaimed spawns or choose between two attackers.
+function W.stealAttacker(player)
+    local found
+    for _, member in pairs(player:getPartyWithTrusts() or {}) do
+        if member:isAlive() and member:getZoneID() == player:getZoneID() then
+            for _, mob in pairs(call(member, 'getNotorietyList') or {}) do
+                local target = living(mob) and mob:getTarget() or nil
+                if
+                    target and target:getID() == member:getID() and
+                    mob:getZoneID() == player:getZoneID() and player:checkDistance(mob) <= W.REACH and
+                    player:hasClaim(mob) and not mob:getUntargetable() and not mob:hasStatusEffect(xi.effect.SLEEP_I) and
+                    not mob:hasStatusEffect(xi.effect.SLEEP_II) and not mob:hasStatusEffect(xi.effect.LULLABY) and
+                    not (xi.alliance and xi.alliance.kitedBy and xi.alliance.kitedBy(player, mob:getID()))
+                then
+                    if found and found:getID() ~= mob:getID() then
+                        return nil
+                    end
+
+                    found = mob
+                end
+            end
+        end
+    end
+
+    return found
+end
+
 -- (2026-12-26, Discord blitz) "sleepga add": the monsters this bot may take as an add for that spell (0: an ability, a weapon skill),
 -- nearest first (squad.cpp SquadRequestAdds). -> ids; nil: this map server cannot say
 local function adds(bot, spellId)
@@ -490,6 +519,11 @@ local function reading(player, text, scope)
         end
 
         read.foe = read.foe or W.enemy(player, bots, read.asked)
+        if not read.foe and not read.named and read.kind == 'ability' and read.id == xi.jobAbility.STEAL then
+            read.foe = W.stealAttacker(player)
+            read.inferredSteal = read.foe ~= nil
+        end
+
         return read
     end
 

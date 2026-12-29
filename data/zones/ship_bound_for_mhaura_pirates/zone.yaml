@@ -15,7 +15,7 @@ transport:
     pirates_to_mhaura:
       dock: [30.000, 0.000, 0.000, 192]
       places:
-        offshore: [150.000, 0.000, -1000.000]
+        offshore: [150.000, 0.000, -1000.000, 192]
       every:  1152
       offset:  292
       phases:

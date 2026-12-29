@@ -588,24 +588,40 @@ local function startFight(party, target)
         party.voke = now()
     end
 
-    -- melee join once the tank holds it
-    te = te or memberEntity(aliveMembers(party)[1])
-    if te then
-        local targetId = party.targetId
-        te:timer(2500, function()
-            local target = fightTarget(party)
-            if party.over or party.targetId ~= targetId or not alive(target) then
-                return
-            end
+    -- Schedule the assist on the party. A timer on the tank is lost when it dies.
+    party.assistAt = party.fightStart + 3
+end
 
-            for _, m in ipairs(party.members) do
-                local e = memberEntity(m)
-                if e and (m.role == 'dd' or m.role == 'tank' or (m.role == 'support' and m.job ~= 'BRD' and party.lvl < 30)) then
-                    e:addEnmity(target, 1, 1)
-                end
-            end
-        end)
+local function assist(party, target)
+    if now() < party.assistAt then
+        return
     end
+
+    party.assistAt = now() + 3
+    for _, m in ipairs(party.members) do
+        if m.role == 'dd' or m.role == 'tank' or (m.role == 'support' and m.job ~= 'BRD' and party.lvl < 30) then
+            local e = memberEntity(m)
+            if e and not e:getTarget() then
+                e:addEnmity(target, 1, 1)
+            end
+        end
+    end
+end
+
+local function yieldClaim(party, target)
+    -- A player can claim an enemy after our pull. Only remove the links
+    -- between these field actors and this one target.
+    for _, m in ipairs(party.members) do
+        local e = memberEntity(m)
+        if e then
+            target:clearEnmityForEntity(e)
+            e:clearEnmityForEntity(target)
+        end
+    end
+
+    party.state = 'rest'
+    party.target, party.targetId, party.sc = nil, nil, nil
+    party.nextPullAt = now() + rnd(3, 10)
 end
 
 local function healerTurn(party, healer)
@@ -1197,7 +1213,10 @@ brain = function(party)
                     if xi.navguard then xi.navguard.pathTo(e, party.camp.x + 2.5 * math.cos(a), party.camp.y, party.camp.z + 2.5 * math.sin(a)) else e:pathTo(party.camp.x + 2.5 * math.cos(a), party.camp.y, party.camp.z + 2.5 * math.sin(a)) end
                 end
             end
+        elseif F.hasPlayerClaim(target, humans) then
+            yieldClaim(party, target)
         else
+            assist(party, target)
             checkAdds(party, zone, humans)
             local healer = byRole(party, 'healer')
             if healer then

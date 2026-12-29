@@ -189,6 +189,53 @@ K.pass(body, owner, { name = 'Mira', mate = MATE }, mate, 'apply')
 check(body:getLocalVar('SQUAD_FREE_SUPPLIES') == 1 and L.neverSpends(body), 'the mark is set')
 check(body.worn[3] == BOLT and body.bag[BOLT] == 99, 'a stack of its outfit\'s bolts, worn')
 
+print('== a refused change from another bolt stack')
+do
+    local e = { name = 'Mira', mate = MATE }
+    local function applyBlocked()
+        body.worn[3], body.blocked = ACID, true
+        K.dress(body, owner, e, mate, 'apply')
+        body.blocked = false
+    end
+    body.bag[ACID] = 11
+    applyBlocked()
+    check(body.worn[3] == ACID, 'the first equip was refused')
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == BOLT, 'a refused outfit bolt change recovers on its next quiet look')
+    check(body.bag[BOLT] == 99 and body.bag[ACID] == 11, 'neither stack changes count')
+    body.worn[3] = ACID
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == ACID, 'a later manual choice is left alone')
+    applyBlocked()
+    body:setLocalVar('SQUAD_AMMO_ON', ACID)
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == ACID, 'an active pull or shot keeps its stack')
+    body:setLocalVar('SQUAD_AMMO_ON', 0)
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == ACID, 'the pull also cancels a pending retry')
+    applyBlocked()
+    body.blocked = true
+    K.dress(body, owner, e, mate, 'sync')
+    body.blocked = false
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == ACID, 'a second refusal does not lead to repeated tries')
+    applyBlocked()
+    body.worn[2] = GUN
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[2] == GUN and body.worn[3] == ACID, 'a changed weapon cancels the retry')
+    body.worn[2] = CROSSBOW
+    applyBlocked()
+    body.cannot = { [BOLT] = true }
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == ACID, 'cannot bypass canEquipItem')
+    body.cannot = nil
+    applyBlocked()
+    body.worn[3] = SLEEP
+    K.dress(body, owner, e, mate, 'sync')
+    check(body.worn[3] == SLEEP, 'a changed stack cancels the retry')
+    body.worn[3], body.bag[ACID] = BOLT, nil
+end
+
 print('== the bots\' own top-up adds nothing')
 BotList = function() return { [BODY] = { online = true } } end
 L.realLeader = function() return owner end

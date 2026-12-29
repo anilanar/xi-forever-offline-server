@@ -11,7 +11,8 @@
 -- Two files, shared with the launcher (launcher_app_gambits.py), beside this file:
 --   app_gambits_asks.txt      written by the LAUNCHER only, one line per ask, only ever appended:
 --       <ask id> TAB <character name> TAB <line without the leading "!">
---     Ask ids are the time in milliseconds and only grow. A line may be "gsq ..." or "squad ruleset|reapply ...".
+--     A private Hub relay appends a fourth field, the expected character ID.
+--     Live roster reads and edits use "squadmates ..." (app_squad.lua).
 --   app_gambits_answers.txt   written by this file only, appended:
 --       <ask id> TAB <character name> TAB <one answer line>      (as many as the ask has)
 --       <ask id> TAB <character name> TAB .                      (the ask is done)
@@ -64,9 +65,13 @@ local function isReal(player)
     end
 
     -- a bot player is a character too, but nobody's phone is paired with it
+    if type(BotIsBot) == 'function' and BotIsBot(player:getID()) then
+        return false
+    end
+
     if type(player.isBot) == 'function' then
         local okB, bot = pcall(player.isBot, player)
-        if okB and bot == true then
+        if okB and bot then
             return false
         end
     end
@@ -114,13 +119,14 @@ M.tap = function(player, line)
 
     return false
 end
+
 rawset(xi, 'appGambitsTap', M.tap)
 
 local function playerNamed(name)
     for charId, known in pairs(online) do
         if known == name then
             local p = type(GetPlayerByID) == 'function' and GetPlayerByID(charId) or nil
-            if p ~= nil then
+            if p ~= nil and p:getName() == name and isReal(p) then
                 return p
             end
 
@@ -132,7 +138,7 @@ local function playerNamed(name)
 end
 
 -- one ask -> its answer lines (written by answer())
-M.run = function(id, char, line)
+M.run = function(id, char, line, expected)
     line = (string.gsub(tostring(line or ''), '^!', ''))
     if #line > M.MAX_LINE or string.find(line, '[%c]') then
         return answer(id, char, '!refused the line is too long')
@@ -144,14 +150,34 @@ M.run = function(id, char, line)
     end
 
     local verb = string.lower(words[1] or '')
-    local okLine = verb == 'gsq' or (verb == 'squad' and M.SQUAD_WORDS[string.lower(words[2] or '')] == true)
+    local okLine = verb == 'gsq' or verb == 'squadmates' or (verb == 'squad' and M.SQUAD_WORDS[words[2]] == true)
     if not okLine then
-        return answer(id, char, '!refused only the Gambits window\'s own lines are passed on from the app')
+        return answer(id, char, '!refused unsupported app command')
     end
 
     local player = playerNamed(char)
-    if player == nil then
+    if player == nil or (expected and tostring(player:getID()) ~= expected) then
         return answer(id, char, '!offline')
+    elseif type(player.isJailed) == 'function' and player:isJailed() then
+        return answer(id, char, '!refused unavailable in jail')
+    end
+
+    if verb == 'squadmates' then
+        local okRoster, rows = pcall(function()
+            return require('modules/custom/lua/app_squad').run(player, words)
+        end)
+
+        if not okRoster then
+            return answer(id, char, '!refused refresh your squad before trying again')
+        end
+
+        for _, row in ipairs(rows) do
+            answer(id, char, row)
+        end
+
+        return answer(id, char, '.')
+    elseif verb == 'squad' and not require('modules/custom/lua/app_squad').ruleCommandAllowed(player, words) then
+        return answer(id, char, '!refused invalid or unavailable Rule Set')
     end
 
     current = { id = player:getID(), out = {} }
@@ -172,6 +198,7 @@ M.run = function(id, char, line)
             xi.squad.command(player, unpack(words))
         end
     end)
+
     local outLines = current.out
     current = nil
     for _, text in ipairs(outLines) do
@@ -222,9 +249,13 @@ local function newAsks()
     local stop = 0
     for line, at in string.gmatch(text, '([^\n]*)\n()') do
         stop = at - 1
-        local id, char, what = string.match(line, '^(%d+)\t([^\t]+)\t(.-)\r?$')
+        local id, char, what, expected = string.match(line, '^(%d+)\t([^\t]+)\t([^\t]+)\t(%d+)\r?$')
+        if not id then
+            id, char, what = string.match(line, '^(%d+)\t([^\t]+)\t([^\t]+)\r?$')
+        end
+
         if id then
-            asks[#asks + 1] = { id = id, char = char, line = what }
+            asks[#asks + 1] = { id = id, char = char, line = what, expected = expected }
         end
     end
 
@@ -241,7 +272,7 @@ M.tick = function()
     local done = 0
     while #waiting > 0 and done < M.MAX_PER_TICK do
         local ask = table.remove(waiting, 1)
-        local ok, err = pcall(M.run, ask.id, ask.char, ask.line)
+        local ok, err = pcall(M.run, ask.id, ask.char, ask.line, ask.expected)
         if not ok then
             print('[app_gambits] ' .. tostring(err))
             answer(ask.id, ask.char, '.')
@@ -256,7 +287,7 @@ M.tick = function()
         local names = {}
         for charId, name in pairs(online) do
             local p = type(GetPlayerByID) == 'function' and GetPlayerByID(charId) or nil
-            if p ~= nil then
+            if p ~= nil and p:getName() == name and isReal(p) then
                 names[#names + 1] = name
             else
                 online[charId] = nil

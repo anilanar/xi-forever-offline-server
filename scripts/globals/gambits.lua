@@ -175,6 +175,9 @@ ai.condition =
     -- HateBelowTank; the tank as the target MAIN_TANK means it)
     HATE_LT_TANK       = 161,
     MAIN_TANK_NOT_ON   = 162, -- (2026-12-17) nobody the target MAIN_TANK means fights the enemy, or the member is the main tank itself
+    -- (XI: Forever Offline, 2026-12-27, the optional jobs; gambits_container.h)
+    PET_FAR_FROM_ENEMY = 180, -- its pet (a luopan) stands farther than N yalms from the enemy it fights
+    NO_RUNE_FOR_CAST   = 181, -- it has no rune against the element its enemy last cast
 }
 -- (XI: Forever Offline, F22) a condition about another subject than the rule's target: condition + subject * SUBJECT_STEP
 -- (1 = the mate itself, 2 = the mate's combat target, 3 = the one that enemy attacks; squad_cond_subject.h)

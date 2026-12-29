@@ -976,7 +976,36 @@ local VAR_SQUAD   = '[HC]SquadJobs'
 local VAR_GRANTS  = '[HC]Grants'
 local VAR_LOOKS   = '[HC]Looks'
 local GRANT_AT    = { 18, 33, 65 }
-local ERA_JOBS    = 18                 -- WAR .. PUP (no DNC, SCH, GEO, RUN)
+local ERA_JOBS    = 22                 -- the last job a roll can hold: WAR .. PUP, and DNC, SCH, GEO, RUN (see rollable)
+
+-- (2026-12-27, Hurami: "include randomized and hardcore modes (if switched on in the launcher)") The optional jobs
+-- (Dancer, Scholar; Geomancer, Rune Fencer) are rolled like any job while their switch is on
+-- (modules/custom/lua/squad_optional_jobs.lua). With a switch off they are never rolled, and one that was rolled before
+-- cannot be played in this world: it stays among the rolled jobs (nothing is lost, the character may be visiting a
+-- world that has the switch off) and comes back with the switch. A character or mate left with no job to play here
+-- is given one more roll of the era's jobs, which it keeps.
+local okOptional, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+local function rollable(job)
+    if job <= 18 then
+        return true
+    end
+
+    return okOptional and type(optionalJobs) == 'table' and optionalJobs.open(job) == true
+end
+
+-- the rolled jobs that can be played in this world
+local function playable(mask)
+    for job = 19, ERA_JOBS do
+        if not rollable(job) then
+            mask = bit.band(mask, bit.bnot(bit.lshift(1, job)))
+        end
+    end
+
+    return mask
+end
+
+H.rollable = rollable -- (for the tests)
+H.playable = playable
 local SUPPORT_BIT = 1                  -- bit 0 of the unlocked jobs: the support (sub) job quest
 
 local function hasBit(mask, job)
@@ -1001,6 +1030,12 @@ local function jobKit(player, job)
         if not player:hasItem(xi.item.ANIMATOR) then
             player:addItem(xi.item.ANIMATOR)
         end
+    elseif job == xi.job.GEO then
+        -- (2026-12-27) the Matre Bell Guslam hands over with the job (optional_jobs_unlock.lua): half the aura skill
+        -- without a handbell. The jobs' own spells are taught at their level by that file, at every login and level.
+        if not player:hasItem(xi.item.MATRE_BELL) then
+            player:addItem(xi.item.MATRE_BELL)
+        end
     end
 end
 
@@ -1018,7 +1053,7 @@ end
 local function rollJob(mask)
     local choices = {}
     for job = 1, ERA_JOBS do
-        if not hasBit(mask, job) then
+        if not hasBit(mask, job) and rollable(job) then
             choices[#choices + 1] = job
         end
     end
@@ -1065,9 +1100,12 @@ local function applyJobs(player)
         HardcoreSetJobs(player:getID(), allowed)
     end
 
-    if not hasBit(rolled, player:getMainJob()) then
+    -- (2026-12-27) on a job that cannot be played here (not rolled, or an optional job whose switch is off): onto the
+    -- first rolled job that can
+    local open = playable(rolled)
+    if not hasBit(open, player:getMainJob()) then
         for job = 1, ERA_JOBS do
-            if hasBit(rolled, job) then
+            if hasBit(open, job) then
                 player:changeJob(job)
                 break
             end
@@ -1213,6 +1251,14 @@ H.randomLogin = function(player)
         giveJob(player, job, true)
         tell(player, string.format('Fate has spoken: you are a %s.', jobName(job)))
         writeOut('start', player, H.RANDOM, job, 1, '')
+    elseif playable(player:getCharVar(VAR_JOBS)) == 0 then
+        -- (2026-12-27) every job it rolled is an optional job whose switch is off in this world: one more roll, kept
+        local job = rollJob(player:getCharVar(VAR_JOBS))
+        if job ~= nil then
+            giveJob(player, job, true)
+            tell(player, string.format('None of the jobs fate gave you exists in this world. Fate lends a hand: you are a %s here, and keep it.', jobName(job)))
+            writeOut('grant', player, H.RANDOM, job, 1, '')
+        end
     else
         applyJobs(player)
     end
@@ -1396,7 +1442,7 @@ local MATE_NO_JOB = {}
 local function rollMateJob(mask)
     local choices = {}
     for job = 1, ERA_JOBS do
-        if not hasBit(mask, job) and not MATE_NO_JOB[job] then
+        if not hasBit(mask, job) and not MATE_NO_JOB[job] and rollable(job) then
             choices[#choices + 1] = job
         end
     end
@@ -1456,7 +1502,7 @@ local function leveledMask(player, mate)
 
     for job = 1, ERA_JOBS do
         local row = full.jobs[job]
-        if type(row) == 'table' and not MATE_NO_JOB[job] and ((row.level or 1) > 1 or (row.exp or 0) > 0) then
+        if type(row) == 'table' and not MATE_NO_JOB[job] and rollable(job) and ((row.level or 1) > 1 or (row.exp or 0) > 0) then
             mask = bit.bor(mask, bit.lshift(1, job))
             if (row.level or 1) > bestLevel or (best ~= nil and (row.level or 1) == bestLevel and job == full.mjob) then
                 best, bestLevel = job, row.level or 1
@@ -1547,6 +1593,16 @@ local function mateRolled(player, mate)
         player:setCharVar(rsVar('Look', mate.id), H.rollMateRace(player, mate) * 1000 + math.random(0, 15) * 10 + math.random(1, 3))
     end
 
+    -- (2026-12-27) every job it rolled is an optional job whose switch is off here: one more roll, kept
+    if playable(mask) == 0 then
+        local job = rollMateJob(mask)
+        if job ~= nil then
+            mask = bit.bor(mask, bit.lshift(1, job))
+            player:setCharVar(rsVar('Jobs', mate.id), mask)
+            tell(player, string.format('None of the jobs fate gave %s exists in this world: %s as well.', mate.name or 'your squad mate', jobName(job)))
+        end
+    end
+
     return mask
 end
 
@@ -1566,7 +1622,7 @@ H.randomSquadJobAllowed = function(player, mate, job)
         return true
     end
 
-    return hasBit(mateRolled(player, mate), job)
+    return hasBit(playable(mateRolled(player, mate)), job)
 end
 
 -- (2026-11-27, Billy, Hasuko) the jobs fate gave this mate, as job numbers in order; nil when the random squad is off.
@@ -1576,7 +1632,7 @@ H.randomSquadJobs = function(player, mate)
         return nil
     end
 
-    local mask, out = mateRolled(player, mate), {}
+    local mask, out = playable(mateRolled(player, mate)), {}
     for job = 1, ERA_JOBS do
         if hasBit(mask, job) then
             out[#out + 1] = job
@@ -1640,7 +1696,7 @@ H.randomSquadPrepare = function(player, mate)
     end
 
     H.randomSquadLevel(player, mate.id, highest, mate.name)
-    mask = player:getCharVar(rsVar('Jobs', mate.id))
+    mask = playable(player:getCharVar(rsVar('Jobs', mate.id)))
 
     local changed = false
     if not hasBit(mask, mate.mjob) then
@@ -1851,7 +1907,7 @@ local function randomSquadSwitch(player, on)
     local lines = {}
     for _, mate in ipairs(squad) do
         if on then
-            local mask = mateRolled(player, mate)
+            local mask = playable(mateRolled(player, mate))
             local names = {}
             for job = 1, ERA_JOBS do
                 if hasBit(mask, job) then
@@ -2093,7 +2149,8 @@ H.randomSquadCommand = function(player, arg, arg2, arg3, arg4)
                 local mask, names = player:getCharVar(rsVar('Jobs', mate.id)), {}
                 for job = 1, 22 do
                     if hasBit(mask, job) then
-                        names[#names + 1] = jobName(job)
+                        -- (2026-12-28) a rolled optional job whose switch is off in this world is kept, and said so
+                        names[#names + 1] = jobName(job) .. (rollable(job) and '' or ' (switched off here)')
                     end
                 end
 
@@ -2570,6 +2627,12 @@ m:addOverride('xi.player.onPlayerDeath', function(player)
     local entry = player:getConflictEntry()
     if entry and entry:getConflict():isCombatEnabled() then
         tell(player, H.modeName(mode) .. ': a knock-out in a match does not count.')
+        return
+    end
+
+    -- (2026-12-27, the user: the same as Ballista) defending Al Zahbi in Besieged
+    if xi.siege and xi.siege.isDefending and xi.siege.isDefending(player) then
+        tell(player, H.modeName(mode) .. ': a knock-out in Besieged does not count.')
         return
     end
 

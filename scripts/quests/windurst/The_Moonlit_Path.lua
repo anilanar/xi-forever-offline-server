@@ -56,7 +56,7 @@ local function turnInOnEventFinish(player, csid, option, npc)
             return
         end
     elseif option == 7 then
-        if player:hasSpell(xi.magic.spell.FENRIR) then
+        if player:hasSpell(xi.magic.spell.FENRIR) or not player:hasJob(xi.job.SMN) then
             return
         end
 
@@ -67,7 +67,7 @@ local function turnInOnEventFinish(player, csid, option, npc)
 
         player:messageText(npc, windurstWatersID.text.FENRIR_UNLOCKED, false, 6)
     elseif option == 8 then
-        if player:hasKeyItem(xi.keyItem.FENRIR_WHISTLE) then
+        if player:hasKeyItem(xi.keyItem.FENRIR_WHISTLE) or not player:hasKeyItem(xi.keyItem.TRAINERS_WHISTLE) then
             return
         end
 

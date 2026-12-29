@@ -13,7 +13,7 @@ xi =
 {
     zone = ids(), item = ids(), keyItem = ids(), title = ids(), questStatus = ids(), nation = ids(),
     questLog = ids(), quest = { id = { windurst = ids(), bastok = ids(), outlands = ids(), otherAreas = ids(), sandoria = ids() } },
-    fameArea = ids(), battlefield = { id = ids() }, magic = { spell = ids() },
+    fameArea = ids(), job = ids(), battlefield = { id = ids() }, magic = { spell = ids() },
     settings = { main = { GIL_RATE = 1 } },
 }
 zones = setmetatable({}, { __index = function() return { text = ids() } end })
@@ -37,6 +37,7 @@ local function makePlayer(key, free, refuse)
     local p = { key = key, rewards = 0, completed = 0, writes = 0 }
     function p:delKeyItem(k) assert(self.key == k) self.key = nil end
     function p:getFreeSlotsCount() return free end
+    function p:hasJob() return true end
     function p:getZoneID() return 1 end
     function p:messageSpecial() end
     function p:addItem(item)
@@ -127,9 +128,20 @@ for _, failed in ipairs({ false, true }) do
 end
 for option = 6, 8 do
     local failed = makePlayer(moonKey, 0, true)
+    local failedKey = failed.hasKeyItem
+    function failed:hasKeyItem(id) return id == xi.keyItem.TRAINERS_WHISTLE or failedKey(self, id) end
     reward(failed, 846, option)
     check(failed.key == moonKey and failed.completed == 0, 'moon failed grant ' .. option)
+    -- (a reward the menu does not offer: the pact without Summoner, the mount without the Trainer's Whistle)
+    if option > 6 then
+        local hidden = makePlayer(moonKey, 0)
+        function hidden:hasJob() return false end
+        reward(hidden, 846, option)
+        check(hidden.key == moonKey and hidden.rewards == 0 and hidden.completed == 0, 'moon hidden ' .. option)
+    end
     local granted = makePlayer(moonKey, 0)
+    local hasKey = granted.hasKeyItem
+    function granted:hasKeyItem(id) return id == xi.keyItem.TRAINERS_WHISTLE or hasKey(self, id) end
     reward(granted, 846, option)
     check(not granted.key and granted.completed == 1, 'moon granted ' .. option)
 end

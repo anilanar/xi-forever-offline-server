@@ -381,6 +381,45 @@ do
     squadScrollsOn, GetPlayerByID, xi.v2 = before, world, nil
 end
 
+-- 10. (2026-12-27) the spells only an optional job casts have no scroll in this world: a mate whose player learns from
+-- scrolls gets them by level, as its player does; a spell it shares with the era's jobs still needs its scroll
+do
+    local HC = 1
+    local players = { [HC] = entity({ id = HC }) }
+    local before, world = squadScrollsOn, GetPlayerByID
+    GetPlayerByID = function(id) return players[id] end
+    squadScrollsOn = function(player) return player ~= nil end
+    xi.v2 = { member = { heldBy = function() return HC end } }
+    local own = dofile(LUA .. '/optional_jobs_spells_data.lua')
+    local geoHigh, geoTop, helix
+    for _, row in ipairs(own[21]) do
+        if row[1] >= 18 and row[1] <= 40 and not geoHigh then geoHigh = row[2] end
+        if row[1] > 60 and not geoTop then geoTop = row[2] end
+    end
+    for _, row in ipairs(own[20]) do
+        if row[1] >= 18 and not helix then helix = row[2] end
+    end
+    SPELLS[geoHigh] = { lv = { [21] = 30 }, tool = 0 }
+    SPELLS[geoTop] = { lv = { [21] = 70 }, tool = 0 }
+    SPELLS[helix] = { lv = { [20] = 18 }, tool = 0 }
+    SPELLS[150] = { lv = { [21] = 40, [20] = 40, [4] = 30 }, tool = 0 } -- a shared spell (as Stone III)
+    clock = clock + 61
+    P = dofile(LUA .. '/bots_party.lua')
+
+    local geo = entity({ id = 1050, job = 21, lvl = 60 })
+    P.learn(geo)
+    check(geo.spells[geoHigh] == true, 'scrolls on: a squad Geomancer has its own spell of level 30')
+    check(not geo.spells[geoTop], '... not one above its level')
+    check(not geo.spells[150], '... and a spell it shares with a Black Mage still needs its scroll')
+    local sch = entity({ id = 1051, job = 3, lvl = 75, sjob = 20, slvl = 37 })
+    P.learn(sch)
+    check(sch.spells[helix] == true and not sch.spells[150], 'a White Mage with a Scholar support job: the helix, not the shared spell')
+    local blm = entity({ id = 1052, job = 4, lvl = 75 })
+    P.learn(blm)
+    check(not blm.spells[150] and not blm.spells[geoHigh], 'a Black Mage: nothing changes')
+    check(P.ownSpell(21, geoHigh) and not P.ownSpell(4, geoHigh) and not P.ownSpell(21, 150), 'ownSpell: by job and spell')
+    squadScrollsOn, GetPlayerByID, xi.v2 = before, world, nil
+end
 io.write(string.format('%d passed, %d failed\n', passed, failed))
 if failed > 0 then
     error('failures')

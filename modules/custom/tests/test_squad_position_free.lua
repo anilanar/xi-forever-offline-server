@@ -68,6 +68,35 @@ do
     thf.dist[50] = 2 -- (in melee reach, in FRONT of the enemy: not behind)
     local function ask(id, at) thf:setLocalVar('SQUAD_SATA_REQ', id); thf:setLocalVar('SQUAD_SATA_REQ_AT', at or now); thf:setLocalVar('SQUAD_SATA_TGT', 0) end
 
+    -- A V2 character uses recast IDs. An ability ID can be another job's recast.
+    xi.objType = { PC = 1, TRUST = 16 }
+    GetAbility = function(id)
+        return { getRecastID = function() return id == TA and 66 or 64 end }
+    end
+    for _, pair in ipairs({ { TA, 66 }, { SA, 64 } }) do
+        local ability, recast = pair[1], pair[2]
+        thf.getObjType = function() return xi.objType.PC end
+        thf.recast[ability] = true
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_READY') == ability, 'unrelated recast must not veto JA ' .. ability)
+        thf.recast[ability], thf.recast[recast] = nil, true
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_REQ') == 0, 'true character recast blocks JA ' .. ability)
+        thf.getObjType = function() return xi.objType.TRUST end
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_READY') == ability, 'trust ignores character recast ' .. recast)
+        thf.recast[ability], thf.recast[recast] = true, nil
+        ask(ability)
+        J.thiefManaged(thf, 75, enemy, now)
+        check(thf:getLocalVar('SQUAD_SATA_REQ') == 0, 'trust uses JA ID for recast ' .. ability)
+        thf.recast[ability] = nil
+    end
+    thf.getObjType, GetAbility = nil, nil
+    xi.objType = nil
+
     ask(J.SA)
     check(J.thiefManaged(thf, 75, enemy, now) == 0 and thf:getLocalVar('SQUAD_SATA_READY') == J.SA,
           'SA asked for, in front of the enemy within 4: ready at once, no flank')

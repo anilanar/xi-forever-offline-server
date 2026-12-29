@@ -1313,6 +1313,7 @@ local function realLinkWaits()
     local wait = assert(s:match('\nxi%.bots%.PULL_LINK_WAIT = %d+'), 'bots.lua: PULL_LINK_WAIT was not found')
     local body = assert(s:match('\nxi%.bots%.linkWaits = function.-\nend\n'), 'bots.lua: linkWaits was not found')
     xi.bots    = {}
+    xi.v2      = { member = { isCampPuller = function(camp, who) return camp.pullerBot == who:getID() end } } -- (v2/member.lua, a mate as the puller)
     local func = assert(loadstring(flee .. wait .. body))
     setfenv(func, setmetatable({ os = { time = function() return math.floor(clock) end } }, { __index = _G }))()
 end
@@ -1340,7 +1341,7 @@ for _, asked in ipairs({ true, false }) do -- (with the server's own answer, and
         return player, mate, c, pulled, link
     end
     local function finished()
-        xi.bots = nil
+        xi.bots, xi.v2 = nil, nil
         done()
     end
 
@@ -1354,6 +1355,14 @@ for _, asked in ipairs({ true, false }) do -- (with the server's own answer, and
     check(player.target == pulled, 'and stays on it' .. how)
     pulled.hp, W.locals.SQUAD_CAMP_FOCUS = 0, nil
     check(run(20, function() return (link.hits or 0) > 2 end), 'then the link' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    local other = ent(1, 16002001, 'Other', c.x + 1, c.z)
+    W.party[3]  = other
+    other.target = link
+    run(10)
+    check(not player:isEngaged() and link.hits == nil, 'the link still waits when a mate hits it already (since v0.5.10)' .. how)
     finished()
 
     player, mate, c, pulled, link = pull()

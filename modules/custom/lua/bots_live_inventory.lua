@@ -15,7 +15,7 @@
 --
 -- When it runs:
 --   * town: before each gear check (bots.lua town life, job changes), at most once per TOWN_GAP per bot;
---   * field: every FIELD_CHECK seconds, a bot outside town below INV.RESERVE free tidies ('loot': merge, gear to the
+--   * field: roughly every five seconds, a bot outside town below INV.RESERVE free tidies ('loot': merge, gear to the
 --     wardrobes, junk only below HARD_MIN), at most once per LOOT_GAP.
 --   * trade: when a player offers it a trade (C1 addendum) and it has fewer than INV.TRADE_ROOM free, every time.
 --     Town: put away and sell; field: trash known cheap junk (and, with no slot at all, its least valuable item). If it
@@ -217,10 +217,8 @@ if type(upstreamScrollUse) == 'function' then
     end
 end
 
--- field: a bag getting full outside town (loot, rewards). A free-slot count per online bot every FIELD_CHECK seconds
+-- field: a bag getting full outside town (loot, rewards). A free-slot count per online bot roughly every five seconds
 -- (no C++ scan): the tidy itself runs only below the reserve, at most once per LOOT_GAP per bot.
-local FIELD_CHECK = 5
-local lastField = 0
 local UPKEEP = 300 -- (seconds between two upkeeps of one bot: dress, learn scrolls; the user: a catch-all every few minutes)
 local SHOP_GAP = 300 -- (seconds between two gear checks of a party bot in town)
 local lastShop = {}
@@ -229,17 +227,12 @@ local withPlayer = INV.withPlayer
 local seenLevel, nextUpkeep = {}, {} -- [botId] = job * 100 + level last seen / os.time() of its next upkeep
 -- (2026-12-02 session A2: a scroll won in the field waited for the next town visit or a full bag) a bot that just got a
 -- spell scroll (bots_live_loot.lua's pool trace calls xi.botsLearnSoon) learns it as soon as it is out of combat
-INV.learnQueue = INV.learnQueue or {} -- [botId] = os.time() it got a scroll
+INV.learnQueue = INV.learnQueue or {} -- [botId] = timestamp when it got a scroll
 xi.botsLearnSoon = function(bot)
-    INV.learnQueue[bot:getID()] = os.time()
+    INV.learnQueue[bot:getID()] = GetSystemTime()
 end
 
-local function fieldBot(id)
-    local bot = GetPlayerByID(id)
-    if not bot then
-        return
-    end
-
+local function fieldBot(id, bot)
     -- (2026-12-02 field review: a bot in a party never runs upstream's gear check) a level or job change -
     -- a level up, a Level Sync on or off, a new job - may make gear and scrolls it carries usable: it dresses
     -- and learns soon; and every UPKEEP seconds (spread) the same, for anything else it got in the field
@@ -301,63 +294,6 @@ local function fieldBot(id)
     end
 end
 
--- (2026-12-27, krazy's FFXI-4001) every bot that was due went in one go, inside one tick of the map server: 2-3 seconds of
--- standstill with many bots in town, and at 15 seconds the watchdog stops the server. Now a round is a queue: each second
--- takes bots until FIELD_BUDGET is used up (always at least one), the rest wait for the next second, and a new round
--- starts when the last one is done.
-local FIELD_BUDGET = 0.15 -- seconds per tick
-local round, roundAt = {}, 1
-local function fieldTick()
-    if L.mode('inventory') == 'off' or type(BotList) ~= 'function' then
-        round, roundAt = {}, 1
-        return
-    end
-
-    if round[roundAt] == nil then
-        if os.time() - lastField < FIELD_CHECK then
-            return
-        end
-
-        lastField = os.time()
-        for id, at in pairs(INV.learnQueue) do
-            local okB, bot = pcall(GetPlayerByID, id)
-            if not okB or not bot or os.time() - at > 600 or L.mode('inventory') ~= 'on' then
-                INV.learnQueue[id] = nil
-            elseif not bot:isEngaged() and type(INV.learnNow) == 'function' then
-                INV.learnQueue[id] = nil
-                INV.DRY = false
-                pcall(INV.learnNow, bot)
-                -- (2026-12-05) and a Corsair die it looted (spells from scrolls on: bots_party.lua P.learnDice)
-                if type(xi.bots.learnDice) == 'function' then
-                    pcall(xi.bots.learnDice, bot)
-                end
-            end
-        end
-
-        round, roundAt = {}, 1
-        for id, row in pairs(BotList() or {}) do
-            if row.online then
-                round[#round + 1] = id
-            end
-        end
-    end
-
-    local working = type(BotWorkingOn) == 'function' and BotWorkingOn or function() end
-    local clock = type(BotElapsedSeconds) == 'function' and BotElapsedSeconds or os.clock -- (os.clock is CPU time on Linux)
-    local start = clock()
-    while round[roundAt] ~= nil do
-        local id = round[roundAt]
-        roundAt = roundAt + 1 -- (first: a bot that fails is not tried again and again)
-        working(id)
-        pcall(fieldBot, id)
-        if clock() - start >= FIELD_BUDGET then
-            break
-        end
-    end
-
-    working(0)
-end
-
 -- (2026-12-02 head-start test: 822 quest rewards lost to full bags) before upstream's head start and its away-time
 -- catch-up (bots_growth.lua G.headStart / G.catchUp: quests and missions with rewards) a bot short of room tidies:
 -- surplus sold, cheap junk thrown away, as at a town visit (the history it gets covers town visits too)
@@ -381,22 +317,7 @@ do
 end
 
 if xi.bots and type(xi.bots.onTick) == 'function' then
-    L.extend(xi.bots, 'onTick', 'inventory', function(onTick, ...)
-        if type(BotInventoryProgress) == 'function' then
-            BotInventoryProgress(true)
-        end
-
-        pcall(fieldTick)
-        if type(BotInventoryProgress) == 'function' then
-            BotInventoryProgress(false)
-        end
-
-        if next(INV.learning or {}) and type(INV.checkLearning) == 'function' then
-            pcall(INV.checkLearning)
-        end
-
-        return onTick(...)
-    end)
+    require('modules/custom/lua/bots_bag_upkeep').install(L, INV, fieldBot)
 end
 
 -- trade: a player offered it a trade (bots.cpp's hook in the gift open step, about 1.5 s after the request)

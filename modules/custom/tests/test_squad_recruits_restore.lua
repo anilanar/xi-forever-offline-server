@@ -297,12 +297,28 @@ for i = 1, R.MAX_OWNED do
 end
 restore(24, { 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218 })
 before = #made
+do
+    clear(q)
+    local total, clashes, checked = R.conversionCheck(q)
+    local text = toldText(q)
+    check(checked and total == 18 and #clashes == 0 and not has(text, 'more than 18'),
+        'conversion check counts a restored body once, even at the limit')
+    check(has(text, 'Matea: keeps its previous character') and has(text, 'Mater: keeps its previous character'),
+        'both ends of the restored roster show the existing character')
+    check(#made == before and st[16001001].mate == 101 and st[16001018].mate == 118,
+        'checking the roster neither enlists nor changes links')
+    clear(q)
+end
 check(R.enlist(q, '1', true, 201) == true and st[16001001].mate == 201 and #made == before, 'a full squad of ' .. R.MAX_OWNED .. ', restored: its squadmates serve again: ' .. toldText(q))
 check(R.enlist(q, '18', true, 218) == true and st[16001018].mate == 218 and #made == before, 'the last one too')
 -- ... but one more than that is still refused
 st[16001002].off = 1 -- (the second was set aside by an older server: bringing it back makes nineteen)
 bots[16001900] = { name = 'Extra' }
 st[16001900] = { owner = 24, at = T, out = 0, name = 'Extra', mj = 1, ml = 1, sj = 0, sl = 0, ws = {}, mate = 0, built = 1, off = 0, snap = '', rec = 1 }
+clear(q)
+R.conversionCheck(q)
+check(has(toldText(q), 'Mateb: would stay as it is') and has(toldText(q), 'Matec: keeps its previous character'),
+    'a released body still needs a free place, a counted one does not')
 clear(q)
 check(R.enlist(q, '2', true, 202) == false and has(toldText(q), 'which is the most one adventurer may have'), 'one that was set aside counts as one more: the limit holds: ' .. toldText(q))
 st[16001900], bots[16001900] = nil, nil

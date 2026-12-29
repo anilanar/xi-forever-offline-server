@@ -68,7 +68,41 @@ check('other fields read through', r.onInstanceCreated == 'kept' and r.registryR
 check('same wrapped table each time', GetCachedInstanceScript(50, 'lebros_supplies') == r)
 check('missing script stays nil', GetCachedInstanceScript(50, 'no_such_instance') == nil)
 check('the zone is passed on too', GetCachedInstanceScript(51, 'lebros_supplies') == nil)
+
+-- bot players: Guest was invited by Hero, Friend is a second player in the party without orders, Wild has a party of bots
+local guest  = char(5, 50, false)
+local friend = char(6, 50, false)
+local wild   = char(7, 50, false)
+local buddy  = char(8, 50, true)
+local parties = { [5] = { friend, hero, guest }, [7] = { wild, buddy }, [6] = { friend, hero, guest } }
+for _, c in ipairs({ guest, friend, wild }) do
+    function c:getParty() return parties[self.id] end
+    function c:getPartyLeader() return parties[self.id] and parties[self.id][1] end
+end
+BotIsBot = function(id) return id == 2 or id == 3 or id == 5 or id == 7 or id == 8 end
+check('invited bot passes for a player of its party', r.entryRequirements(guest) == true)
+check('a second player needs orders of its own', r.entryRequirements(friend) == false)
+check('a bot does not pass for another bot', r.entryRequirements(wild) == false)
+parties[7] = { buddy, wild, hero }
+check('a party led by a bot: a guest does not pass for it', r.entryRequirements(wild) == false)
+check('mate still passes for its owner', r.entryRequirements(mate) == true)
+other.orders = true
+other.zone = 51
+parties[3] = { stray, hero }
+function stray:getParty() return parties[3] end
+check('a mate passes for its own player only', r.entryRequirements(stray) == false)
+hero.zone = 51
+check('invited bot: its player is in another zone', r.entryRequirements(guest) == false)
+hero.zone = 50
+rules.entryRequirements = function() return false end
+check('invited bot: the right to register counts too', r.entryRequirements(guest) == true)
+rules.entryRequirements = function(p) return p.orders == true end
+parties[5] = nil
+check('invited bot without a party', r.entryRequirements(guest) == false)
+parties[5] = { friend, hero, guest }
+check('... and in it again', r.entryRequirements(guest) == true)
 hero.orders = false
+check('invited bot: its player has no orders', r.entryRequirements(guest) == false)
 check('owner without orders: mate refused', r.entryRequirements(mate) == false)
 rules.entryRequirements = function() error('boom') end
 check('an error in the rules is a no', r.entryRequirements(hero) == false)

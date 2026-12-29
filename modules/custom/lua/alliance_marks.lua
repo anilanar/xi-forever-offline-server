@@ -1439,6 +1439,9 @@ M.decide = function(bot, st, leader)
     camp.mark, camp.back, camp.spot = slot.mark, back, spot
     camp.paused = real and real.paused or nil
     camp.waitIds = real and real.waitIds or nil
+    -- The mark controls positioning, but only the puller's camp decides
+    -- when the incoming monster and its links have arrived.
+    camp.pullCamp = real and real.state == 'pulling' and real or nil
     camp.other = real ~= nil and (real.x ~= mark.x or real.z ~= mark.z)
 
     local key = string.format('%s:%.1f:%.1f:%d:%.1f', slot.mark, mark.x, mark.z, slot.index, slot.gap)
@@ -1447,10 +1450,11 @@ M.decide = function(bot, st, leader)
         st.campSpot == nil or
         st.campSpot.zone ~= zoneId or
         st.campSpot.cx ~= mark.x or
+        st.campSpot.cy ~= mark.y or
         st.campSpot.cz ~= mark.z
     then
         st.markSlotKey = key
-        st.campSpot = { zone = zoneId, cx = mark.x, cz = mark.z, x = spot.x, y = spot.y, z = spot.z }
+        st.campSpot = { zone = zoneId, cx = mark.x, cy = mark.y, cz = mark.z, x = spot.x, y = spot.y, z = spot.z }
         st.campNear, st.campStuck = nil, 0
     end
 

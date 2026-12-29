@@ -376,7 +376,9 @@ end
 -- squad_summoner.lua S.SWAP_SECONDS. force: not held by the switch time (a Rule Set's pact, whose timer decides: Pets.usePact;
 -- back to the chosen avatar after one). up: a resting one stands up for it (a pact); else it stays seated and nothing is called.
 -- Returns true when name is out now.
-function Pets.swapTo(bot, name, force, up)
+-- A new manual name may override release for this attempt. The caller clears
+-- the hold only after the order succeeds.
+function Pets.swapTo(bot, name, force, up, manualOrder)
     local okS, S = pcall(require, 'modules/custom/lua/squad_summoner')
     if not okS or type(S) ~= 'table' or name == nil then
         return false
@@ -386,7 +388,7 @@ function Pets.swapTo(bot, name, force, up)
         return true
     end
 
-    if released(bot) or (not up and seated(bot)) or not petZone(bot) then
+    if (not manualOrder and released(bot)) or (not up and seated(bot)) or not petZone(bot) then
         return false
     end
 
@@ -430,11 +432,11 @@ function Pets.orderAvatar(bot, index)
         return false
     end
 
-    bot:setLocalVar('SMN_RELEASED_UNTIL', 0) -- (named after "release": it may come again)
-    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true) then
+    if not Pets.swapTo(bot, prefs.S.AVATARS[index], true, false, true) then
         return false
     end
 
+    bot:setLocalVar('SMN_RELEASED_UNTIL', 0)
     bot:setLocalVar('SMN_ORDER', index)
     bot:setLocalVar('SMN_ORDER_LEADER', bot:getLocalVar('GAMBIT_LEADER'))
     bot:setLocalVar('SMN_MANUAL_UNTIL', now() + prefs.S.MANUAL_SECONDS)
@@ -1022,7 +1024,8 @@ end
 -- (2026-12-11, Gambits on bot bodies E) a Beastmaster bot's Reward is the real ability now, as a player's: Pet Food in the
 -- ammo slot (the best for its level from its bag is put there when none is), its recast, its own healing (MND, Reward gear).
 -- Before, the pet got 30 % of its HP for nothing. No Pet Food: no Reward (the rule waits; trade it Pet Food).
--- Returns done, and when not done why: 'recast' (Reward is recharging), or nil (it cannot use Reward at all).
+-- A recast or a failed equipment/action request waits. Only a bot without
+-- usable supplies or the ability qualifies for the existing fallback.
 function Pets.reward(bot)
     if bot:getMainLvl() < Pets.REWARD_LEVEL or type(BotAbility) ~= 'function' or not xi.jobAbility or not xi.jobAbility.REWARD then
         return false
@@ -1040,9 +1043,16 @@ function Pets.reward(bot)
     end
 
     local foods = xi.job_utils and xi.job_utils.beastmaster and xi.job_utils.beastmaster.petFoodData or {}
-    local okA, inAmmo = pcall(function()
+    local function usableAmmo()
+        -- Use the same level check as Beastmaster's checkReward after sync.
+        if xi.equipment and type(xi.equipment.getUsableEquipID) == 'function' then
+            return xi.equipment.getUsableEquipID(bot, xi.slot.AMMO)
+        end
+
         return bot:getEquipID(xi.slot.AMMO)
-    end)
+    end
+
+    local okA, inAmmo = pcall(usableAmmo)
 
     if not (okA and foods[inAmmo] ~= nil) then
         local food = petFoodFor(bot)
@@ -1050,16 +1060,22 @@ function Pets.reward(bot)
             return false
         end
 
-        local okE = pcall(function()
+        local okE, equipped = pcall(function()
             bot:equipItem(food, xi.inv.INVENTORY, xi.slot.AMMO)
+            -- equipItem is void even when the swap is refused.
+            return usableAmmo()
         end)
-        if not okE then
-            return false
+        if not okE or equipped ~= food then
+            return false, 'retry'
         end
     end
 
     -- (on itself: the ability's script feeds the pet)
-    return BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) == true
+    if not BotAbility(bot:getID(), xi.jobAbility.REWARD, bot) then
+        return false, 'retry'
+    end
+
+    return true
 end
 
 -- (review of #88) a Beastmaster bot tends its pet: the real Reward when it carries Pet Food and has the level; else the
@@ -1074,7 +1090,7 @@ function Pets.tend(bot, pet)
     end
 
     local t = now()
-    if why == 'recast' or t < bot:getLocalVar('BOT_PET_TEND_AT') then
+    if why == 'recast' or why == 'retry' or t < bot:getLocalVar('BOT_PET_TEND_AT') then
         return false
     end
 
@@ -1086,6 +1102,16 @@ function Pets.tend(bot, pet)
     end
 
     return ok
+end
+
+-- petAttack has no success result. petutils::AttackTarget silently ignores
+-- a pet that cannot act. Confirm the target before starting a rule wait.
+local function sendPet(bot, target)
+    local id = target:getID()
+    bot:petAttack(target)
+    local pet = petOf(bot)
+    local foe = pet and pet:getTarget()
+    return foe ~= nil and foe:getID() == id
 end
 
 -- (Gambits-only plan, unified gambits) a pet command rule of the bot's Rule Set (squad_pet_rule.lua for a squad mate): the
@@ -1124,8 +1150,7 @@ function Pets.command(bot, command)
             return false
         end
 
-        bot:petAttack(target)
-        return true
+        return sendPet(bot, target)
     elseif command == commands.HEEL then
         if pet == nil or pet:getTarget() == nil then
             return false
@@ -1280,7 +1305,7 @@ function Pets.fight(bot, st, target)
         end
     end
 
-    -- (sent again every 10 s: a pet that was only just called may miss the first order)
+    -- Renew a confirmed order every 10 s. A refused one can retry next turn.
     -- (A) not with normal attacks turned off in its Summoner section: only its Blood Pacts reach the enemy
     if prefs ~= nil and not prefs.settings.engage then
         st.petTarget = tid
@@ -1296,10 +1321,8 @@ function Pets.fight(bot, st, target)
             end)
         end
     elseif st.petTarget ~= tid or t >= (st.petOrderAt or 0) then
-        st.petTarget, st.petOrderAt = tid, t + 10
-        pcall(function()
-            bot:petAttack(target)
-        end)
+        local ok, engaged = pcall(sendPet, bot, target)
+        st.petTarget, st.petOrderAt = tid, t + (ok and engaged and 10 or 1)
     end
 
     local job = bot:getMainJob()

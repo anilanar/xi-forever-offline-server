@@ -742,7 +742,15 @@ M.pass = function(id, bot, owner, e, t, inParty)
         sheets[id].text = nil -- (written again below, with what the wishes changed)
     end
 
-    if wished or t - (readAt[id] or 0) >= M.READ_EVERY then
+    -- A job change replaces both job groups. Publish the current rows on
+    -- this pass, keeping the usual interval for unchanged recruits.
+    local sheet = sheets[id]
+    if
+        wished or
+        t - (readAt[id] or 0) >= M.READ_EVERY or
+        sheet.job ~= bot:getMainJob() or
+        sheet.level ~= bot:getMainLvl()
+    then
         if refresh(id, bot, e, t) then
             dirty = true
         end

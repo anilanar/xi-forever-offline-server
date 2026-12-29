@@ -45,6 +45,8 @@ struct LazyLoadState
     bool                   asyncMode{ false };
     std::set<xi::ZoneId>   managedZones{};
     std::queue<xi::ZoneId> loadQueue{};
+    std::set<xi::ZoneId>   loading{};            // (XI: Forever Offline) entities not all in yet: nobody is let in
+    bool                   switchedOff{ false };  // (XI: Forever Offline) only the switched off expansions' zones wait
 };
 
 } // namespace detail

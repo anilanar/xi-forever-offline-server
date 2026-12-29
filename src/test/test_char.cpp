@@ -203,7 +203,15 @@ auto TestChar::create(const xi::ZoneId zoneId, const CharRace race) -> std::uniq
                 throw std::runtime_error("Unable to get max character ID");
             }
 
-            const auto charName = std::format("T{}", charId);
+            // XI: Forever Offline (2026-12-25) letters only, as a real character's name: "T" and the id in letters
+            // (20000000 -> Tbrtjkm). The squad's ownership check compares the owner's name with its digits and
+            // signs removed (squad_recruits.lua plainName), so "T20000000" never matched and no test could call
+            // a squad mate.
+            std::string charName = "T";
+            for (uint32 rest = charId; rest > 0; rest /= 26)
+            {
+                charName.push_back(static_cast<char>('a' + rest % 26));
+            }
 
             char_mini mini = {
                 .m_name   = {},

@@ -5,8 +5,8 @@
 -- The add-on's window (addons-src/craftzilla, /craftzilla) is the XIFO app's Crafting screen. Here is what stands behind
 -- it in the game: !craftzilla, which the window sends for the player. One craft takes the materials and the crystal out
 -- of the bags the character carries (inventory, Mog Satchel, Mog Sack, Mog Case; never what is worn), rolls the result
--- with the game's own crafting numbers (craftzilla_rules.lua, the same file the app's engine.ts was ported to: the plain
--- skill, no gear, food or guild support), puts the result into the inventory and raises the skill, right away. The
+-- with the game's own crafting numbers (craftzilla_rules.lua, the same file the app's engine.ts was ported to: with
+-- the character's crafting gear, guild support and food), puts the result into the inventory and raises the skill, right away. The
 -- character does no crafting animation and can keep playing.
 --
 --   !craftzilla hello                  what the window needs to know: rates, content, skills, gil
@@ -114,19 +114,26 @@ end
 -- recipe is measured against, the guild rings (SYNTH_ANTI_HQ_*, mods 144-151): +1% success and no HQ, and (2026-12-12)
 -- the Pankration skill rings (WOODWORKING_SKILLUP_RATE..COOKING_SKILLUP_RATE, mods 1223-1230): more skill-up chance
 local MOD_CRAFT, MOD_RING, MOD_SKILLUP = 128, 144, 1223
+-- (2026-12-28) and what food, advanced guild support and some gear add. The skill of guild support needs nothing of its
+-- own: the Imagery effect raises WOOD..COOK, as gear does. SYNTH_SUCCESS_RATE, SYNTH_SKILL_GAIN, SYNTH_MATERIAL_LOSS,
+-- SYNTH_HQ_RATE; SYNTH_MATERIAL_LOSS_FIRE.._DARK and _WOODWORKING.._COOKING
+local MOD_SUCCESS, MOD_GAIN, MOD_LOSS, MOD_HQ, MOD_LOSS_ELEMENT, MOD_LOSS_CRAFT = 851, 852, 861, 862, 917, 925
 local function modOf(player, id)
     local ok, v = pcall(function() return player:getMod(id) end)
     return ok and tonumber(v) or 0
 end
 
 CZ.skillsOf = function(player)
-    local s = { skill = {}, rank = {}, bonus = {}, ring = {}, up = {} }
+    local s = { skill = {}, rank = {}, bonus = {}, ring = {}, up = {}, loss = { all = modOf(player, MOD_LOSS), element = {}, craft = {} },
+        success = modOf(player, MOD_SUCCESS), gain = modOf(player, MOD_GAIN), hq = modOf(player, MOD_HQ) }
     for c = 0, 7 do
         s.skill[c] = player:getCharSkillLevel(SKILL0 + c)
         s.rank[c] = player:getSkillRank(SKILL0 + c)
         s.bonus[c] = modOf(player, MOD_CRAFT + c)
         s.ring[c] = modOf(player, MOD_RING + c) ~= 0
         s.up[c] = modOf(player, MOD_SKILLUP + c)
+        s.loss.element[c] = modOf(player, MOD_LOSS_ELEMENT + c)
+        s.loss.craft[c] = modOf(player, MOD_LOSS_CRAFT + c)
     end
 
     return s
@@ -620,10 +627,10 @@ CZ.craft = function(player, id, rebuy, rng)
     end
 
     -- the roll, then what it used: the crystal always; in a break only the materials that were lost
-    local outcome = R.rollSynth(recipe, s, world, rng)
+    local outcome, broke = R.rollSynth(recipe, s, world, rng)
     local using, lost, item, qty = { { crystal, 1 } }, {}, 0, 0
     if outcome == 'fail' then
-        lost = R.rollLoss(recipe, rng)
+        lost = R.rollLoss(recipe, rng, s, broke)
         for _, ingredient in ipairs(lost) do
             using[#using + 1] = { ingredient, 1 }
         end

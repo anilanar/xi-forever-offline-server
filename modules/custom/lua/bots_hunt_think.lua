@@ -590,9 +590,14 @@ function H.think(bot, st)
             partyFoe = nil -- (2026-12-05: too strong on the way to camp: the party walks on)
         end
 
-        local target = mob or (leader:isEngaged() and leader:getTarget()) or H.leaderFight(lh) or partyFoe or nil
+        -- The leader can still be facing its last kill when the next fight reaches camp.
+        local target = mob or (leader:isEngaged() and leader:getTarget()) or nil
+        if not target or not target:isAlive() then
+            target = H.leaderFight(lh) or partyFoe
+        end
+
         local camp = (lh and lh.camp) or h.camp
-        if target and target:isAlive() then
+        if target then
             BotHeal(id, false)
             -- the leader is out pulling: the party holds the camp (each at its own place around it) and takes the
             -- monster when it is brought in. (Everyone used to run out with the leader and fight wherever it was.)

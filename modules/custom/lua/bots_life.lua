@@ -38,7 +38,7 @@ for nation, zones in pairs(HOME) do
     end
 end
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local RACE_WEIGHT = { 16, 14, 14, 10, 14, 12, 12, 8 }
 local KIND_WEIGHT = { rest = 40, ah = 25, idle = 35 }
 local EMOTES = { 'WAVE', 'LAUGH', 'THINK', 'YES', 'NO', 'BOW', 'CHEER', 'CLAP', 'SMILE', 'DOUBT', 'HUH', 'SIGH', 'STRETCH', 'GRIN', 'JOY' }
@@ -671,6 +671,23 @@ local function chooseSpot(bot, zoneId)
 
     local i = list[rnd(1, #list)]
     return i, spots[i]
+end
+
+-- (realistic travel) where a bot walks when its player sent it home: one spot in a town of its nation, the same one for as
+-- long as the server runs, so that members sent home together share the way (nil: no town known). Not one cut off from the
+-- town (a moored boat, a balcony)
+local homePlaces = {}
+function L.homePlace(bot)
+    local nation = bot:getNation()
+    for _ = 1, homePlaces[nation] == nil and 10 or 0 do
+        local zoneId, spot = homeSpot(nation)
+        if spot ~= nil and BotGroundLeadsOn(zoneId, spot.x, spot.y, spot.z) then
+            homePlaces[nation] = { zone = zoneId, x = spot.x, y = spot.y, z = spot.z, rot = spot.rot }
+            break
+        end
+    end
+
+    return homePlaces[nation]
 end
 
 function L.idle(bot, st)

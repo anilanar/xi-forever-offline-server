@@ -28,9 +28,9 @@ local JA_RECAST   = 60     -- seconds before a job ability the server refused is
 local JA_RETRY    = 5      -- (2026-11-28) seconds after a use before its recast is looked at (it starts when the ability goes)
 local RANGE       = 20     -- yalms: party members it helps
 
-local NO_MELEE = { [3] = true, [4] = true, [10] = true, [15] = true } -- WHM, BLM, BRD, SMN
-local TANKS = { [1] = true, [7] = true, [13] = true }                 -- WAR, PLD, NIN
-local CASTERS = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true }
+local NO_MELEE = { [3] = true, [4] = true, [10] = true, [15] = true, [20] = true, [21] = true } -- WHM, BLM, BRD, SMN, SCH, GEO
+local TANKS = { [1] = true, [7] = true, [13] = true, [22] = true }    -- WAR, PLD, NIN, RUN
+local CASTERS = { [3] = true, [4] = true, [5] = true, [10] = true, [15] = true, [16] = true, [20] = true, [21] = true }
 
 local profiles = {}        -- ['job:lvl:sub:sublvl'] = gambit list
 local families             -- [family id] = { spell ids, best last }
@@ -1135,6 +1135,27 @@ end
 local SCROLL_LEVEL = 18
 local SCROLL_ITEM  = 4608   -- scroll item id = 4608 + spell id
 local BLU          = 16
+-- (2026-12-27, the owner: "what about the launcher's choice that needs a scroll?") The spells only the optional jobs
+-- cast (helices, storms, Klimaform; every Indi and Geo spell; Foil) have no scroll in this world: a player learns them
+-- at their level (optional_jobs_unlock.lua). A squad mate's character never logs in, so with "spells from scrolls" on
+-- a squad Geomancer knew 8 of its 60 spells and a Scholar no helix at all. They come by level for a mate too.
+local OWN -- [job] = { [spell id] = true }
+local function ownSpell(job, id)
+    if OWN == nil then
+        OWN = {}
+        local ok, data = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for j, list in pairs(ok and type(data) == 'table' and data or {}) do
+            OWN[j] = {}
+            for _, row in ipairs(list) do
+                OWN[j][row[2]] = true
+            end
+        end
+    end
+
+    return OWN[job] ~= nil and OWN[job][id] == true
+end
+
+P.ownSpell = ownSpell
 -- is there a scroll for this spell? (2026-11-19, Paturu: a level 9 white mage bot never cast Protectra) this used to ask
 -- GetItemByID, which does not work from Lua on this server, so since 0.1.45 a bot learned no white/black magic, songs
 -- or ninjutsu at all beyond what it already knew. SquadScrollSpell (squad.cpp) answers from the item table.
@@ -1249,7 +1270,15 @@ function P.learn(bot)
     learnedKey[bot:getID()] = key
     local main, mlvl, sub, slvl = bot:getMainJob(), bot:getMainLvl(), bot:getSubJob(), bot:getSubLvl()
     local last = (main == BLU or sub == BLU) and 767 or 511
-    for id = 1, last do
+    -- (2026-12-25, optional jobs) a Geomancer's spells (Indi and Geo 768-827, the -ra spells 828-839) and a Rune
+    -- Fencer's Foil (840) lie above blue magic: without this range a squad Geomancer knew no Geomancy at all
+    local ranges = { { 1, last } }
+    if main == 21 or main == 22 or sub == 21 or sub == 22 then
+        ranges[2] = { 768, 900 }
+    end
+
+    for _, range in ipairs(ranges) do
+    for id = range[1], range[2] do
         local ok, need = pcall(function()
             local sp = GetSpell(id)
             if not sp then
@@ -1263,15 +1292,17 @@ function P.learn(bot)
 
             -- a spell players learn comes on a scroll (item 4608 + id): one without is a monster's (Diaga II).
             -- Summons (288-310) and blue magic (512+) don't come on scrolls.
+            -- (2026-12-27) a spell an optional job learns at its level (optional_jobs_spells_data.lua) needs no scroll:
+            -- Anemohelix has none in the item table, so a Scholar never learned it
             if id < 288 or (id > 310 and id < 512) then
-                if not hasScroll(id) then
+                if not hasScroll(id) and not ownSpell(main, id) and not ownSpell(sub, id) then
                     return false
                 end
             end
 
             local a, b = learnLevel(sp, main), learnLevel(sp, sub)
-            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL)) or
-                (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL))
+            return (a ~= nil and a <= mlvl and (not on or a < SCROLL_LEVEL or ownSpell(main, id))) or
+                (b ~= nil and b <= slvl and (not on or b < SCROLL_LEVEL or ownSpell(sub, id)))
         end)
 
         if ok and need and not bot:hasSpell(id) then
@@ -1279,6 +1310,7 @@ function P.learn(bot)
                 bot:addSpell(id, { silentLog = true })
             end)
         end
+    end
     end
 
     -- (2026-12-05) Corsair rolls are learned abilities: the server lets a player roll only after using the die. A bot
@@ -2121,8 +2153,12 @@ function P.pullOpen(bot, leader, mob, p)
     -- (2026-12-13) only an opener that really began counts as one of the 3 tries; refused: closer, then again
     local began = true
     if useProvoke then
-        p.provokes = (p.provokes or 0) + 1
-        BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        -- BotAbility returns false when the action packet was rejected.
+        -- Only submitted attempts get a wait and count toward the fallback.
+        began = BotAbility(id, xi.jobAbility.PROVOKE, mob)
+        if began then
+            p.provokes = (p.provokes or 0) + 1
+        end
     elseif useSpell and away <= PULL_CAST_RANGE then
         -- (at most 3 at one monster, as shots: when none of them brought it, it walks in and swings, as before)
         BotCast(id, spell, mob)

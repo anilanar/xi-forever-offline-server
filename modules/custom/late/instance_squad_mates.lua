@@ -1,5 +1,5 @@
 -----------------------------------
--- New squad mates in instances: Assault, Nyzul Isle, Salvage, the TOAU mission instances
+-- New squad mates and bot players in instances: Assault, Nyzul Isle, Salvage, the TOAU mission instances
 -- (XI: Forever Offline, 2026-12-15, Discord Soldier3rdclass: "my recruits didn't have assault tags and were unable to
 -- enter")
 --
@@ -9,8 +9,9 @@
 -- the whole party was turned away ("a party member does not meet the requirements").
 --
 -- Here a squad mate's body passes that check when its player is in the same zone and passes the same instance's rules
--- (to register it or to join it). Nothing is given to the mate (no key item, no orders); a mate whose player left or
--- does not qualify gets the normal check. Battlefields (BCNMs, ENMs, Limbus) need nothing here: mates enter those
+-- (to register it or to join it). A bot player in a party led by a player passes the same way, for any player of that
+-- party who is in the zone and passes. Nothing is given to either (no key item, no orders); one whose player left or does not
+-- qualify gets the normal check. Battlefields (BCNMs, ENMs, Limbus) need nothing here: mates enter those
 -- through modules/custom/v2/arena.lua, and Dynamis has dynamis_squad_mates.lua.
 --
 -- How: instance.lua asks GetCachedInstanceScript(zone, name) for the instance's rules each time; only instance.lua
@@ -21,24 +22,35 @@ require('modules/module_utils')
 -----------------------------------
 local m = Module:new('instance_squad_mates')
 
--- the player holding this squad mate's body, when that player is here; nil otherwise
-local function ownerHere(player)
+-- the players here who may pass for this member: a squad mate's own player, or for a bot player the players of its party
+-- (not in a party led by a bot: its members go their own way and do not follow a guest)
+local function vouchers(member)
+    local function isBot(person)
+        return type(BotIsBot) == 'function' and BotIsBot(person:getID())
+    end
+
     local members = xi.v2 ~= nil and xi.v2.member or nil
-    if members == nil or type(members.heldBy) ~= 'function' then
-        return nil
+    local ownerId = members ~= nil and type(members.heldBy) == 'function' and tonumber(members.heldBy(member)) or 0
+    local people  = {}
+    if ownerId > 0 then
+        people = { GetPlayerByID(ownerId) }
+    elseif isBot(member) then
+        local leader = member:getPartyLeader()
+        people = leader ~= nil and not isBot(leader) and member:getParty() or {}
     end
 
-    local ownerId = tonumber(members.heldBy(player)) or 0
-    if ownerId <= 0 or ownerId == player:getID() then
-        return nil
+    local here = {}
+    for _, person in pairs(people) do
+        if
+            person:getID() ~= member:getID() and
+            person:getZoneID() == member:getZoneID() and
+            not isBot(person)
+        then
+            here[#here + 1] = person
+        end
     end
 
-    local owner = GetPlayerByID(ownerId)
-    if owner == nil or owner:getZoneID() ~= player:getZoneID() then
-        return nil
-    end
-
-    return owner
+    return here
 end
 
 local function passes(fn, who)
@@ -66,9 +78,10 @@ m:addOverride('GetCachedInstanceScript', function(zoneId, instanceName)
                 return true
             end
 
-            local ok, owner = pcall(ownerHere, player)
-            if ok and owner ~= nil then
-                return passes(rules.entryRequirements, owner) or passes(rules.registryRequirements, owner)
+            for _, person in ipairs(vouchers(player)) do
+                if passes(rules.entryRequirements, person) or passes(rules.registryRequirements, person) then
+                    return true
+                end
             end
 
             return false

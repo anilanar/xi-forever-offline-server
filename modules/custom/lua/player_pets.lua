@@ -112,6 +112,12 @@ function P.command(player, command)
         return false
     end
 
+    -- A Puppetmaster can have another pet out through a support job. Deactivate
+    -- would dismiss that pet and can even reset Activate when it is at full HP.
+    if job == PUP and pet ~= nil and not pet:isAutomaton() then
+        return false
+    end
+
     if name == 'CALL' and job == SMN then
         return callAvatar(player, which)
     elseif name == 'MANEUVER' then

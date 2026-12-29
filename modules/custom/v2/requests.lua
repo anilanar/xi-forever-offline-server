@@ -632,6 +632,10 @@ function Q.ability(bot, id, recastId, E, failed)
     -- left that state a tick later, without a recast)
     return Q.whenFree(bot, function(b)
         local sent, reason = E.use(b:getID(), id, b)
+        if sent == 'stop' then
+            return 'stop'
+        end
+
         return sent and started(b) and 'look', reason
     end, failed, E.busy, started)
 end

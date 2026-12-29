@@ -3810,6 +3810,66 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 predicateResults.push_back(both && (predicate.condition == G_CONDITION::PET_FIGHTS_ENEMY ? fights : !fights));
                 continue;
             }
+            case G_CONDITION::PET_FAR_FROM_ENEMY:
+            {
+                // XI: Forever Offline (2026-12-27, the optional jobs) the subject's pet - a Geomancer's luopan, which never
+                // moves - stands farther than N yalms from the enemy the subject fights: "Self: luopan farther than 15 ->
+                // Full Circle", so the next Geo spell can set a new one. False without a pet or without an enemy.
+                const auto* PPet = triggerTarget->PPet;
+                const auto* PFoe = triggerTarget->GetBattleTarget();
+                const bool  both = PPet != nullptr && !PPet->isDead() && PFoe != nullptr && !PFoe->isDead();
+                predicateResults.push_back(both && distance(PPet->loc.p, PFoe->loc.p) > static_cast<float>(predicate.condition_arg));
+                continue;
+            }
+            case G_CONDITION::NO_RUNE_FOR_CAST:
+            {
+                // XI: Forever Offline (2026-12-27, the optional jobs) the subject has no rune against the element its enemy last
+                // cast. The element is seen while the enemy casts and kept in "[Gambit]CastElement" (as NEED_ELE_BAREFFECT
+                // keeps it), where the action RUNE_DAY reads it. False until the enemy has cast something of an element.
+                const auto* PFoe = triggerTarget->GetBattleTarget();
+                if (PFoe != nullptr && !PFoe->isDead() && PFoe->PAI->IsCurrentState<CMagicState>())
+                {
+                    const auto* PSpell = static_cast<CMagicState*>(PFoe->PAI->GetCurrentState())->GetSpell();
+                    if (PSpell != nullptr && PSpell->getElement() >= xi::Element::Fire && PSpell->getElement() <= xi::Element::Dark && !dryRun)
+                    {
+                        POwner->SetLocalVar("[Gambit]CastElement", std::to_underlying(PSpell->getElement()));
+                    }
+                }
+
+                std::optional<xi::StatusEffect> fits = std::nullopt;
+                switch (static_cast<xi::Element>(POwner->GetLocalVar("[Gambit]CastElement")))
+                {
+                    case xi::Element::Fire:
+                        fits = xi::StatusEffect::Unda;
+                        break;
+                    case xi::Element::Ice:
+                        fits = xi::StatusEffect::Ignis;
+                        break;
+                    case xi::Element::Wind:
+                        fits = xi::StatusEffect::Gelus;
+                        break;
+                    case xi::Element::Earth:
+                        fits = xi::StatusEffect::Flabra;
+                        break;
+                    case xi::Element::Thunder:
+                        fits = xi::StatusEffect::Tellus;
+                        break;
+                    case xi::Element::Water:
+                        fits = xi::StatusEffect::Sulpor;
+                        break;
+                    case xi::Element::Light:
+                        fits = xi::StatusEffect::Tenebrae;
+                        break;
+                    case xi::Element::Dark:
+                        fits = xi::StatusEffect::Lux;
+                        break;
+                    default:
+                        break;
+                }
+
+                predicateResults.push_back(fits.has_value() && !triggerTarget->StatusEffectContainer->HasStatusEffect(fits.value()));
+                continue;
+            }
             case G_CONDITION::SC_PARTNER_READY:
             {
                 // (Gambits-only plan, phase 2b) another party member is ready to close what this member opens now
@@ -4366,9 +4426,22 @@ auto CGambitsContainer::CheckTrigger(const CBattleEntity* triggerTarget, const G
                 const bool onAdd = PEnemy != nullptr && PEnemy == triggerTarget && gambit.target_selector == G_TARGET::ENEMY_ADD && squad::alliance::SwitchedOn();
                 if (PMaster != nullptr && PEnemy != nullptr && !PEnemy->isDead())
                 {
-                    for (const auto* PFoe : Foes(PEnemy->loc.p, radius)) // (alliances: the monsters fighting any of its parties)
+                    // For an area sleep, count only enemies this particular spell can put to sleep.
+                    CSpell* PSample = nullptr;
+                    if (onAdd && !gambit.actions.empty())
+                    {
+                        PSample = RuleSpellSample(gambit.actions.front());
+                    }
+
+                    const bool areaSleep = IsRealAreaSpell(PSample) && IsSleepSpell(PSample);
+                    for (auto* PFoe : Foes(PEnemy->loc.p, radius))
                     {
                         if (onAdd && PFoe != PEnemy && (IsAsleep(PFoe) || SomebodyFights(PFoe)))
+                        {
+                            continue;
+                        }
+
+                        if (areaSleep && SleepNeverLands(PFoe, SleepKindOf(PSample)))
                         {
                             continue;
                         }
@@ -7860,14 +7933,17 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
     // (a Bard's string instrument widens an area song up to twice its radius, magic_aoe.lua: the worst case is checked)
     const bool  song    = PSpell->getSpellGroup() == xi::SpellGroup::Song && POwner->GetMJob() == xi::Job::BRD;
     const float radius  = PSpell->getRadius() * (song ? 2.0f : 1.0f);
-    const auto  closeTo = [&](const CBattleEntity* POther)
+    const auto  kind    = SleepKindOf(PSpell);
+    // Guard every active fight unless this kind of sleep cannot land there.
+    const auto closeTo = [&](CBattleEntity* POther)
     {
-        return POther != nullptr && POther != target && distance(target->loc.p, POther->loc.p) <= radius + POther->modelHitboxSize;
+        return POther != nullptr && POther != target && distance(target->loc.p, POther->loc.p) <= radius + POther->modelHitboxSize &&
+               !SleepNeverLands(POther, kind);
     };
 
-    const CBattleEntity* PFought = [&]() -> const CBattleEntity*
+    auto* PFought = [&]() -> CBattleEntity*
     {
-        if (const auto* PMine = POwner->GetBattleTarget(); PMine != nullptr)
+        if (auto* PMine = POwner->GetBattleTarget(); PMine != nullptr)
         {
             return PMine;
         }
@@ -7881,7 +7957,7 @@ auto CGambitsContainer::AreaSleepBlocked(CSpell* PSpell, const CBattleEntity* ta
     }();
 
     const auto around = Foes(target->loc.p, radius + 5.0f);
-    const bool others = std::ranges::any_of(around, [&](const CBattleEntity* PFoe)
+    const bool others = std::ranges::any_of(around, [&](CBattleEntity* PFoe)
                                             {
                                                 return closeTo(PFoe) && SomebodyFights(PFoe);
                                             });

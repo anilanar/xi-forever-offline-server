@@ -194,6 +194,22 @@ local function outAs(player, mate)
     return bodyOf(player, mate.id) ~= nil and 'body' or nil
 end
 
+-- inside an instance nobody new can enter: a preset there is for those that are with you
+local function shutOut(player, wanted)
+    local arena = rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'arena') or nil
+    if arena == nil or arena.closed(player) ~= 'instance' then
+        return nil
+    end
+
+    for _, m in pairs(wanted) do
+        if outAs(player, m.mate) == nil then
+            return string.format('%s cannot come to you here now, so nobody was sent home.', m.mate.name)
+        end
+    end
+
+    return nil
+end
+
 local function mateAgain(player, id)
     for _, mate in ipairs(GetSquad(player:getID()) or {}) do
         if mate.id == id then
@@ -356,8 +372,9 @@ P.refusal = function(player)
 
     local arena = type(rawget(xi, 'v2')) == 'table' and rawget(xi.v2, 'arena') or nil
     if type(arena) == 'table' and type(arena.closed) == 'function' then
+        -- (in an instance P.call looks at who is wanted)
         local ok, why = pcall(arena.closed, player)
-        if ok and why then
+        if ok and why and why ~= 'instance' then
             return 'Nobody can come to you here now, so nobody was sent home.'
         end
     end
@@ -408,6 +425,12 @@ P.call = function(player, squad, n, deps)
         else
             home[#home + 1] = m.mate.name
         end
+    end
+
+    why = shutOut(player, wanted)
+    if why ~= nil then
+        say(player, why)
+        return false
     end
 
     say(player, string.format('%s:', P.name(player, n)))

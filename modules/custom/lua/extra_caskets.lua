@@ -423,7 +423,7 @@ local function spawnCasket(player, x, y, z, rot, level)
     end)
 
     if xi.bots and xi.bots.caskets then
-        local ok, err = pcall(xi.bots.caskets.trackExtra, player, npc, removeCasket)
+        local ok, err = pcall(xi.bots.caskets.trackExtra, player, npc, removeCasket, #temps > 0)
         if not ok then print('[bots-caskets] extra registration: ' .. tostring(err)) end
     end
     return npc

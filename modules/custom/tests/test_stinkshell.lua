@@ -12,7 +12,7 @@ local worldId, created, nextId = 0, 0, 221
 local failSave = false
 xi =
 {
-    inv    = { INVENTORY = 0, MOG_CASE = 7, RECYCLE_BIN = 17 },
+    inv    = { INVENTORY = 0, MOG_SATCHEL = 5, MOG_CASE = 7, RECYCLE_BIN = 17 },
     slot   = { LINK1 = 16, LINK2 = 17 },
     item   = { LINKPEARL = 515, PEARLSACK = 514 },
     msg    = { channel = { SYSTEM_1 = 6, SYSTEM_3 = 29 } },
@@ -173,12 +173,28 @@ check(a:run('sync', two) == '', 'quiet LS2 reload')
 a.slots[16], a.slots[17] = pearl, ordinary
 check(a:run('sync', one) == '' and a.slots[17] == ordinary, 'LS1 with other LS2')
 check(a:run('pearl', one):find('already equipped'), 'manual worn')
+-- worn from the Mog Satchel: the reply names the bag, and no second pearl is given
+pearl.bag = xi.inv.MOG_SATCHEL
+check(a:run('sync', one .. '|5') == '', 'LS1 from the Mog Satchel')
+check(a:run('login', one .. '|5') == '', 'quiet login with the pearl worn from the Mog Satchel')
+a.slots[16], a.slots[17] = ordinary, pearl
+check(a:run('pearl', two .. '|5'):find('already equipped') and a.attempts == 2, 'LS2 from the Mog Satchel')
+a.slots[17], pearl.bag = nil, 0
 a.slots[16] = nil
 check(a:run('sync', bag) == '', 'unequipped ID remains available')
-for _, container in ipairs({ xi.inv.MOG_CASE, xi.inv.RECYCLE_BIN }) do
+-- in any other bag: no second pearl; quiet at login like any linkpearl, except in the Recycle Bin; worn from there it counts
+for container = xi.inv.INVENTORY + 1, xi.inv.RECYCLE_BIN do
+    local inBin = container == xi.inv.RECYCLE_BIN
     a.bags[0], a.bags[container], pearl.bag = {}, { pearl }, container
-    check(#a:run('login', bag) > 0 and a.attempts == 2, 'storage and recycle bin')
-    check(a:run('sync', bag) == '', 'quiet storage sync')
+    check((a:run('login', bag):find('Recycle Bin') ~= nil) == inBin and (inBin or #a.messages == 0), 'login, pearl in bag ' .. container)
+    check(a:run('pearl', bag):find(inBin and 'Recover' or 'in another bag') and a.attempts == 2, 'asked, pearl in bag ' .. container)
+    check(a:run('sync', bag) == '', 'quiet sync, pearl in bag ' .. container)
+    if not inBin then
+        a.slots[16] = pearl
+        check(a:run('login', one .. '|' .. container) == '', 'worn from bag ' .. container)
+        a.slots[16] = nil
+    end
+
     a.bags[container] = nil
 end
 a.free = 1

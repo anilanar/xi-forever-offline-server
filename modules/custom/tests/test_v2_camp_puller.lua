@@ -174,6 +174,35 @@ local function turn(p, bot, st)
     return campPullTurn(bot, st, p, c)
 end
 
+section('a puller raised before its old pull times out')
+do
+    local rng = character(WARP, 'Ranger', 11)
+    function rng:isDead() return not self.alive end
+    function rng:getZone() return nil end
+    local p, c = world({ rng }, WARP)
+    altair(p)
+    local st = {}
+    check(turn(p, rng, st) and st.pull ~= nil, 'starts a normal pull')
+    local death = part('    if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then', '    if bot:getPartySize() > 1 and os.time()')
+    local record = assert((loadstring or load)('local function diary() end\nlocal botExtras = nil\nreturn function(bot, st)\n' ..
+        death .. '\nend', '=bots.lua death during a pull'))()
+    local original = xi.bots.deathLine
+    xi.bots.deathLine = function() end
+    rng.alive = false
+    record(rng, st)
+    check(st.pull ~= nil, 'a zone transition with HP does not end a pull')
+    rng.hpp = 0
+    record(rng, st)
+    rng.alive, rng.hpp = true, 15
+    record(rng, st)
+    xi.bots.deathLine = original
+    check(not turn(p, rng, st) and not st.pull, 'a raised puller stays at camp instead of resuming the old pull')
+    c.nextPull = 0
+    check(not turn(p, rng, st) and c.waitIds and c.waitIds[WARP], 'normal camp checks wait for the Ranger to recover')
+    c.nextPull, rng.hpp = 0, 100
+    check(turn(p, rng, st) and st.pull ~= nil, 'a fresh pull starts after recovery')
+end
+
 section('the review of 2026-12-12')
 do
     local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
@@ -209,7 +238,13 @@ do
     local now = os.time()
     local timer = xi.callTimer
     function whm:getZoneID() return 230 end
-    timer.noteFall(p, WHMB, now)
+    local trip = {} -- (the character's own vars: its trip)
+    function whm:getCharVar(k) return trip[k] or 0 end
+    function whm:setCharVar(k, v) trip[k] = v end
+    local byId = GetPlayerByID
+    GetPlayerByID = function(id) return id == WHMB and whm or (byId and byId(id)) or nil end
+    getmetatable(whm).__index = function(_, k) return k ~= 'mate' and k ~= 'bot' and k ~= 'entity' and function() return 0 end or nil end
+    timer.homeTrip(whm, p) -- (it heads to its Home Point: its trip back starts)
     p.vars.SQUAD_PULL_AT_HP = 40
     local foe = monster(60, 'Orcish Fighter', 5, brd)
     foe.hpp, war.target, brd.target, FOES = 20, foe, foe, { foe }
@@ -220,21 +255,38 @@ do
     check(not turn(p, war, {}) and has(c.waitText, 'Whm'), 'out of combat, wait and name the returning mate')
     check(timer.fell(p, WHMB) == now, 'camp checks do not consume the death timer')
     local seconds = timer.baseSeconds
+    check(trip[timer.BOT_BACK] > now, 'its trip runs')
     timer.baseSeconds = function() return 0 end
+    trip, SQUAD_CAMPX.returnSeen = {}, {}
+    timer.homeTrip(whm, p)
     check(SQUAD_CAMPX.returning(p, whm, now + 5), 'zero timer leaves time for the zone follow')
     check(not SQUAD_CAMPX.returning(p, whm, now + 20), 'a stalled return does not block a peaceful camp beyond the grace period')
-    p.vars['[HC]Mode'] = 1
+    p.vars['[HC]Mode'], p.vars.SQUAD_FELL_8 = 1, 0
+    trip, SQUAD_CAMPX.returnSeen = {}, {}
+    timer.homeTrip(whm, p)
     check(SQUAD_CAMPX.returning(p, whm, now + 100), 'the Hardcore wait still applies')
     p.vars['[HC]Mode'] = 0
     timer.baseSeconds = seconds
-    p.vars.SQUAD_FELL_8 = now - timer.fallSeconds(p)
-    c.nextPull = 0
-    check(not turn(p, war, {}), 'leave time for the trip back even at zero seconds')
+    -- realistic travel: ten minutes of way back do not keep the camp waiting for ten minutes
+    local realistic, base, seenAt = timer.realistic, timer.baseSeconds(), SQUAD_CAMPX.returnSeen[WHMB]
+    timer.realistic = function()
+        return {}
+    end
+
+    trip[timer.BOT_BACK] = now + 600
+    check(SQUAD_CAMPX.returning(p, whm, now + base - 10), 'realistic: the camp waits as long as the timer')
+    check(not SQUAD_CAMPX.returning(p, whm, now + base + 10), '... then it goes on without the one still on its way')
+    timer.realistic, SQUAD_CAMPX.returnSeen[WHMB] = realistic, seenAt
+    -- (the zone follow ends the trip, [Bot]BackAt 0, just before it moves the character: bots.lua backReady)
+    trip[timer.BOT_BACK], c.nextPull = 0, 0
+    check(not turn(p, war, {}), 'its trip just ended and it is not here yet: leave time for the zone follow')
+    check(not SQUAD_CAMPX.returning(p, whm, now + 100 + SQUAD_CAMPX.RETURN_GRACE), '... within the grace period only')
     function whm:getZoneID() return 116 end
     whm.hpp, c.nextPull = 15, 0
     check(not turn(p, war, {}) and c.waitIds[WHMB], 'back and hurt: wait for HP as usual')
     whm.hpp, c.nextPull = 100, 0
     check(turn(p, war, {}), 'back and ready: resume')
+    GetPlayerByID, SQUAD_CAMPX.returnSeen = byId, {}
 end
 
 do
@@ -319,6 +371,63 @@ do
     local at = cpp:find('CGambitCharController::Tick', 1, true)
     local hold = cpp:find('GetLocalVar("GAMBIT_PULLING") > now', at, true)
     check(hold ~= nil and hold < cpp:find('BeginHostTick', at, true), 'the engine reads it before any rule, the wake pass and a walk-in')
+end
+
+section('a large monster stops the puller outside three yalms')
+do
+    local nin = character(WARP, 'Nin', 13)
+    local p, c = world({ nin }, WARP)
+    local st = {}
+    local reach = 5.2
+    function nin:getMeleeRange(target)
+        assert(target == pullable)
+        return reach
+    end
+    check(turn(p, nin, st), 'the pull starts')
+    for _, row in ipairs({
+        { 5.3, 5.2, false, 'out of reach' },
+        { 4.5, 5.2, true, 'the Desert Dhalmel melee ring' },
+        { 4.5, 3, false, 'the same distance from a small monster' },
+        { 4.5, 0, false, 'no usable engine range' },
+        { 2.9, 0, true, 'legacy three-yalm fallback' },
+    }) do
+        nin.x, reach, DID = pullable.x - row[1], row[2], {}
+        check(turn(p, nin, st) and did('BotAttack') == row[3] and did('BotFollow') ~= row[3], row[4])
+    end
+end
+
+section('a silent pull ends for both camp and character')
+do
+    local war, whm = character(WARP, 'War', 1), character(WHMB, 'Whm', WHM)
+    local p, c = world({ war, whm }, WARP)
+    altair(p)
+    local st = {}
+    check(turn(p, war, st) and st.pull ~= nil, 'sets out with everyone ready')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    check(c.state == 'idle' and not c.targetEnt, 'camp ended the silent pull')
+    DID, whm.mpp = {}, 10
+    check(not turn(p, war, st) and not st.pull and not did('BotFollow'), 'on return it does not resume the expired chase')
+    check(did('BotStop'), 'it also stops the previous follow')
+    check(c.state == 'idle' and c.nextPull > os.time(), 'it respects the pause instead of reviving the pull')
+    c.nextPull = 0
+    check(not turn(p, war, st) and c.waitIds and c.waitIds[WHMB], 'checks healer MP before going again')
+    whm.mpp, c.nextPull = 100, 0
+    check(turn(p, war, st) and st.pull ~= nil, 'the next pull can go ahead after recovery')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    pullable.target, war.x, DID = war, 30, {}
+    check(turn(p, war, st) and st.pull.phase == 'back' and did('BotMoveTo'), 'it still brings home a live attacker')
+    local forward = { x = 45, y = 0, z = 0, fight = 20, pullCamp = c }
+    war.target, pullable.x = pullable, 45
+    check(c.targetEnt == pullable and not campTarget(p, forward, {}, whm), 'the resumed pull still owns the target')
+    c.beatAt, c.keepAt = os.time() - 11, 0
+    xi.squad.campKeep(p)
+    check(turn(p, war, st) and c.state == 'pulling', 'the puller still returns after another delay')
+    check(not campTarget(p, forward, {}, whm), 'the ally on a forward mark waits at 45 yalms')
+    pullable.x, war.x = 5, 3
+    check(not turn(p, war, st) and c.state == 'fighting' and c.focusEnt == pullable, 'camp takes over on arrival')
+    pullable.target, pullable.x = nil, 30
 end
 
 section('a pull from start to end')
@@ -538,6 +647,60 @@ do
     check(not turn(p, war, st), 'that monster is left alone')
     c.skip[99], c.nextPull = os.time() - 1, 0
     check(turn(p, war, st), 'for two minutes')
+end
+
+section('an outbound pull that times out cannot immediately pick the same unreachable target')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    check(not turn(p, war, st) and not st.pull and c.state == 'idle', 'timed out pull ends')
+    check(did('BotMoveTo'), 'the puller heads home')
+    check(c.skip and c.skip[99] and c.skip[99] > os.time(), 'temporarily skip the failed pull')
+    c.nextPull, war.x = 0, 0
+    check(not turn(p, war, st), 'do not repeat the same route after timeout')
+    c.skip = { [99] = os.time() - 1 }
+    c.nextPull = 0
+    check(turn(p, war, st), 'the monster is eligible again after the skip')
+    st.pull.since, st.pull.phase = os.time() - 121, 'back'
+    c.skip = nil
+    check(not turn(p, war, st) and c.skip == nil, 'no skip on a return trip')
+end
+
+section('another party gets to the Pugil first')
+do
+    local p, c, war, brd, st = out()
+    function p:hasClaim() return false end
+    pullable.target, war.target = character(INVITED, 'Other', 1), pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop a pending attack on the other party fight')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the stale attack does not block a new pull')
+    p, c, war, brd, st = out()
+    pullable.target, war.target = brd, pullable
+    check(not turn(p, war, st) and not did('BotAttackOff'), 'keep a fight the party already holds')
+end
+
+section('a timed out pull with a stale attack')
+do
+    local p, c, war, _, st = out()
+    st.pull.since = os.time() - 121
+    war.target = pullable
+    local original = BotAttackOff
+    BotAttackOff = function(id)
+        war.target = nil
+        return original(id)
+    end
+    check(not turn(p, war, st) and did('BotAttackOff'), 'stop attacking only the abandoned target')
+    BotAttackOff = original
+    p:getZone().mobs[2] = monster(100, 'Goblin', 20)
+    c.nextPull = 0
+    check(turn(p, war, st) and st.pull.mob == 100, 'the next pull can start instead of waiting for an engaged member')
 end
 
 section('a puller that stands still on its way out (2026-12-13, Discord blitz)')
@@ -866,10 +1029,14 @@ do
     function war:getZone() return nil end
     local spot = campSpot(war, st, camp)
     check(spot.x == 0 and spot.z == 0, 'after the fight the tank\'s camp spot is the middle')
+    camp.y = 30
+    check(campSpot(war, st, camp).y == 30, 'a camp moved straight upstairs takes its tank with it')
     war.vars.SQUAD_ROLE = 0
     spot = campSpot(war, st, camp)
     local r = math.sqrt(spot.x ^ 2 + spot.z ^ 2)
     check(not spot.tank and r >= 2 and r <= 4, 'no longer the Tank: a spot of its own round the middle again')
+    camp.y = 0
+    check(campSpot(war, st, camp).y == 0, 'a member changes floors with camp at the same map coordinates')
     check(src:find('elseif xi.bots.campTankTurn(bot, st, camp, target) then', 1, true) ~= nil, 'think lets the tank walk before it follows the monster')
     os.time = realTime
 end
@@ -973,6 +1140,46 @@ do
 end
 
 section('a far monster is still incoming when the puller reaches camp')
+do
+    -- The route can pass directly above camp before reaching its floor.
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    local floor = 30
+    function war:getPos() return { x = self.x, y = floor, z = 0 } end
+    function pullable:getPos() return { x = self.x, y = floor, z = 0 } end
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x = 2, 8
+    check(turn(p, war, st) and c.state == 'pulling' and not c.focusEnt, 'directly above camp is still on the way home')
+    check(not campTarget(p, c, {}, war), 'another floor cannot start the camp fight')
+    floor = 0
+    check(not turn(p, war, st) and c.focusEnt == pullable, 'arrival on the same floor hands off the pull')
+    pullable.getPos = pos
+end
+
+do
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    function pullable:getPos() return { x = self.x, y = 30, z = 0 } end
+    st.pull.backAt = os.time() - 10
+    check(not turn(p, war, st) and st.pullHere and not c.focusEnt, 'a stuck puller defends itself without ordering a floor change')
+    pullable.getPos = pos
+end
+
+do
+    local p, c, war, _, st = out()
+    local pos = pullable.getPos
+    war.x, pullable.target = 25, war
+    turn(p, war, st)
+    war.x, pullable.x = 2, 8
+    function pullable:getPos() return { x = self.x, y = 30, z = 0 } end
+    check(turn(p, war, st) and not c.focusEnt, 'the puller is home but the enemy is still upstairs')
+    pullable.getPos = pos
+    check(not turn(p, war, st) and c.focusEnt == pullable, 'a straggler that reaches this floor enters combat')
+end
+
 do
     local p, c, war, _, st = out()
     war.x, pullable.target = 25, war

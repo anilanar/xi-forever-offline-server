@@ -35,9 +35,12 @@ assert(loadstring(src:match('(xi%.bots%.mobByTargid = function.-\nend\n)'), '=bo
 assert(loadstring(cut('xi.bots.ENGAGE_REACH = ', '\n-- Thief bots ')))()
 assert(loadstring(cut('xi.bots.fightsNow = function', '\n-- (2026-12-')))()
 xi.bots.FIGHT_ON_RADIUS = 25
+xi.bots.linkWaits = function() return false end
 xi.bots.ORDER_LEASH = 60
 xi.effect = { SLEEP_I = 2, SLEEP_II = 19, LULLABY = 193 }
 assert(loadstring(cut('xi.bots.awakeFoe = function', '\n-- (2026-12-06, parity audit gap 6)')))()
+assert(loadstring(src:match('(xi%.bots%.placeOf = function.-\nend\n)')))()
+assert(loadstring(src:match('(xi%.bots%.CHOICE = .-\nend\n)')))()
 assert(loadstring(cut('xi.bots.foeIsFree = function', '\n-- (2026-12-06, parity audit gap 5) its gambit engine holds')))()
 assert(loadstring(cut('xi.bots.campTank = function', '\n-- true: this turn the tank')))()
 xi.bots.state = function() return nil end
@@ -103,6 +106,101 @@ function leader:getAlliance()
 end
 ally.target = awake
 next1.vars.ALLY_SLEPT, next1.effect = ally:getID(), xi.effect.LULLABY
+-- A second sleeper with no duty mark must not become the replacement.
+local sleeping, mage = unit(22, 4), unit(23)
+sleeping.effect, mage.target = xi.effect.SLEEP_II, sleeping
+function leader:getAlliance()
+    return { bot, mage, ally }
+end
+check(xi.bots.awakeFoe(bot, leader, next1) == awake, 'skip the unmarked sleeper when replacing a marked one')
+check(xi.bots.awakeFoe(bot, leader, sleeping, true) == awake, 'unmarked sleep is still sleep')
+function leader:getAlliance()
+    return { bot, ally }
+end
+function leader:hasClaim(target)
+    return target == awake and not target.foreign
+end
+function leader:getNotorietyList()
+    return self.foes or {}
+end
+function awake:getUntargetable()
+    return false
+end
+local place = { x = 0, y = 0, z = 0, fight = 25 }
+do
+    -- A fresh plan selection can be on another alliance party, absent from this
+    -- party's hate lists and not yet targeted by anyone else.
+    local reach = xi.bots.engageDistance
+    xi.bots.engageDistance = function() return 25 end
+    ally.target, awake.target, next1.target = nil, mage, leader
+    for _, effect in ipairs({ xi.effect.SLEEP_I, xi.effect.SLEEP_II, xi.effect.LULLABY }) do
+        next1.effect = effect
+        local st = { pick = { id = next1:getID(), till = os.time() + 5 } }
+        check(xi.bots.keepChoice(bot, st, leader, awake, place) == awake, 'a fresh awake choice beats a sleeping lock ' .. effect)
+        check(st.pick.id == awake:getID(), 'the lock now remembers the awake target ' .. effect)
+        next1.effect = nil
+        check(xi.bots.keepChoice(bot, st, leader, next1, place) == awake, 'do not jump back immediately when it wakes')
+    end
+    next1.effect, next1.target, xi.bots.engageDistance = xi.effect.LULLABY, nil, reach
+end
+ally.target, awake.target, leader.foes = nil, leader, { awake }
+FOES = { next1, awake }
+check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'nobody engaged yet, prefer an awake attacker')
+check(xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and SENT[#SENT] == awake:getID(),
+    'quick switch chooses the awake attacker before allies engage')
+SENT = {}
+next1.vars.ALLY_SLEPT = 0
+bot.vars.SQUAD_ROLE = 1
+for _, effect in ipairs({ xi.effect.SLEEP_I, xi.effect.SLEEP_II, xi.effect.LULLABY }) do
+    next1.effect = effect
+    check(xi.bots.fightOnTarget(bot, leader, place, false) == awake, 'tank after a kill skips an unmarked sleeper ' .. effect)
+    bot.target = next1
+    check(xi.bots.fightOnTarget(bot, leader, nil, false) == awake, 'an existing target falls asleep ' .. effect)
+    bot.target = dead
+    bot.vars.SQUAD_ROLE, bot.party, mate.target, next1.target = 0, { bot, mate }, next1, leader
+    check(xi.bots.fightOnTarget(bot, leader, nil, false) == awake, 'a party vote follows a sleeping add ' .. effect)
+    bot.vars.SQUAD_ROLE, bot.party, mate.target, next1.target = 1, nil, nil, nil
+end
+
+bot.target = next1
+awake.foreign = true
+check(xi.bots.fightOnTarget(bot, leader, nil, false) == next1, 'foreign claim cannot replace an existing target')
+awake.foreign, next1.effect = nil, nil
+check(xi.bots.fightOnTarget(bot, leader, nil, false) == next1, 'retains an awake target')
+bot.target, next1.effect = dead, xi.effect.LULLABY
+
+if xi.bots.awakeDefense then
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 25, nil) == awake, 'defense before allies engage')
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 5, nil) == next1, 'plan reach still limits the tank')
+    xi.bots.linkWaits = function() return true end
+    check(xi.bots.awakeDefense(bot, leader, next1, place, 25, place) == next1, 'waiting links stay out of the fight')
+    place.state, bot.target = 'pulling', next1
+    check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'a waiting link never replaces a sleeping pull')
+    local link = unit(70, 4)
+    link.target, ally.target = leader, link
+    xi.bots.linkWaits = function(_, mob) return mob == link end
+    check(xi.bots.awakeFoe(bot, leader, next1, true, place, false) == awake, 'do not switch to a waiting link another ally has targeted')
+    local function picked()
+        return xi.bots.keepChoice(bot, { pick = { id = link:getID(), till = os.time() + 5 } }, leader, awake, place)
+    end
+    check(picked() == awake, 'a recent target lock cannot restore the waiting link')
+    xi.bots.linkWaits = function() return false end
+    check(xi.bots.awakeFoe(bot, leader, next1, true, place, false) == link, 'after the delay the ally target can be assisted again')
+    check(picked() == link, 'a valid recent target lock still works after the delay')
+    ally.target = nil
+    place.state, bot.target = nil, dead
+end
+bot.vars.SQUAD_ROLE, next1.vars.ALLY_SLEPT = 0, ally:getID()
+awake.effect = xi.effect.SLEEP_I
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'all asleep, keep the original choice')
+awake.effect, awake.foreign = nil, true
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'a foreign claim cannot replace a sleeping target')
+awake.foreign, awake.x = false, 26
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'do not extend fight radius')
+awake.x, awake.target = 7, mage
+check(xi.bots.fightOnTarget(bot, leader, place, false) == next1, 'old hate on the leader is insufficient')
+ally.target, awake.target, leader.foes = awake, nil, {}
+
 FOES = { next1, awake }
 check(not xi.bots.switchFoe(bot, { attacking = 10 }, leader, nil, dead, false, true) and #SENT == 0,
     'after a kill, leave the lulled add for the awake enemy a party member fights')

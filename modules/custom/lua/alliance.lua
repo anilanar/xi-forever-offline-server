@@ -1856,9 +1856,13 @@ end
 
 -- the first tank that is out and alive
 function A.mainTank(controller)
-    -- as the engine's MainTankPlace: a tank that is dead, or weakened after a Raise, is not the main tank
+    -- as the engine's MainTankPlace: a tank that is dead, weakened after a Raise, or in another area is not the main tank
     for _, member in ipairs(A.role(controller, 'tanks')) do
-        if member:isAlive() and not member:hasStatusEffect(xi.effect.WEAKNESS) then
+        if
+            member:isAlive() and
+            member:getZoneID() == controller:getZoneID() and
+            not member:hasStatusEffect(xi.effect.WEAKNESS)
+        then
             return member
         end
     end
@@ -1902,11 +1906,12 @@ function A.swap(controller, name, now)
 
     for step = 1, key and 0 or #tanks - 1 do
         local member = tanks[(at + step - 1) % #tanks + 1]
-        -- (a tank weakened after a Raise is passed over, as A.mainTank does: it would answer "tanking now" and leave the
-        -- monster to the next tank)
+        -- (a tank weakened after a Raise or in another area is passed over, as A.mainTank does: it would answer "tanking now"
+        -- and leave the monster to the next tank)
         if
             new == nil and
             member:isAlive() and
+            member:getZoneID() == controller:getZoneID() and
             not member:hasStatusEffect(xi.effect.WEAKNESS)
         then
             new = member

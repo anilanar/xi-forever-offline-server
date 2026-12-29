@@ -154,6 +154,19 @@ me.x, me.z = mates[1].x + 0.2, mates[1].z
 check(round(mates) and orders == 0, 'I step up to one of them: it does not move')
 me.x, me.z = 3, 1
 
+-- A small target can leave a member inside the slot tolerance but outside melee range.
+do
+    local m = mates[1]
+    function m:getMeleeRange() return 2.8 end
+    m.x, m.z, m.goal = -2.9, 0, nil
+    orders = 0
+    check(round({ m }) and orders == 1 and distance(m) < m:getMeleeRange(crab), 'close to the slot but beyond reach: walk in')
+    m.x, m.z, m.goal = -2.7, 0, nil
+    orders = 0
+    check(round({ m }) and orders == 0, 'inside melee range and slot tolerance: stay put')
+    m.getMeleeRange = nil
+end
+
 -- the monster turns
 crab.rot = 64
 tank.x, tank.z = 0, -2

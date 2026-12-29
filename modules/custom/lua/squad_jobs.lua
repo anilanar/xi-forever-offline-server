@@ -879,14 +879,25 @@ end
 -- (SQUAD_SATA_READY), keeps the position until the hit or weapon skill used the effect, and cancels a request that cannot
 -- be served (no target, target changed or dead, the thief took the enemy's attention, no tank for Trick Attack, too long).
 -- Returns the flank (0 none, 1 behind the target, 2 behind the tank).
-function J.thiefManaged(mob, lvl, target, now)
+function J.thiefManaged(mob, lvl, target, now, receiver)
     local req, ready, flank = mob:getLocalVar('SQUAD_SATA_REQ'), 0, 0
-    local tank      = target and target:getTarget() or nil
+    local tank      = receiver or (target and target:getTarget()) or nil
     local tanking   = tank ~= nil and tank:getID() == mob:getID()
     local otherTank = tank ~= nil and not tanking and tank:isAlive()
     -- (main.SQUAD_POSITION_FREE_ABILITIES) Sneak Attack works from any side and Trick Attack finds its receiver by role
     -- (battleutils.cpp): the thief does not move for them and is ready as soon as it is in melee reach
     local free      = (xi.settings and xi.settings.main and xi.settings.main.SQUAD_POSITION_FREE_ABILITIES) == 1
+
+    -- Characters store cooldowns by recast ID. Trusts store them by ability ID.
+    -- Trick Attack is ability 76, which is also Cover's character recast.
+    local function onRecast()
+        if mob.getObjType and mob:getObjType() == xi.objType.PC then
+            local ability = GetAbility(req)
+            return ability == nil or mob:hasRecast(xi.recast.ABILITY, ability:getRecastID())
+        end
+
+        return mob:hasRecast(xi.recast.ABILITY, req)
+    end
 
     local function cancel(backoff)
         req = 0
@@ -905,7 +916,7 @@ function J.thiefManaged(mob, lvl, target, now)
     elseif mob:hasStatusEffect(xi.effect.TRICK_ATTACK) then
         flank = (not free and otherTank and mob:checkDistance(target) <= 4) and 2 or 0
         cancel(false)
-    elseif req ~= 0 and mob:hasRecast(xi.recast.ABILITY, req) then
+    elseif req ~= 0 and onRecast() then
         cancel(false) -- (used meanwhile, or on recast: nothing to prepare; trust recasts are kept by ability id)
     elseif req ~= 0 then
         local tgt = mob:getLocalVar('SQUAD_SATA_TGT')

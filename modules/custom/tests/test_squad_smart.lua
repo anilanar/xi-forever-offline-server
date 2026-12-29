@@ -409,7 +409,9 @@ do
         and cpp:find('PChar->SetLocalVar("SQUAD_WSP_REV", PChar->GetLocalVar("SQUAD_WSP_REV") + 1);', 1, true) ~= nil
         and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
         'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
-    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
+    -- (2026-12-26, optional jobs) the list's counter is no longer the last thing the controller compares: a Scholar's
+    -- Addendum follows it (grimoire), so the line does not end there
+    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"), grimoire);', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
         and cc:find('put(container.tp_skills, listed.empty() ? usable : listed);', 1, true) ~= nil
         and cc:find('put(container.usable_skills, usable);', 1, true) ~= nil,
         'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')

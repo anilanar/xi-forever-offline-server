@@ -10,6 +10,7 @@
 -- ride along on chocobos (mounts.lua rideLoop) and nothing here happens.
 -- (2026-12-12, Discord blitz) A mate that is out as a character waits too: it goes home and is called again. It comes back
 -- in a town as well, where the characters follow you, unless you chose !squad town on (squad_town.lua).
+-- With realistic travel nobody waits: they ride along (xi.squad.alwaysAlong).
 -- Needs squad.lua (xi.squad.callMate and the rest, set at its end); without it nothing changes.
 -----------------------------------
 require('modules/module_utils')
@@ -26,7 +27,7 @@ end
 
 local function wanted(target)
     return target ~= nil and target:isPC() and target:getCharVar('SQUAD_MOUNT_WAIT') == 1 and
-        not (BotIsBot and BotIsBot(target:getID()))
+        not xi.squad.alwaysAlong() and not (BotIsBot and BotIsBot(target:getID()))
 end
 
 local function onMount(player)

@@ -1477,7 +1477,7 @@ describe('Module: xitrove', function()
             assertSame(dbRows, invRowsOf(charid, item.FIRE_CRYSTAL), 'the logout wrote the inventory')
             -- the logout completes; the test engine cannot log the same character in again afterwards (a real client goes
             -- back through the login server), so the next login is the LoadChar path the relog tests (T12) exercise
-            assert(leftZoneAfterFailClosed('T' .. charid), 'the server did not take the character out of the zone')
+            assert(leftZoneAfterFailClosed(p:getName()), 'the server did not take the character out of the zone')
         end)
 
         it('a memory change that cannot follow a known commit fails closed; logout writes nothing stale (T11)', function()
@@ -1522,7 +1522,7 @@ describe('Module: xitrove', function()
                 end
 
                 assertSame(dbRows, XiTroveTest.inventoryRows(charid), op .. ': the logout wrote the inventory')
-                assert(leftZoneAfterFailClosed('T' .. charid), op .. ': the server did not take the character out of the zone')
+                assert(leftZoneAfterFailClosed(p:getName()), op .. ': the server did not take the character out of the zone')
             end
         end)
 

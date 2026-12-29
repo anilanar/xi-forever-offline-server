@@ -1,6 +1,6 @@
--- The bots' bag tidying never holds up the map server (2026-12-27, krazy's FFXI-4001), run on the real code: the keep rule
+-- The bots' bag tidying runs in slices (2026-12-27, krazy's FFXI-4001), run on the real code: the keep rule
 -- (bots_live_keep.lua) answers as a plain count over the whole bag does, and asks once per piece and bag; the field pass
--- (bots_live_inventory.lua fieldTick) stops at its time limit and goes on with the next bot a second later.
+-- (bots_bag_upkeep.lua) stops at its time limit and goes on with the next bot a second later.
 --   luajit test_bots_tidy_budget.lua <server root>
 local root = assert(arg[1], 'usage: test_bots_tidy_budget.lua <server root>')
 local passed, failed = 0, 0
@@ -196,9 +196,23 @@ end
 -----------------------------------
 -- the field pass
 -----------------------------------
-local invSrc = readAll(root .. '/modules/custom/lua/bots_live_inventory.lua')
+local upkeep = assert(loadfile(string.format('%s/modules/custom/lua/bots_bag_upkeep.lua', root)))()
 local visits, working, cost, mode = {}, {}, 0, 'on'
-BotList = function()
+local active, calls, subject = false, 0, 0
+local bot = {}
+function GetSystemTime()
+    return wall
+end
+
+function bot:isDead()
+    return false
+end
+
+function GetPlayerByID(id)
+    return bot
+end
+
+function BotList()
     local out = {}
     for id = 1, 10 do
         out[id] = { online = id ~= 10 }
@@ -207,49 +221,85 @@ BotList = function()
     return out
 end
 
-BotWorkingOn = function(id)
+function BotWorkingOn(id)
+    subject = id
     working[#working + 1] = id
 end
 
-local tick = assert(loadstring([[
-local L, INV, fieldBot = ...
-local FIELD_CHECK, lastField = 5, 0
-]] .. cut(invSrc, 'local FIELD_BUDGET', '-- (2026-12-02 head-start test') .. 'return fieldTick', '=field'))(
-    { mode = function() return mode end }, { learnQueue = {} }, function(id)
-        visits[#visits + 1] = id
-        clock = clock + cost
-        if id == 3 then
-            error('a bot that fails')
-        end
-    end)
+function BotInventoryProgress(value)
+    active = value
+end
 
-tick()
-check(#visits == 9, 'quick bots: all nine who are online in one tick, a failing one too')
-tick()
-check(#visits == 9, 'no new round within 5 seconds')
+local live = {}
+function live.mode(feature)
+    return mode
+end
 
-visits, working, cost, wall = {}, {}, 0.06, wall + 5
+function live.log(channel, message)
+    check(channel == 'upkeep', 'isolated failure is attributed to upkeep')
+end
+
+function live.extend(tbl, key, name, wrapper)
+    local original = tbl[key]
+    tbl[key] = function(...)
+        return wrapper(original, ...)
+    end
+end
+
+xi.bots = {}
+function xi.bots.onTick(n)
+    calls = calls + 1
+    check(not active and subject == 0, 'progress restored before the bot tick')
+    return n
+end
+
+upkeep.install(live, { learnQueue = {} }, function(id)
+    visits[#visits + 1] = id
+    clock = clock + cost
+    if id == 3 then
+        error('a bot that fails')
+    end
+end)
+local tick = xi.bots.onTick
+check(tick(42) == 42 and calls == 1, 'the rest of the chain ran once and returned its result')
+check(#visits == 2, 'quick bots are spread over five ticks')
+for _ = 1, 4 do
+    wall = wall + 1
+    tick()
+end
+
+check(#visits == 9, 'the first pass reached all online bots')
 tick()
-check(#visits == 3, 'slow bots: it stops at 0.15 seconds, got ' .. #visits)
-check(working[1] == visits[1] and working[#working] == 0, 'the bot it works on is named, and nobody afterwards')
+check(#visits == 9, 'no new round within five seconds')
+
+visits, working, cost, wall = {}, {}, 0.08, wall + 1
 tick()
-tick()
+check(#visits == 1, 'one 80ms visit consumes the shared budget')
+check(working[1] == visits[1] and working[#working] == 0, 'the bot is named and cleared')
+for _ = 1, 8 do
+    wall = wall + 1
+    tick()
+end
+
 local seen = {}
 for _, id in ipairs(visits) do
     seen[id] = (seen[id] or 0) + 1
 end
 
-check(#visits == 9 and seen[3] == 1 and seen[9] == 1 and seen[10] == nil, 'the rest follow in the next ticks, each once')
-
-visits, cost, wall = {}, 5, wall + 5
+check(#visits == 9 and seen[3] == 1 and seen[9] == 1 and not seen[10], 'no repeat, omission or offline visit')
+visits, cost, wall = {}, 5, wall + 1
 tick()
-check(#visits == 1, 'a very slow bot: one a tick')
+check(#visits == 1, 'a very slow bot runs alone')
 mode = 'off'
 tick()
 mode, wall, cost = 'on', wall + 5, 0
 visits = {}
-tick()
-check(#visits == 9, 'switched off and on again: a new round')
+for _ = 1, 5 do
+    tick()
+    wall = wall + 1
+end
+
+check(#visits == 9, 'switching off and back on starts a new round')
 
 os.time, os.clock = realTime, realClock
 print(string.format('%d passed, %d failed', passed, failed))

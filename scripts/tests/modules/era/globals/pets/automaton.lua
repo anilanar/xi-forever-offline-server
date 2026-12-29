@@ -41,18 +41,35 @@ describe('Era automaton pets', function()
             assert(cooldowns[xi.automaton.head.SOULSOOTHER].enhancing == 25, string.format('Soulsoother: expected 25 second enhancing cooldown, got %s', cooldowns[xi.automaton.head.SOULSOOTHER].enhancing))
         end)
 
-        it('drops frame damage taken cuts and the Valoredge shield', function()
+        it('checks era frame defenses and the absence of the Valoredge shield', function()
             local frameMods = xi.pets.automaton.frameMods
+            local frames = xi.automaton.frame
+            local early = xi.pre(xi.expansion.WOTG)
+            local reductions =
+            {
+                [frames.HARLEQUIN]  = { [xi.mod.DMG] = -625 },
+                [frames.VALOREDGE]  = { [xi.mod.DMG] = -1250 },
+                [frames.SHARPSHOT]  = { [xi.mod.PIERCE_SDT] = 8750, [xi.mod.DMGBREATH] = -1250, [xi.mod.DMGMAGIC] = -1250 },
+                [frames.STORMWAKER] = { [xi.mod.DMGBREATH] = -2500, [xi.mod.DMGMAGIC] = -2500 },
+            }
 
-            for frame, mods in pairs(frameMods) do
-                for _, mod in ipairs(mods.mods or {}) do
-                    assert(mod[1] ~= xi.mod.DMG, string.format('frame %d: expected no damage taken modifier', frame))
-                    assert(mod[1] ~= xi.mod.DMGMAGIC, string.format('frame %d: expected no magic damage taken modifier', frame))
+            for frame, expected in pairs(reductions) do
+                local seen = {}
+                for _, mod in ipairs(frameMods[frame].mods or {}) do
+                    seen[mod[1]] = mod[2]
+                end
+
+                for _, id in ipairs({ xi.mod.DMG, xi.mod.PIERCE_SDT, xi.mod.DMGBREATH, xi.mod.DMGMAGIC }) do
+                    local value = not early and expected[id] or nil
+                    assert(seen[id] == value, string.format('frame %d mod %d expected %s got %s',
+                        frame, id, tostring(value), tostring(seen[id])))
                 end
             end
 
-            assert(frameMods[xi.automaton.frame.VALOREDGE].mobMods == nil, 'Valoredge: expected no shield block')
-            assert(next(frameMods[xi.automaton.frame.STORMWAKER]) == nil, 'Stormwaker: expected no frame modifiers')
+            assert(frameMods[frames.VALOREDGE].mobMods == nil, 'Valoredge: expected no shield block')
+            if early then
+                assert(next(frameMods[frames.STORMWAKER]) == nil, 'Stormwaker: expected no frame modifiers')
+            end
         end)
 
         it('gives the Valoredge, Sharpshot and Stormwaker heads a one-rank skill bonus', function()
