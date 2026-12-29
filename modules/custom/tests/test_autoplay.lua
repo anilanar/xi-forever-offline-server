@@ -32,6 +32,11 @@ package.preload['modules/custom/lua/autoplay_nav'] = function()
 end
 package.preload['modules/custom/lua/autoplay_packets'] = function() return dofile(root .. '/modules/custom/lua/autoplay_packets.lua') end
 
+-- what a monster would notice (bots_senses.lua needs the server's data): here every one with .aggro, within 15 yalms
+package.preload['modules/custom/lua/bots_senses'] = function()
+    return { aggroesOn = function(mob) return mob.aggro == true end, info = function(mob) return mob end, noticeRange = function() return 15 end }
+end
+
 local EXITS = dofile(root .. '/modules/custom/lua/autoplay_exits.lua') -- (zone 100 is the drawn one, W.exits)
 package.preload['modules/custom/lua/autoplay_exits'] = function() return EXITS end
 
@@ -45,13 +50,13 @@ xi =
 {
     module     = { registerCommand = function(name, c) commands[name] = c.onTrigger end },
     msg        = { channel = { SYSTEM_3 = 29 }, basic = { TOO_FAR_AWAY = 78 } },
-    action     = { category = { MAGIC_CASTING = 30, RANGED_START = 12, ITEM_USING = 28 } },
+    action     = { category = { MAGIC_CASTING = 30, RANGED_START = 12, ITEM_USING = 28, WEAPONSKILL_FINISH = 3, JOBABILITY_FINISH = 6, MOBABILITY_USING = 34 } },
     objType    = { PC = 1, MOB = 4 },
     allegiance = { MOB = 0 },
     slot       = { LINK1 = 16 },
     zoneMisc   = { TREASURE = 0x100 },
     effectFlag = { INVISIBLE = 0x400 },
-    effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252, LEAVEGAME = 74, WEAKNESS = 1 },
+    effect     = { TERROR = 28, SNEAK = 71, COLURE_ACTIVE = 612, TRICK_ATTACK = 87, WIDENED_COMPASS = 508, HEALING = 33, BIND = 11, MOUNTED = 252, LEAVEGAME = 74, WEAKNESS = 1 },
     animation  = { DEATH = 3 },
     job        = { WAR = 1, WHM = 3, BLM = 4, RDM = 5, PLD = 7, DRK = 8, SMN = 15, BLU = 16, SCH = 20, GEO = 21, RUN = 22 },
     squad      = {},
@@ -109,14 +114,14 @@ end
 function E:disengage() self.target = nil; W.changed = true end
 function E:getCharVar(name) return W.vars[name] or 0 end
 function E:setCharVar(name, value) W.vars[name] = value end
-function E:getLocalVar(name) return W.locals[name] or 0 end
+function E:getLocalVar(name) return self.vars and self.vars[name] or W.locals[name] or 0 end
 function E:printToPlayer(text)
     assert(not text:find('%%'), 'a percent sign')
     W.said[#W.said + 1] = text
 end
 function E:addListener(event, name, func) assert(event == 'TICK' and name == 'AUTOPLAY'); self.listener = func end
 function E:removeListener(name) assert(name == 'AUTOPLAY'); self.listener = nil end
-function E:getCurrentAction() if self.type == 4 then return self.casting and 30 or 1 end return W.casting and 30 or 1 end
+function E:getCurrentAction() if self.type == 4 then return self.casting and 30 or 1 end return W.casting and 30 or W.acting or 1 end
 function E:hasPreventActionEffect() if self.type == 4 then return self.asleep == true end return W.asleep == true end
 function E:hasStatusEffect(id) if self.type == 4 then return id == 11 and self.bound == true end return W.effects[id] == true end
 function E:delStatusEffect(id)
@@ -205,6 +210,10 @@ local function tick()
     if W.each then W.each() end
     for _, mob in ipairs(W.mobs) do
         if mob.target and mob.hp > 0 and mob.chases ~= false and toward(mob, mob.target.p, 2, 2) == 0 and mob.target == player then W.changed = true end
+        if mob.steady and mob.target and mob.hp > 0 then -- (as mob_controller.cpp: it comes to 3 yalms, and turns to its target in reach)
+            if far(mob.p, mob.target.p) > 3.4 then toward(mob, mob.target.p, 2, 3) end
+            if not mob.stiff and far(mob.p, mob.target.p) > 0.01 then mob.p.rot = look(mob.p, mob.target.p) end
+        end
     end
 
     if player.listener then player.listener(player) end
@@ -1485,6 +1494,305 @@ do -- a cast under way is not broken off
     check(far(player.p, at) < 0.3, 'first the cast, then the walk')
     W.casting = false
     done()
+end
+
+-----------------------------------
+-- the tank fights from the far side, so that the monster looks away from the party (coordinator issue 629)
+-----------------------------------
+-- how many degrees beside this one the monster looks
+local function beside(mob, who)
+    local off = (mob.p.rot - look(mob.p, who.p)) % 256
+    return math.min(off, 256 - off) * 360 / 256
+end
+
+-- He and the camp at one place, the monster on him 3 yalms west, and mages so many yalms from him: { x, z }, ... The monster
+-- stays where it is, comes after him when he leaves its reach, and turns to its target.
+local function turnCamp(mages, rows, col, row)
+    local player, mate, c = atCamp(rows or OPEN, col or 5, row or 4, 20, 0)
+    W.vars.SQUAD_PROLE_ME = 1
+    W.party               = { player }
+    for i, at in ipairs(mages) do
+        local mage     = ent(1, 16002000 + i, 'Mage' .. i, player.p.x + at[1], player.p.z + at[2])
+        W.party[i + 1] = mage
+    end
+    local mob  = on(player, -3)
+    mob.steady = true
+    -- what the test measures: ticks out of its reach, ticks in which he does not hit it, and how far he ran
+    W.out, W.idle, W.ran, W.last, W.hits = 0, 0, 0, player:getPos(), nil
+    W.each = function()
+        if W.hits then
+            W.out  = W.out + (far(player.p, mob.p) > 3.4 and 1 or 0)
+            W.idle = W.idle + ((mob.hits or 0) == W.hits and 1 or 0)
+        end
+        if (mob.hits or 0) > 0 then W.hits = mob.hits end
+        W.ran, W.last = W.ran + far(player.p, W.last), player:getPos()
+    end
+    return player, mob, c
+end
+local MAGES = { { 9, 3 }, { 10, -3 }, { 12, 0 } } -- (behind him: the monster looks at him and at them)
+
+do -- the main case
+    local player, mob = turnCamp(MAGES)
+    send('autoplay', 'on')
+    check(run(8, function() return (mob.hits or 0) > 0 end) and beside(mob, W.party[4]) < 10, '(it looks at the mages at first)')
+    local n = run(25, function() return beside(mob, W.party[2]) > 120 and beside(mob, W.party[3]) > 120 and beside(mob, W.party[4]) > 120 end)
+    check(n, 'he goes round, and it looks away from the mages')
+    realPrint(string.format('  far side: in %.1f s, %.1f s out of reach, %.1f s without a hit, %.1f yalms', (n or 0) * 0.4, W.out * 0.4, W.idle * 0.4, W.ran))
+    check(W.out == 0 and W.idle <= 2, string.format('always in its reach, ticks out of it: %d, without a hit: %d', W.out, W.idle))
+    check(far(player.p, mob.p) < 3 and player.p.x < mob.p.x, 'he stands on the far side')
+    check(lines('away from the party') == 1, 'the log has one line')
+    W.ran = 0
+    run(150)
+    check(W.ran < 1, string.format('once: then he stands for a minute, he ran %.1f yalms', W.ran))
+    -- it turns to a mate and back to him
+    mob.target = W.party[4]
+    mob.chases = false
+    run(12)
+    mob.target = player
+    run(60)
+    check(beside(mob, W.party[4]) > 90 and mob.target == player and far(player.p, mob.p) <= 3.4, 'it went for a mage and came back: it looks away again')
+    done()
+end
+
+do -- it turns to a mate while he is on his way round
+    local player, mob = turnCamp(MAGES)
+    send('autoplay', 'on')
+    check(run(20, function() return drives[2] and drives[2].trip end), '(on his way)')
+    mob.target = W.party[2]
+    run(2)
+    check(not drives[2].trip, 'it goes for a mage: he breaks it off')
+    mob.hits = 0
+    run(30)
+    check(mob.hits > 15, 'and fights it there, hits: ' .. mob.hits)
+    done()
+end
+
+do -- when he does nothing of it
+    local function stays(label, prepare, mages)
+        local player, mob, c = turnCamp(mages or MAGES)
+        local wants = prepare and prepare(player, mob, c)
+        send('autoplay', 'on')
+        run(50)
+        check(W.ran < 3 and not drives[2].trip and lines('away from the party') == 0, string.format('%s: he stays, ran %.1f', label, W.ran))
+        check(wants == false or mob.hits > 35, label .. ': and fights, hits: ' .. tostring(mob.hits))
+        done()
+    end
+    stays('not the tank', function() W.vars.SQUAD_PROLE_ME = 2 end)
+    stays('no squad camp', function() xi.squad.campInfo = nil end)
+    stays('switched off', function() send('autoplay', 'turn off') end)
+    stays('the mages are at its side', nil, { { -3, 10 }, { -4, 12 }, { -2, -11 } })
+    stays('the mages are behind it', nil, { { -14, 1 } })
+    stays('only a small angle', nil, { { 6, 10 } })
+    stays('nobody but melee', nil, { { -1, 1 }, { 1, 1 } })
+    stays('the last moments', function(_, mob) mob.hp = 15 end)
+    stays('a monster that does not turn', function(_, mob) mob.stiff, mob.p.rot = true, 0 end, { { 9, 3 } , { -3, 12 } })
+    stays('it sleeps', function(_, mob) mob.asleep = true end)
+    stays('it casts', function(_, mob) mob.casting = true end)
+    stays('he casts', function() W.casting = true end, nil)
+    stays('he uses a weapon skill', function() W.acting = 3 end)
+    stays('Trick Attack is up behind him', function() W.party[2].hasStatusEffect = function(_, id) return id == 87 end end)
+    stays('the mage stands with him or behind him on purpose', function() for i = 2, 4 do W.party[i].vars = { SQUAD_POSITION = i == 2 and 3 or 4 } end end)
+    stays('the puller is out', function(_, _, c) c.state, c.pullerBot = 'pulling', W.party[2].id end, { { 12, 0 } })
+end
+
+do -- a mate that runs round behind him all the time (it stands where the monster looks): no dance
+    local player, mob = turnCamp({ { 10, 0 } })
+    local each = W.each
+    W.each = function()
+        each()
+        local d = far(player.p, mob.p)
+        if d > 0.5 then W.party[2].p = { x = mob.p.x + (player.p.x - mob.p.x) / d * 12, y = 0, z = mob.p.z + (player.p.z - mob.p.z) / d * 12, rot = 0 } end
+    end
+    send('autoplay', 'on')
+    run(600)
+    check(lines('away from the party') <= 3, 'three times at most for one monster: ' .. lines('away from the party'))
+    check(W.out == 0, 'and always in reach')
+    done()
+end
+
+do -- a cast in the middle of the way: he stands, then goes on
+    local player, mob = turnCamp(MAGES)
+    send('autoplay', 'on')
+    run(20, function() return drives[2] and drives[2].trip end)
+    run(2)
+    W.casting = true
+    run(1)
+    local at = player:getPos()
+    run(8)
+    check(far(player.p, at) < 0.6, string.format('he stands while he casts, moved %.1f', far(player.p, at)))
+    W.casting = false
+    check(run(25, function() return beside(mob, W.party[4]) > 120 end), 'and goes on after it')
+    done()
+end
+
+-- the monster stands at a wall or an edge: the ground ends at x 24 (three squares), or all around but toward the mages
+do
+    local EDGE  = { '###.......', '###.......', '###.......', '###.......', '###.......', '###.......' }
+    local function edge(rows)
+        local player, mob, c = turnCamp(MAGES, rows, 4, 4)
+        player.p.x, c.x      = 28, 28
+        mob.p.x              = 25
+        for i, at in ipairs(MAGES) do W.party[i + 1].p.x = 28 + at[1] end
+        W.last = player:getPos()
+        W.walls = function(p) local col, r = math.floor(p.x / 8) + 1, math.floor(-p.z / 8) + 1 return rows[r] and rows[r]:sub(col, col) == '.' end
+        return player, mob
+    end
+    local player, mob = edge(EDGE)
+    send('autoplay', 'on')
+    run(50)
+    check(beside(mob, W.party[4]) > 60 and beside(mob, W.party[4]) < 130 and player.p.x > 24, string.format('a wall behind it: he goes to its side, %.0f degrees', beside(mob, W.party[4])))
+    check(W.out == 0, 'and stays in reach')
+    done()
+
+    -- a corridor so narrow that there is no place beside it either
+    player, mob = edge({ '##########', '##########', '##########', '###.......', '##########', '##########' })
+    player.p.z, mob.p.z = -28, -28
+    drives[2] = nil
+    local map = nil
+    send('autoplay', 'on')
+    map = drives[2].map
+    local clear = map.clear
+    map.clear = function(self, from, to, side) return math.abs(to.z + 28) < 1 and math.abs(from.z + 28) < 1 and clear(self, from, to, side) end
+    run(50)
+    check(W.ran < 3 and mob.hits > 35 and lines('away from the party') == 0, string.format('no room anywhere: he stands as before, ran %.1f, hits %d', W.ran, mob.hits))
+    done()
+
+    -- a zone line behind it
+    player, mob = turnCamp(MAGES)
+    EXITS[100]  = { { 'zt00', mob.p.x - 2, 0, -28, 0, 2, 6, 64 } }
+    send('autoplay', 'on')
+    run(50)
+    check(not W.zoned and mob.hits > 35 and player.p.x > mob.p.x - 1 and beside(mob, W.party[4]) > 45, 'a zone line behind it: not there, but beside it')
+    done()
+end
+
+do -- monsters that would attack him
+    local player, mob = turnCamp(MAGES)
+    local other       = monster(1, 1, 'Wasp')
+    other.p, other.aggro = { x = mob.p.x - 14, y = 0, z = mob.p.z, rot = 0 }, true
+    send('autoplay', 'on')
+    local near = far(player.p, other.p)
+    run(50, function() near = math.min(near, far(player.p, other.p)) return false end)
+    check(near >= 16.5 and mob.hits > 35, string.format('one that would attack him behind it: he goes no nearer, %.1f', near))
+    done()
+
+    player, mob   = turnCamp(MAGES)
+    other         = monster(1, 1, 'Bee')
+    other.p       = { x = mob.p.x - 14, y = 0, z = mob.p.z, rot = 0 }
+    send('autoplay', 'on')
+    check(run(30, function() return beside(mob, W.party[4]) > 120 end), 'a peaceful one is no reason')
+    done()
+end
+
+do -- several monsters on him
+    local player, mob = turnCamp(MAGES)
+    local second      = on(player, 0)
+    second.steady     = true
+    second.p          = { x = player.p.x - 2, y = 0, z = player.p.z + 2.2, rot = 0 }
+    send('autoplay', 'on')
+    check(run(40, function() return beside(mob, W.party[4]) > 60 and beside(second, W.party[4]) > 60 end), 'two on him: both look away from the mages')
+    run(20)
+    W.ran = 0
+    run(100)
+    check(W.ran < 2, 'and he stands then, ran ' .. W.ran)
+    done()
+
+    -- one before him, one behind him: whatever he does, one of them looks at somebody
+    player, mob   = turnCamp({ { 11, 0 }, { -14, 0 } })
+    second        = on(player, 3)
+    second.steady = true
+    send('autoplay', 'on')
+    run(300)
+    check(lines('away from the party') <= 3 and mob.hits + (second.hits or 0) > 250, 'between two of them: no dance')
+    done()
+end
+
+do -- the monster far out is walked home first, and then turned
+    local player, mob, c = turnCamp(MAGES)
+    c.x                  = c.x - 14
+    for i = 2, 4 do W.party[i].p.x = c.x - 10 end
+    send('autoplay', 'on')
+    check(run(60, function() return far(mob.p, c) < 4.5 end), 'it comes to the camp spot')
+    check(run(60, function() return beside(mob, W.party[2]) > 90 end) and far(mob.p, c) < 6, 'and is turned away there')
+    done()
+end
+
+do -- no mage, but the camp spot
+    local player, mob, c = turnCamp({ { 1, 1 } })
+    c.x                  = player.p.x + 1.2
+    send('autoplay', 'on')
+    check(run(40, function() return beside(mob, { p = c }) > 120 end), 'without mages it looks away from the camp spot')
+    done()
+end
+
+do -- an error in there costs nothing but the turning
+    local player, mob = turnCamp(MAGES)
+    player.getNotorietyList = function() error('100% broken') end
+    W.party[2].isAlive      = function() error('100% broken') end
+    send('autoplay', 'on')
+    run(50)
+    check(drives[2] and mob.hits > 35 and lines('[autoplay] ERROR') == 1 and lines('%') == 0, 'an error is logged once and the fight goes on')
+    done()
+end
+
+do -- the switch
+    local player = turnCamp(MAGES)
+    send('autoplay', '')
+    check(saw('away from the party: on'), 'the status says that it is on')
+    W.said = {}
+    send('autoplay', 'turn off')
+    check(saw('away from the party: off') and W.vars.AUTOPLAY_TURN == 1, 'turn off')
+    send('autoplay', 'turn on')
+    check(W.vars.AUTOPLAY_TURN == 0, 'turn on')
+    W.said = {}
+    send('autoplay', 'turn left')
+    check(saw('turn on | turn off') and W.vars.AUTOPLAY_TURN == 0, 'anything else shows the help')
+    done()
+end
+
+if real then -- Crawlers' Nest, where Owl camps: monsters in all directions, mages where the camp's casters stand
+    local Nav = dofile(root .. '/modules/custom/lua/autoplay_nav.lua')
+    local map = Nav.open(real .. '/Crawlers_Nest.nav')
+    while not map:index(200) do end
+    for _, camp in ipairs({ { x = -75.6, y = -32.3, z = -99.0 }, { x = 88.8, y = -32.1, z = -64.5 } }) do
+        local good, tried, out, ticks, idle = 0, 0, 0, 0, 0
+        for i = 0, 15 do
+            local player, mob, c = turnCamp({})
+            W.zoneName, player.zone = 'Crawlers_Nest', 197
+            local dir  = i * math.pi / 8
+            local function spot(from, turn, yalms)
+                local p = map:along(from, { x = from.x + math.cos(turn) * yalms, y = from.y, z = from.z + math.sin(turn) * yalms }, yalms)
+                return { x = p.x, y = p.y, z = p.z, rot = 0 }
+            end
+            player.p     = { x = camp.x, y = camp.y, z = camp.z, rot = 0 }
+            c.x, c.y, c.z = camp.x, camp.y, camp.z
+            mob.p        = spot(camp, dir, 3)
+            W.last       = player:getPos()
+            for k = 1, 3 do
+                local mage   = ent(1, 16002000 + k, 'Mage', 0, 0)
+                mage.zone    = 197
+                mage.p       = spot(mob.p, dir + math.pi + (k - 2) * 0.35, 12)
+                W.party[k + 1] = mage
+            end
+            local function seen()
+                local n = 0
+                for k = 2, 4 do n = n + (far(W.party[k].p, mob.p) > 6 and beside(mob, W.party[k]) < 45 and 1 or 0) end
+                return n
+            end
+            send('autoplay', 'on')
+            run(8, function() return (mob.hits or 0) > 0 end)
+            if seen() > 0 then
+                tried = tried + 1
+                run(40)
+                good = good + (seen() == 0 and 1 or 0)
+            end
+            out, idle, ticks = out + W.out, idle + W.idle, ticks + 40
+            done()
+        end
+        realPrint(string.format("  Crawlers' Nest %.0f %.0f: turned away in %d of %d, %.1f s out of reach, %.1f s without a hit in all", camp.x, camp.z, good, tried, out * 0.4, idle * 0.4))
+        check(tried > 5 and good >= tried * 0.7 and out == 0, 'at the real camp it works from most sides')
+    end
+    map:close()
 end
 
 if real then -- Yuhtunga Jungle, between two rock walls, where Owl left a monster to the others: it goes from one to the next
