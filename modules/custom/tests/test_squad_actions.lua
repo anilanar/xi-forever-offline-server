@@ -20,6 +20,7 @@ xi =
     weaponskill    = { FAST_BLADE = 32 },
     mobSkill       = { FAST_BLADE_1 = 32, FEATHER_STORM = 617 },
     skillchainType = { FUSION = 10 },
+    animation      = { NONE = 0, HEALING = 33 },
     effect         = { POISON = 3, PROTECT = 40, SKILLCHAIN = 799 },
     squad          = { campInfo = function() return camp end },
 }
@@ -45,6 +46,7 @@ function E:getNotorietyList() return self.hate end
 function E:getPartyWithTrusts() return self.party end
 function E:getLocalVar(name) return self.vars[name] or 0 end
 function E:setLocalVar(name, value) self.vars[name] = value end
+function E:getAnimation() return self.pose end
 function E:getXPos() return self.x end
 function E:getZPos() return 0 end
 function E:getStatusEffects() return self.effects end
@@ -62,7 +64,7 @@ function E:tell(event, ...)
 end
 
 local function who(id, name)
-    return setmetatable({ id = id, name = name, kind = 'pc', side = 1, zone = 145, hp = 100, x = 0, hate = {}, vars = {}, effects = {}, on = {}, running = false }, E)
+    return setmetatable({ id = id, name = name, kind = 'pc', side = 1, zone = 145, hp = 100, x = 0, pose = 0, hate = {}, vars = {}, effects = {}, on = {}, running = false }, E)
 end
 local function monster(id, name, on)
     local mob = who(id, name)
@@ -104,13 +106,13 @@ local function has(where, what, label) check(where:find(what, 1, true) ~= nil, l
 party()
 check(second() == 1 and written[1].path == 'log/moves_Owl.json', 'in the game: one file with your name')
 check(text():match('^{"v":1,"start":1000,"now":%d+,"zone":145,"pull":null,"all":%[.*%],"moves":%[%],"beats":%d+,"ms":%d+}\n$'), 'the file: ' .. text())
-has(text(), '{"id":1,"name":"Owl","mob":0,"fx":[]},{"id":16002001,"name":"Gimli","mob":0,"fx":[]}', 'you and the mates')
+has(text(), '{"id":1,"name":"Owl","mob":0,"rest":0,"fx":[]},{"id":16002001,"name":"Gimli","mob":0,"rest":0,"fx":[]}', 'you and the mates')
 second()
 check(second() == 0, 'nothing happens: nothing is written')
 
 local crow = monster(501, 'Yagudo_"Mendicant"', gimli)
 check(second() == 1, 'a monster comes: written')
-has(text(), '{"id":501,"name":"Yagudo_Mendicant","mob":1,"fx":[]}', 'the monster, and its name cannot break the file')
+has(text(), '{"id":501,"name":"Yagudo_Mendicant","mob":1,"rest":0,"fx":[]}', 'the monster, and its name cannot break the file')
 
 gandalf:tell('MAGIC_START', crow, spell(144), {})
 clock = clock + 2
@@ -154,9 +156,17 @@ gimli:tell('EFFECT_LOSE', gimli.effects[1])
 second()
 table.remove(gimli.effects, 1) -- (the server takes it out of the list a moment after it has told)
 second()
-has(text(), '"name":"Gimli","mob":0,"fx":[{"id":3,', 'an effect that ends is gone')
+has(text(), '"name":"Gimli","mob":0,"rest":0,"fx":[{"id":3,', 'an effect that ends is gone')
 second()
 check(second() == 0, 'and then quiet again')
+
+gandalf.pose = 33
+check(second() == 1, 'a mate sits down to rest: written')
+has(text(), '"name":"Gandalf","mob":0,"rest":1,', 'he rests')
+has(text(), '"name":"Gimli","mob":0,"rest":0,', 'and this one only stands')
+check(second() == 0, 'he goes on resting: quiet')
+gandalf.pose = 0
+check(second() == 1 and not text():find('"rest":1', 1, true), 'he stands up')
 
 for i = 1, 60 do gimli:tell('ABILITY_USE', crow, { getID = function() return i end, getName = function() return 'x' end }, action({})) end
 check(second() == 1 and select(2, moves():gsub('"n":', '')) == 40, 'many moves: the last 40, in one writing')

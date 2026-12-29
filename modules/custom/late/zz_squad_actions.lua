@@ -1,18 +1,19 @@
 -----------------------------------
 -- What your party does and what is done to it (written for Anil, 2026-12-29, coordinator issue 620). For Squad Watch, the page on his
--- phone: it draws the spells, weapon skills and abilities of a fight, the status icons, and the puller on his way.
+-- phone: it draws the spells, weapon skills and abilities of a fight, the status icons, who rests, and the puller on his way.
 --
 -- At most once a second, and only when something changed, log/moves_<your name>.json is written over:
 --   {"v":1,"start":1798393000,"now":1798393375120,"zone":145,
 --    "pull":{"who":16002001,"way":"out","foe":17371513,"name":"Yagudo_Mendicant"},
---    "all":[{"id":1,"name":"Owl","mob":0,"fx":[{"id":40,"icon":40,"name":"PROTECT","flags":1,"until":1798395175120}]}],
+--    "all":[{"id":1,"name":"Owl","mob":0,"rest":0,"fx":[{"id":40,"icon":40,"name":"PROTECT","flags":1,"until":1798395175120}]}],
 --    "moves":[{"n":12,"at":1798393374800,"who":16002002,"name":"Gandalf","what":"spell","id":144,"called":"FIRE","skill":36,"element":1,
 --              "cast":2000,"on":[[17371513,2,154]]}],
 --    "beats":812,"ms":95}
 --      start: when this file was loaded, in seconds. n runs from 1 since then
 --      now, at, until: milliseconds of one clock (until 0: the effect has no end)
 --      pull: nil without a squad camp or without a puller. way: "home", "out" or "back" (with a monster that is after the party)
---      all: you, the mates and the monsters on you, each with the effects that show an icon
+--      all: you, the mates and the monsters on you, each with the effects that show an icon. rest: 1 for who
+--      sits down to rest, 0 for who only stands
 --      what: "spell", "ws" (weapon skill), "ability", "mob" (a monster's move, also when a mate uses one) or "chain" (a skillchain:
 --      id is its type, tier its level). on: who it reached, each as [id, message number, amount]
 --      beats, ms: what this file has cost since the server started
@@ -387,7 +388,7 @@ end
 local function write(player, report, now)
     local all, moves = {}, {}
     for i, one in ipairs(report.list) do
-        all[i] = string.format('{"id":%d,"name":"%s","mob":%d,"fx":[%s]}', one.id, one.name, one.mob, one.fx)
+        all[i] = string.format('{"id":%d,"name":"%s","mob":%d,"rest":%d,"fx":[%s]}', one.id, one.name, one.mob, one.rest, one.fx)
     end
 
     for i, move in ipairs(report.moves) do
@@ -416,6 +417,8 @@ local function beat(player, report)
         one.name  = old and old.name or clean(one.entity:getName())
         one.look  = old and old.look or 1
         one.fx    = old and old.fx or ''
+        one.rest  = one.entity:getAnimation() == xi.animation.HEALING and 1 or 0
+        report.changed = report.changed or old and old.rest ~= one.rest
         -- (a mate that is called again, or a monster that comes back, has the same id and no mark)
         if one.id ~= report.id and one.entity:getLocalVar(MARK) == 0 then
             listen(one.entity)
