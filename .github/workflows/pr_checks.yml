@@ -3,11 +3,7 @@
 name: PR Checks
 
 on:
-  pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
+  workflow_dispatch: # off on this fork: decision #596
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
