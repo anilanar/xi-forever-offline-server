@@ -206,6 +206,34 @@ check(out(mate) == 'SHIVA' and you.cv[S.choiceVar(7)] == 6, 'Classic: "Lina auto
 S.command(you, { { id = 7, name = 'Lina', mjob = xi.job.SMN } }, 'lina', 'garuda', { [7] = mate }, nil)
 check(you.cv[S.choiceVar(7)] == 5, 'Classic: !squad avatar is the setting and still saves')
 
+-- A failed chat order must not let the next rule undo a Classic mate's release.
+do
+    local low = classic(S.indexOf('CARBUNCLE'))
+    local level = 9
+    function low:getMainLvl() return level end
+    S.chat(you, { low }, false, true, { 'carbuncle' }, nil)
+    S.chat(you, { low }, false, true, { 'release' }, nil)
+    local untilTime = low.vars.SMN_RELEASED_UNTIL
+    check(out(low) == 'none' and untilTime == clock + S.RELEASE_SECONDS, 'Classic: release starts its full minute')
+    S.chat(you, { low }, false, true, { 'garuda' }, nil)
+    check(low.vars.SMN_RELEASED_UNTIL == untilTime and low.vars.SMN_ORDER == 0,
+          'Classic: refused level 9 Garuda keeps the release and leaves no override')
+    check(not S.ruleCall(low, you, enemy, clock, nil, 'CARBUNCLE'), 'Classic: automatic Carbuncle still waits')
+    low.mp = 0
+    S.chat(you, { low }, false, true, { 'carbuncle' }, nil)
+    check(low.vars.SMN_RELEASED_UNTIL == untilTime and out(low) == 'none', 'Classic: insufficient MP keeps the release')
+    low.mp, level = 100, 10
+    local spawn = SquadSpawnPet
+    SquadSpawnPet = function() return false end
+    S.chat(you, { low }, false, true, { 'garuda' }, nil)
+    SquadSpawnPet = spawn
+    check(low.vars.SMN_RELEASED_UNTIL == untilTime and low.mp == 100, 'Classic: failed spawn preserves release and MP')
+    S.chat(you, { low }, false, true, { 'garuda' }, nil)
+    check(low.vars.SMN_RELEASED_UNTIL == 0 and out(low) == 'GARUDA' and low.mp == 100 - S.summonCost('GARUDA'),
+          'Classic: eligible level 10 Garuda ends release and charges once')
+    check(you.cv[S.choiceVar(7)] == S.indexOf('CARBUNCLE'), 'Classic: chat leaves the saved avatar alone')
+end
+
 -- ---------------------------------------------------------------- New
 local request = Member.BOT_LISTENERS.SQUAD_PACT_REQUEST
 local function new(choice)
@@ -241,6 +269,27 @@ local function fight(body, st, seconds, rules)
 end
 
 local hastega, punch = { aim = you, pact = xi.jobAbility.HASTEGA }, { aim = enemy, pact = xi.jobAbility.PUNCH }
+-- A release order outlives a refused named avatar. A valid new order may end it.
+do
+    local low, state = new(0)
+    function low:getMainLvl()
+        return 9
+    end
+
+    local carbuncle = S.indexOf('CARBUNCLE')
+    check(Pets.orderAvatar(low, carbuncle) and out(low) == 'CARBUNCLE', 'level 9 Carbuncle is available')
+    check(Pets.orderRelease(low, state) and out(low) == 'none', 'release sends Carbuncle home')
+    local untilTime = low.vars.SMN_RELEASED_UNTIL
+    check(not Pets.orderAvatar(low, S.indexOf('GARUDA')), 'level 9 Garuda order refused')
+    check(low.vars.SMN_RELEASED_UNTIL == untilTime, 'rejected Garuda order leaves release active')
+    check(not Pets.swapTo(low, 'CARBUNCLE', true), 'no automatic summon after refusal')
+    low.mp = 0
+    check(not Pets.orderAvatar(low, carbuncle) and low.vars.SMN_RELEASED_UNTIL == untilTime, 'no MP leaves release active')
+    low.mp = 100
+    check(Pets.orderAvatar(low, carbuncle) and low.vars.SMN_RELEASED_UNTIL == 0, 'valid order ends the release')
+    check(Pets.orderAvatar(low, carbuncle) and low.mp == 100 - S.summonCost('CARBUNCLE'), 'same order does not cost more MP')
+end
+
 local body, st = new(S.NONE)
 fight(body, st, 6, { hastega })
 check(sent[1] == xi.jobAbility.HASTEGA, 'New: with avatar None, Garuda stays until she has used Hastega')

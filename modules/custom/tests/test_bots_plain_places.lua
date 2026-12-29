@@ -39,7 +39,7 @@ package.loaded['modules/custom/lua/squad_jobs'] = J
 local clock, plans, moves, moving = 1000, true, {}, false
 os.time = function() return clock end
 xi = { bots = { isCasting = function() return false end, planned = function() return plans end, steppingIn = function() return false end },
-    job = { THF = 6 }, effect = { SNEAK_ATTACK = 65, TRICK_ATTACK = 87 }, recast = { ABILITY = 1 }, jobAbility = {}, settings = { main = {} } }
+    job = { THF = 6 }, effect = { SNEAK_ATTACK = 65, TRICK_ATTACK = 87 }, recast = { ABILITY = 1 }, jobAbility = { TRICK_ATTACK = 76 }, settings = { main = {} } }
 BotMoveTo = function(_, x, _, z) moves[#moves + 1] = { x = x, z = z } return true end
 BotCombatMoveTo = BotMoveTo
 BotAbility = function() end
@@ -49,6 +49,7 @@ BotFoesOn = function() return 0 end
 BotFollow = function() end
 GetAbility = function(id) return { getRecastID = function() return id end } end
 
+run(src:match('(xi%.bots%.campTank = function.-\nend\n)'))
 run(part('local thiefSpots = {}', 'local FLANK_ANGLES'))
 run(part('xi.bots.CASTER = {', '-- (2026-11-30, Discord SprinklesAK) a bot that died with you'))
 
@@ -61,6 +62,10 @@ local function entity(id, job, x, z)
     function e:getSubLvl() return 0 end
     function e:getPos() return { x = self.x, y = 0, z = self.z, rot = self.rot } end
     function e:getTarget() return self.target end
+    function e:getWorldAngle(o)
+        local raw = -math.atan2(o.z - self.z, o.x - self.x) * 128 / math.pi
+        return (raw < 0 and math.ceil(raw) or math.floor(raw)) % 256
+    end
     function e:getZoneID() return 1 end
     function e:isAlive() return true end
     function e:checkDistance(o) return math.sqrt((self.x - o.x) ^ 2 + (self.z - o.z) ^ 2) end
@@ -111,6 +116,124 @@ plans = false
 moved, spot = turn()
 check(moved and spot ~= nil and spot.x < -1 and math.abs(spot.z) < 0.1, 'without plans: "behind" is a place behind the monster (test_bots_behind_arc.lua)')
 plans = true
+
+-- The engine sets REQ and REQ_AT for a new rule. Lua owns the target of
+-- the request, so an earlier cancellation must release that target too.
+do
+    local oldAbility = GetAbility
+    xi.objType = { PC = 1 }
+    GetAbility = function(id) return { getRecastID = function() return id == 76 and 66 or 64 end } end
+    for _, id in ipairs({ 44, 76 }) do
+        local member = entity(9, 6, 2.7, 0)
+        local nextMob = entity(101, 1, 0, 0)
+        nextMob.target = tank
+        function member:getObjType() return xi.objType.PC end
+        function member:hasRecast(_, recast) return recast == self.cd end
+        local v = member.vars
+        v.SQUAD_SATA_MANAGED, v.SQUAD_SATA_REQ, v.SQUAD_SATA_REQ_AT = 1, id, clock
+        xi.bots.thiefTurn(member, crab, me)
+        check(v.SQUAD_SATA_TGT == crab.id, 'ability first targets the crab ' .. id)
+        member.cd = GetAbility(id):getRecastID()
+        xi.bots.thiefTurn(member, crab, me)
+        check(v.SQUAD_SATA_REQ == 0 and v.SQUAD_SATA_READY == 0 and v.SQUAD_SATA_TGT == 0,
+            'a cooldown clears the old target and readiness ' .. id)
+        member.cd, v.SQUAD_SATA_REQ, v.SQUAD_SATA_REQ_AT = nil, 76, clock
+        xi.bots.thiefTurn(member, nextMob, me)
+        check(v.SQUAD_SATA_READY == 76 and v.SQUAD_SATA_TGT == nextMob.id,
+            'the first valid Trick Attack on a new enemy is ready ' .. id)
+    end
+    xi.objType, GetAbility = nil, oldAbility
+end
+
+-- Physical TA. A Warrior has hate but the assigned tank is on the opposite side.
+do
+    local pld = entity(4, 7, -2, 0)
+    pld.vars.SQUAD_ROLE = 17
+    function thief:getPartyWithTrusts() return { tank, pld, self } end
+    local function ask()
+        thief.vars.SQUAD_SATA_REQ, thief.vars.SQUAD_SATA_REQ_AT = 76, clock + 5
+        return turn()
+    end
+
+    thief.x, thief.z = 2.7, 0
+    moved, spot = ask()
+    check(moved and spot and spot.x < -2, 'heads behind the designated tank, not the hate holder')
+    check(thief.vars.SQUAD_SATA_READY == 0, 'not ready while still behind the Warrior')
+    thief.x = -2.7
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'ready after reaching the designated tank')
+    -- A tank changes direction but remains within two yalms of the thief.
+    -- battleutils::areInLine still rejects the old angle.
+    pld.z, moving = 0.65, true
+    local previousMove, gaps = BotCombatMoveTo, {}
+    BotCombatMoveTo = function(id, x, y, z, partner, gap)
+        gaps[#gaps + 1] = gap or 0
+        if gap then return false end
+        return previousMove(id, x, y, z, partner)
+    end
+    moved, spot = ask()
+    BotCombatMoveTo = previousMove
+    check(thief.vars.SQUAD_SATA_READY == 0 and thief.vars.SQUAD_SATA_REQ == 76, 'moving out of line suspends readiness without cancelling')
+    check(moved and spot and spot.z > 0.65, 'a small tank shift replans the path before arrival')
+    check(gaps[1] == 0.5 and gaps[2] == 0, 'tries the smaller combat gap first and keeps the fallback if obstructed')
+    thief.x, thief.z, moving = -2.66, 0.8645, false
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'ready when realigned with the moved tank')
+    local bearing = crab.getWorldAngle
+    function crab:getWorldAngle(who) return who == thief and 253 or 5 end
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 76, 'eight units across zero is in line')
+    function crab:getWorldAngle(who) return who == thief and 253 or 6 end
+    ask()
+    check(thief.vars.SQUAD_SATA_READY == 0, 'nine units across zero is out of line')
+    crab.getWorldAngle = bearing
+    pld.x, pld.z, thief.x, thief.z = -3.5, 0, -2.7, 0
+    moved, spot = ask()
+    check(spot and spot.x < -3.5 and spot.x >= -4, 'a tank at maximum distance leaves the thief inside the four-yalm readiness check')
+    pld.x = -5
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'out of reach, use the current front line')
+    pld.x, pld.vars.SQUAD_ROLE = -2, 18
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a non-tank role is not a candidate')
+    pld.vars.SQUAD_ROLE = 1
+    function pld:isAlive() return false end
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a fallen tank is not a candidate')
+    function pld:isAlive() return true end
+    function pld:getZoneID() return 2 end
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'a remote tank is not a candidate')
+    function pld:getZoneID() return 1 end
+    tank.vars.SQUAD_ROLE = 1
+    moved, spot = ask()
+    check(moved and spot and spot.x > 2, 'an active designated tank keeps precedence')
+    tank.vars.SQUAD_ROLE = 0
+    thief.vars.SQUAD_SATA_MANAGED, thief.vars.SQUAD_POSITION = 0, 0
+    thief.x = 2.7
+    function thief:hasRecast(_, id) return id == 64 end
+    moved, spot = turn()
+    check(moved and spot and spot.x < -2, 'without a rule the same tank is used')
+    local used, previousAbility = 0, BotAbility
+    BotAbility = function() used = used + 1 end
+    pld.x, thief.x, thief.z = -1, -1.7, 0.55
+    moved, spot = turn()
+    check(used == 0 and moved and spot and spot.z == 0, 'near the spot but off line: no automatic Trick Attack either')
+    thief.z = 0
+    turn()
+    check(used == 1, 'automatic Trick Attack once on line')
+    pld.x, thief.x = -3.5, -4.05
+    moved, spot = turn()
+    check(moved and spot and spot.x >= -3.85 and used == 1, 'just outside reach, keep closing with room for the movement tolerance')
+    thief.x = -4
+    turn()
+    check(used == 2, 'automatic Trick Attack accepts the same four-yalm endpoint as the rule')
+    thief.x = -3.4
+    moved, spot = turn()
+    check(moved and spot and spot.x < -3.5 and used == 2, 'on the near side of the tank, line up before acting')
+    BotAbility = previousAbility
+    thief.getPartyWithTrusts = nil
+end
 
 -----------------------------------
 -- Range of a White Mage

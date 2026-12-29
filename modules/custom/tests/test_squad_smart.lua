@@ -246,6 +246,14 @@ do
     check(ids(S.cleanse(caster, sleeper, 2)) == '1', 'Sleep (Lullaby): Cure')
     local doomed = entity({ id = 42, effects = { [xi.effect.DOOM] = true, [xi.effect.PLAGUE] = true } })
     check(ids(S.cleanse(caster, doomed, 511)) == '20 19', 'Doom then Plague: Cursna Viruna')
+    -- (2026-12-26, Discord blitz) Doom goes before what stands above Curse in the list, and one Cursna does for both
+    doomed.effects[xi.effect.PARALYSIS] = true
+    doomed.effects[xi.effect.PETRIFICATION] = true
+    doomed.effects[xi.effect.CURSE_I] = true
+    check(ids(S.cleanse(caster, doomed, 511)) == '20 18 ' .. xi.magic.spell.PARALYNA .. ' 19', 'Doom before Petrification and Paralysis, Cursna once: ' .. ids(S.cleanse(caster, doomed, 511)))
+    check(ids(S.cleanse(caster, doomed, 511 - 16)) == '18 ' .. xi.magic.spell.PARALYNA .. ' 19', 'Doom / Curse not ticked: no Cursna')
+    doomed.effects[xi.effect.DOOM] = nil
+    check(ids(S.cleanse(caster, doomed, 511)) == '18 ' .. xi.magic.spell.PARALYNA .. ' 20 19', 'Curse alone keeps its place')
     local slowed = entity({ id = 43, flags = { [2] = true } })
     check(ids(S.cleanse(caster, slowed, 511)) == '143' and ids(S.cleanse(caster, slowed, 255)) == '', 'another erasable effect: Erase, only when "the rest" is ticked')
     check(#S.cleanse(caster, t, 0) == 0 and #S.cleanse(caster, t, 512) == 0 and #S.cleanse(caster, t, 1.5) == 0, 'a mask outside 1-511 gives nothing')
@@ -274,7 +282,7 @@ do
     check(S.spell(caster, t, arg, 2) == 3, 'asking for n = 2 without n = 1 reads the kept list (the map server always starts at 1)')
     check(S.spell(caster, t, arg, 1) == 3, 'n = 1 works the list out again: Cure III now')
     check(S.spell(nil, t, arg, 1) == 0 and S.spell(caster, nil, arg, 1) == 0, 'no caster or no target: 0')
-    check(S.spell(caster, t, 7 * 65536, 1) == 0, 'an unknown kind: 0')
+    check(S.spell(caster, t, 99 * 65536, 1) == 0, 'an unknown kind: 0')
     local broken = { getID = function() error('gone') end }
     check(S.spell(broken, t, arg, 1) == 0, 'an error inside is caught: 0 (the rule does not act)')
 end
@@ -401,7 +409,9 @@ do
         and cpp:find('PChar->SetLocalVar("SQUAD_WSP_REV", PChar->GetLocalVar("SQUAD_WSP_REV") + 1);', 1, true) ~= nil
         and cpp:find('::lua.set_function("SquadPreferWeaponSkillsChar"', 1, true) ~= nil,
         'SquadPreferWeaponSkills takes a character: the list on it, the counter up, the marker')
-    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"));', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
+    -- (2026-12-26, optional jobs) the list's counter is no longer the last thing the controller compares: a Scholar's
+    -- Addendum follows it (grimoire), so the line does not end there
+    check(cc:find('m_PChar->GetLocalVar("SQUAD_WSP_REV"), grimoire);', 1, true) ~= nil and cc:find('for (auto it = kPlaces.rbegin(); it != kPlaces.rend(); ++it)', 1, true) ~= nil
         and cc:find('put(container.tp_skills, listed.empty() ? usable : listed);', 1, true) ~= nil
         and cc:find('put(container.usable_skills, usable);', 1, true) ~= nil,
         'the character controller builds its weapon skills again when the list changes, the most preferred last, all of them when none is usable')

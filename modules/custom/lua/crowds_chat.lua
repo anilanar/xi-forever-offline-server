@@ -9,6 +9,7 @@
 -- C:\FFXISOLO\crowds\crowd_chat_ai.py helper through your local Ollama) when "AI chatter" is on.
 -----------------------------------
 local T = require('modules/custom/lua/crowds_chat_data')
+local context = require('modules/custom/lua/crowds_context')
 -- lines from the dialogue pack (crowds_pack.lua): most town chatter comes from there; these templates still mix in
 local packOk, pack = pcall(require, 'modules/custom/lua/crowds_pack')
 if not packOk or type(pack) ~= 'table' then
@@ -21,16 +22,6 @@ local tradeOk, trade = pcall(require, 'modules/custom/lua/bots_trade')
 if not tradeOk or type(trade) ~= 'table' then
     trade = nil
 end
--- (2026-12-13) the exp camps of this world (bots_camp_list.lua): {camp} names a real camp for the speaker's level, and a
--- bot's party shouts follow what it really does (xi.bots.partyWish: only a bot that looks for a party shouts lfp/lfm)
-local campsOk, camps = pcall(require, 'modules/custom/lua/bots_camp_list')
-if not campsOk or type(camps) ~= 'table' then
-    camps = nil
-end
-
-local PARTY_GROUP = { lfp = true, lfp_heal = true, lfm = true }
-local NEWS_SHARE = 0.25 -- share of a bot's town /say lines that tell what really happened to it lately
-local NEWS_LINES = { 'so I {e} earlier lol', '{e} earlier, long day', '{e} today', 'well... {e} today' }
 local PARTY_LVL = 12 -- below this a bot does not look for a party (nobody partied at 1-11 in the era)
 local SUB_LVL   = 18 -- the support job comes at 18
 local TRADE_GROUP = { selling = true, buying = true }
@@ -212,8 +203,7 @@ local function fill(text, who, zoneId, playerName)
     end
     local fields = {
         job = job, lvl = tostring(lvl), sub = sub, sublvl = tostring(math.floor(lvl / 2)),
-        camp = who.camp or (camps and (camps.pick(lvl) or {}).short) or pick(byLevel(T.camps, lvl)) or 'Valkurm',
-        range = who.range or (lo .. '-' .. hi), need = who.need or pick(T.needs),
+        camp = pick(byLevel(T.camps, lvl)) or 'Valkurm', range = lo .. '-' .. hi, need = pick(T.needs),
         item = item[1], price = price(item[2]), ls = who.ls or (pick(T.lsWords1) .. pick(T.lsWords2)),
         nation = NATION_OF[zoneId] or 'Jeuno', mission = pick(byLevel(T.missions, lvl)) or 'a mission',
         endgame = pick(T.endgame), self = who.name or 'me', name = playerName or 'you',
@@ -245,6 +235,24 @@ end
 
 local function useAi(list, share)
     return env.cfg.chatAi and #list > 0 and math.random() < share
+end
+
+-- Shared lines are selected for the speaker's zone, including pools saved
+-- by earlier launchers. If a pair fails, discard both halves together.
+local function ambient(list, zoneId)
+    local start = rnd(1, #list)
+    for offset = 0, #list - 1 do
+        local line = list[1 + (start + offset - 1) % #list]
+        if type(line) == 'table' then
+            if context.fits(line[1], zoneId) and context.fits(line[2], zoneId) then
+                return line
+            end
+        elseif context.fits(line, zoneId) then
+            return line
+        end
+    end
+
+    return nil
 end
 
 local function recentCheck(crowd, line)
@@ -327,19 +335,6 @@ local rawShoutLine
 
 -- a line that does not fit this speaker's level (a party shout from a level 4, "lfp 1-5", a subjob at 12)
 local PARTY_WORDS = { 'lfp', 'lfm', 'party', ' pt', 'pt ', 'exp', 'merit', 'lf%d', 'need %d more', 'looking for a group' }
--- (2026-12-13) a line that asks for a party or offers to join one (only bots really looking for one may shout it)
-local SEEK_WORDS = { 'lfp', 'lfm', 'looking for a party', 'looking for party', 'exp party', 'exp pt', 'lf party', 'lf pt', 'seeking party' }
-local function seeksParty(line)
-    local l = string.lower(line or '')
-    for _, w in ipairs(SEEK_WORDS) do
-        if l:find(w, 1, true) then
-            return true
-        end
-    end
-
-    return false
-end
-
 local function oddFor(line, lvl)
     local l = ' ' .. string.lower(line or '') .. ' '
     l = l:gsub('%f[%a]cop %d+%-%d+', 'cop'):gsub('%f[%a]toau %d+%-%d+', 'toau'):gsub('%f[%a]zm%d+', 'zm') -- (mission numbers)
@@ -369,7 +364,7 @@ chat.oddFor = oddFor
 local function newbieLine(who, zoneId, lvl)
     local list = {}
     for _, e in ipairs(T.shout.newbie or {}) do
-        if lvl >= (e[2] or 1) then
+        if lvl >= (e[2] or 1) and context.fits(e[1], zoneId) then
             list[#list + 1] = e[1]
         end
     end
@@ -383,10 +378,8 @@ function chat.shoutLine(who, zoneId, group)
         return newbieLine(who, zoneId, lvl)
     end
 
-    -- (2026-12-13) a bot that is not looking for a party (who.noParty) never ends up with a party shout: 'help' instead
-    local fallback = who.noParty and 'help' or 'lfp'
     if TRADE_GROUP[group] then
-        group = fallback -- (real offers only: bots_trade.lua, from onBotThink)
+        group = 'lfp' -- (real offers only: bots_trade.lua, from onBotThink)
         if lvl < PARTY_LVL then
             return newbieLine(who, zoneId, lvl)
         end
@@ -394,27 +387,25 @@ function chat.shoutLine(who, zoneId, group)
 
     for _ = 1, 4 do
         local line = rawShoutLine(who, zoneId, group, lvl)
-        if line and not oddFor(line, lvl) and not (who.noParty and seeksParty(line)) then
+        if line and not oddFor(line, lvl) then
             return line
         end
-    end
-
-    if who.noParty then
-        return lvl < PARTY_LVL and newbieLine(who, zoneId, lvl) or nil
     end
 
     return lvl < PARTY_LVL and newbieLine(who, zoneId, lvl) or fill(pick(T.shout.lfp), who, zoneId)
 end
 
 rawShoutLine = function(who, zoneId, group, lvl)
-    local fallback = who.noParty and 'help' or 'lfp'
     if group == 'endgame' and lvl < 75 then
-        group = fallback
+        group = 'lfp'
     end
 
     if group == 'ai' then
         if env.cfg.chatAi and #ai.shout > 0 then
-            return fill(pick(ai.shout), who, zoneId)
+            local line = ambient(ai.shout, zoneId)
+            if line then
+                return fill(line, who, zoneId)
+            end
         end
 
         -- (no AI: a pack shout of the same kind - directions, a crafter, a hello to the town)
@@ -427,7 +418,7 @@ rawShoutLine = function(who, zoneId, group, lvl)
             return fill(misc, who, zoneId)
         end
 
-        group = fallback
+        group = 'lfp'
     end
 
     if pack and pack.SHOUT[group] then
@@ -455,10 +446,10 @@ rawShoutLine = function(who, zoneId, group, lvl)
             return fill(pick(own), who, zoneId)
         end
 
-        group = fallback
+        group = 'lfp'
     end
 
-    return fill(pick(T.shout[group] or T.shout[fallback]), who, zoneId)
+    return fill(pick(T.shout[group] or T.shout.lfp), who, zoneId)
 end
 
 -- players in an area, without the bot players (bots.lua): bots do not keep crowds or field parties alive
@@ -510,8 +501,9 @@ end
 
 local function sayLine(who, zoneId, outpost)
     if outpost then
-        if useAi(ai.outpost, 0.5) then
-            return fill(pick(ai.outpost), who, zoneId)
+        local line = useAi(ai.outpost, 0.5) and ambient(ai.outpost, zoneId)
+        if line then
+            return fill(line, who, zoneId)
         end
 
         local p = packLine('outpost', who, zoneId)
@@ -524,8 +516,9 @@ local function sayLine(who, zoneId, outpost)
         return fill(fest, who, zoneId)
     end
 
-    if useAi(ai.say, 0.5) then
-        return fill(pick(ai.say), who, zoneId)
+    local line = useAi(ai.say, 0.5) and ambient(ai.say, zoneId)
+    if line then
+        return fill(line, who, zoneId)
     end
 
     local p = packLine('say_town', who, zoneId)
@@ -542,7 +535,7 @@ local function pairLines(who, other, zoneId)
     end
 
     if useAi(ai.pairs, 0.5) then
-        pr = pick(ai.pairs)
+        pr = ambient(ai.pairs, zoneId) or pick(T.pairs)
     elseif pack and math.random() < PACK_SHARE then
         local ok, a, b = pcall(pack.pair, who.name, other.name, zoneId, chat.levelOf(who))
         if ok and a and b then
@@ -669,34 +662,9 @@ function chat.onBotThink(zoneId, speakers, players, speak)
 
     z.nextShout = z.nextShout or (now + rnd(10, 30))
     z.nextSay = z.nextSay or (now + rnd(10, 25))
-    -- (2026-12-13) what a bot shouts or says is noted on it (xi.bots.noteSaid): when someone /tells it about it, the AI
-    -- knows ("didn't you just shout lfm 12-15?" got a made-up camp before)
-    local rawSpeak = speak
-    speak = function(e, kind, text)
-        rawSpeak(e, kind, text)
-        if xi.bots and xi.bots.noteSaid then
-            pcall(xi.bots.noteSaid, e, kind, text)
-        end
-    end
-
     local function who(e)
-        local w = { name = e:getName(), job = JOBS[e:getMainJob()] or 'WAR', lvl = e:getMainLvl(), level = e:getMainLvl(),
-                    ls = xi.bots and xi.bots.lsName and xi.bots.lsName(e) or nil }
-        -- a bot looking for a party: its real levels, the camp its party would go to and a role it lacks
-        local okW, wish = false, nil
-        if xi.bots and xi.bots.partyWish then
-            okW, wish = pcall(xi.bots.partyWish, e)
-        end
-
-        w.noParty = not (okW and wish) or nil
-        if okW and wish then
-            w.wish = wish
-            w.camp = wish.camp and wish.camp.short or nil
-            w.range = wish.lo .. '-' .. wish.hi
-            w.need = wish.need
-        end
-
-        return w
+        return { name = e:getName(), job = JOBS[e:getMainJob()] or 'WAR', lvl = e:getMainLvl(), level = e:getMainLvl(),
+                 ls = xi.bots and xi.bots.lsName and xi.bots.lsName(e) or nil }
     end
 
     -- one bot does not speak again right away (a single bot used to say three unrelated things in a few seconds)
@@ -727,15 +695,7 @@ function chat.onBotThink(zoneId, speakers, players, speak)
             local w = who(e)
             local group = pickWeighted(prof.weights)
             if group == 'ls' and not w.ls then
-                group = w.wish and 'lfp' or 'help' -- (only a member recruits for its own linkshell)
-            end
-
-            -- (2026-12-13) a party shout only from a bot that really looks for a party, and then the kind that fits it
-            -- (it forms one: lfm; else lfp, a healer's own lfp_heal); a bot that seeks always shouts about that
-            if w.wish then
-                group = w.wish.form and 'lfm' or (group == 'lfp_heal' and 'lfp_heal' or 'lfp')
-            elseif PARTY_GROUP[group] then
-                group = nil
+                group = 'lfp' -- (only a member recruits for its own linkshell)
             end
 
             local line
@@ -751,15 +711,13 @@ function chat.onBotThink(zoneId, speakers, players, speak)
 
                 if not line then
                     group = pickWeighted(prof.weights)
-                    if TRADE_GROUP[group] or (group == 'ls' and not w.ls) or (PARTY_GROUP[group] and not w.wish) then
+                    if TRADE_GROUP[group] or (group == 'ls' and not w.ls) then
                         group = 'help'
                     end
                 end
             end
 
-            if group then
-                line = line or chat.shoutLine(w, zoneId, group)
-            end
+            line = line or chat.shoutLine(w, zoneId, group)
             if line and line ~= '' and recentCheck(z, line) then
                 speak(e, 1, line)
                 spoke(e:getName())
@@ -819,19 +777,7 @@ function chat.onBotThink(zoneId, speakers, players, speak)
                 end
             end)
         else
-            -- (2026-12-13) now and then something that really happened to it lately (its diary: a level up, a death, a quest)
-            local line
-            if math.random() < NEWS_SHARE and xi.bots and xi.bots.freshNews then
-                local okN, news = pcall(xi.bots.freshNews, a, 2 * 3600)
-                if okN and type(news) == 'string' and news ~= '' then
-                    news = news:gsub('%f[%a]its%f[%A]', 'my')
-                    line = clean((pick(NEWS_LINES):gsub('{e}', function()
-                        return news
-                    end)))
-                end
-            end
-
-            line = line or sayLine(who(a), zoneId, prof.outpost)
+            local line = sayLine(who(a), zoneId, prof.outpost)
             if recentCheck(z, line) then
                 speak(a, 0, line)
                 spoke(a:getName())
@@ -866,7 +812,7 @@ function chat.onTouch(npc, bot, player)
 
     local now = os.time()
     loadAi(now)
-    local line = useAi(ai.react, 0.4) and pick(ai.react) or packLine('react', bot, npc:getZoneID()) or pick(T.react)
+    local line = useAi(ai.react, 0.4) and ambient(ai.react, npc:getZoneID()) or packLine('react', bot, npc:getZoneID()) or pick(T.react)
     local pos = npc:getPos()
     sendSay({ player }, pos.x, pos.z, bot.name, fill(line, bot, npc:getZoneID(), player:getName()))
 end

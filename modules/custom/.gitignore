@@ -44,12 +44,6 @@ lua/hardcore_pending.lua
 lua/hardcore_world.lua
 lua/romance_bots.txt
 lua/festival_now.txt
-# the bot coach (bots_coach.lua): requests and answers with party chat, and its bookkeeping (personal)
-lua/bots_coach_in.txt
-lua/bots_coach_out.txt
-lua/bots_coach_state.lua
-lua/bots_coach_state.lua.tmp
-lua/bots_coach_state.lua.bad
 # the recruits of this world: which bot player belongs to which character (squad_recruits.lua writes it; personal)
 lua/squad_recruits_state.lua
 lua/squad_recruit_merits_sheet.txt

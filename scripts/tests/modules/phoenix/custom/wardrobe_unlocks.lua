@@ -18,6 +18,14 @@ describe('Phoenix wardrobe unlocks', function()
             player:changeContainerSize(bag, -20)
         end
 
+        -- The full-wardrobe login hook already marked these rewards as given.
+        -- A simulated under-cap character must still be eligible to earn them.
+        if player:getCharVar('[Wardrobe]QuietAllFull') > 0 then
+            for _, key in ipairs({ 'Nation_Rank_1', 'CoP_5_3', 'CoP_1_3', 'Advanced', 'UnlockMerits', 'ToAU_Access' }) do
+                player:setCharVar('[Wardrobe]' .. key, 0)
+            end
+        end
+
         player.packets:clear()
     end)
 

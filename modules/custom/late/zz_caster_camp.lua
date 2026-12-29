@@ -8,7 +8,8 @@
 --     along. There it stands and casts, and it stays for a few seconds after the monster has left it.
 --   * its place in a fight: of the places that are far enough from the monster, the one nearest to the camp spot, and one within
 --     the engage distance of the camp when there is one. When it cannot see the monster from where it stands (a pillar; the server
---     asks since v0.5.8), only places that see it count, and it never comes in from outside to a place that does not.
+--     asks since v0.5.8), only places that see it count, and it never comes in from outside to a place that does not. The same for
+--     a White Mage and the one the monster is on: only places where its cures reach (the server asks since v0.5.10).
 -- Nothing changes without a camp, for a player with plans (alliance_stand.lua places those), for invited bot players and for the
 -- world's bots. Only for squad mates that are characters (New), the map server places the Classic ones itself.
 -- Lives in modules/custom/late so server updates keep it. Delete this file (and restart) to undo it.
@@ -188,8 +189,22 @@ local function sightOf(bot)
     return zone and type(zone.lineOfSight) == 'function' and zone or nil
 end
 
--- the places around the monster (as casterSpot finds them), best first. sight (optional): the zone, for only those that see it
-local function places(sp, target, fp, me, camp, sight)
+-- the one that a White Mage has to reach with its cures: the one the monster is on, and how far off at most, as casterTurn has it
+-- (server v0.5.10). nil: nobody, or a place that casterTurn does not ask it for
+local function cureOf(bot, target, keep, stands)
+    local on = bot:getMainJob() == 3 and not stands and (not keep or keep == 20) and target:getTarget() or nil
+    if not on or not on:isAlive() or on:getID() == bot:getID() then
+        return nil
+    end
+
+    local squad = keep == 20 and type(bot.playsBySquadRules) == 'function' and bot:playsBySquadRules()
+    local p     = on:getPos()
+    return { x = p.x, z = p.z, limit = squad and 23 or xi.bots.CASTER.cure }
+end
+
+-- the places around the monster (as casterSpot finds them), best first. sight (optional): the zone, for only those that see it.
+-- cure (optional): only those that near to this one
+local function places(sp, target, fp, me, camp, sight, cure)
     local C        = xi.bots.CASTER
     local furthest = rawget(_G, 'GetFurthestValidPosition')
     if type(furthest) ~= 'function' then
@@ -224,7 +239,8 @@ local function places(sp, target, fp, me, camp, sight)
         spot.inside = spot.away <= fight
         if
             sp.skip[spot.key] or
-            sight and (spot.reach < sp.low or not sight:lineOfSight(p, fp))
+            sight and (spot.reach < sp.low or not sight:lineOfSight(p, fp)) or
+            cure and (spot.reach < sp.low or dist(p, cure) > (cure.limit or C.cure))
         then
             return nil
         end
@@ -287,7 +303,7 @@ local function goTo(bot, sp, fp, me, spots)
 end
 
 -- it stands at the right distance from the monster, but outside the circle: over to a place inside, when there is one
-local function comeIn(bot, st, target, camp)
+local function comeIn(bot, st, target, camp, keep, stands)
     local id, sp, now = bot:getID(), st.space, os.time()
     local me          = bot:getPos()
     if
@@ -304,7 +320,7 @@ local function comeIn(bot, st, target, camp)
 
     st.casterMoveAt = now + xi.bots.CASTER.every
     local fp        = target:getPos()
-    local spots     = places(sp, target, fp, me, camp, sightOf(bot))
+    local spots     = places(sp, target, fp, me, camp, sightOf(bot), cureOf(bot, target, keep, stands))
     if spots[1] and spots[1].rank <= 2 then
         goTo(bot, sp, fp, me, { spots[1] })
     end
@@ -354,16 +370,16 @@ then
         firstTurn(bot, st, target, keep, stands, place)
         current = nil
         if camp then
-            try(comeIn, bot, st, target, camp)
+            try(comeIn, bot, st, target, camp, keep, stands)
         end
     end
 
     -- (with center, a place of its own rules in one boss fight: as released. blocked: the zone, when it does not see the monster
-    -- from where it stands)
-    xi.bots.casterSpotAtCamp = function(bot, sp, target, fp, me, center, blocked)
-        local spots = current and not center and try(places, sp, target, fp, me, current, blocked) or {}
+    -- from where it stands. cure: the one its cures do not reach from there, x, z and limit)
+    xi.bots.casterSpotAtCamp = function(bot, sp, target, fp, me, center, blocked, cure)
+        local spots = current and not center and try(places, sp, target, fp, me, current, blocked, cure) or {}
         if #spots == 0 then
-            return firstSpot(bot, sp, target, fp, me, center, blocked)
+            return firstSpot(bot, sp, target, fp, me, center, blocked, cure)
         end
 
         return goTo(bot, sp, fp, me, spots)

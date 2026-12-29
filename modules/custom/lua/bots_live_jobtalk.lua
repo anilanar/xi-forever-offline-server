@@ -1366,9 +1366,10 @@ end)
 -- ahead" / "yes" (or "<name> take it") makes it lot and "no" keeps it out. The outcomes ('given', 'passed', 'rollwon',
 -- 'rolllost', 'taken', 'won') get a short reaction; small ones only sometimes, so a busy fight doesn't fill the chat.
 local JOB_WORDS = { 'warrior', 'monk', 'white mage', 'black mage', 'red mage', 'thief', 'paladin', 'dark knight',
-    'beastmaster', 'bard', 'ranger', 'samurai', 'ninja', 'dragoon', 'summoner', 'blue mage', 'corsair', 'puppetmaster' }
+    'beastmaster', 'bard', 'ranger', 'samurai', 'ninja', 'dragoon', 'summoner', 'blue mage', 'corsair', 'puppetmaster',
+    'dancer', 'scholar', 'geomancer', 'rune fencer' }
 local JOB_SHORT = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN',
-    'BLU', 'COR', 'PUP' }
+    'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local OUTCOME_LINE = { given = 'gotgiven', passed = 'thankspass', rollwon = 'rollwon', rolllost = 'rolllost', taken = 'taken', won = 'gotit' }
 local OUTCOME_CHANCE = { given = 0.5, passed = 1, rollwon = 1, rolllost = 1, taken = 0.7, won = 0.4 }
 

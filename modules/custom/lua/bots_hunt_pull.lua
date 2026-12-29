@@ -103,11 +103,7 @@ local function handOff(bot, st, h, heir, why)
                  huntLvl = h.huntLvl, size = h.size, passAt = t + PASS_CHECK * 3, turnPulls = rnd(TURN_PULLS[1], TURN_PULLS[2]),
                  errandDone = hst.hunt and hst.hunt.errandDone or nil,
                  -- (a lent lead stays lent when it passes on: the fallen leader still gets it back)
-                 tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil,
-                 nm = h.nm } -- (Anil, 2026-12-14: an NM camp goes with the lead, bots_nm.lua)
-    if h.nm and H.NM then
-        pcall(H.NM.handOff, h.nm, heir:getID())
-    end
+                 tempFor = h.tempFor ~= heir:getID() and h.tempFor or nil }
     st.hunt = { zone = h.zone, camp = h.camp, phase = 'find', untilT = h.untilT, errandDone = h.errandDone }
     print(string.format('[bots] %s hands the pull to %s (%s)', bot:getName(), heir:getName(), why))
     return true
@@ -510,11 +506,6 @@ local function heldAdd(lh, mob, t)
         return false
     end
 
-    -- (Anil, 2026-12-13) the party binds it to run from it (H.runTurn): nobody hits it, a hit breaks the Bind
-    if lh.runFrom == mob:getID() and t < (lh.runUntil or 0) then
-        return true
-    end
-
     local main = lh.target and GetMobByID(lh.target)
     return main ~= nil and main:isAlive() and sleeper.held(lh, mob, t)
 end
@@ -574,11 +565,9 @@ function H.noWayEscape(bot, st, h, why)
     local who = bot:getName() .. (#party > 1 and "'s party" or '')
     h.noWayMoves = (h.noWayMoves or 0) + 1
     local camp
-    -- (Anil, 2026-12-13) a party in a cave does not walk camp to camp through it (H.leaveCave): another zone at once
-    local cave = #party > 1 and H.inCave and H.inCave(bot)
-    if h.noWayMoves == 1 and not cave then
+    if h.noWayMoves == 1 then
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, bot:getPos(), H.partyLevels(party, h))
-    elseif h.noWayMoves == 2 and not cave then
+    elseif h.noWayMoves == 2 then
         camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h))
     end
 
@@ -627,7 +616,6 @@ function H.noWayEscape(bot, st, h, why)
 end
 
 -- for the parts after this one
-P.foesOnParty = foesOnParty -- (Anil: bots_hunt_anil.lua)
 P.canCarryOn = canCarryOn
 P.handOff = handOff
 P.heldAdd = heldAdd

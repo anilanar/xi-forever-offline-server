@@ -1,7 +1,7 @@
 # Phoenix CI
 
 Phoenix uses LSB's GitHub workflows and keeps its own changes to them small, so upstream merges stay easy.
-Anything Phoenix-specific lives in this folder or in `.github/workflows/phoenix_checks.yml`.
+Anything Phoenix-specific lives in this folder, in `.github/workflows/phoenix_checks.yml` or in `.github/workflows/phoenix_build_cache.yml`.
 
 ## Merge conflicts
 
@@ -42,6 +42,12 @@ Each test file has one top-level `describe`, and cases that are slow or check ev
 - Upstream tests don't run on those pull requests, even when they change `scripts/`, `data/` or `sql/`. The weekly update PR or a manual run of Phoenix Checks catches what they break.
 - Locally, `run_xi_test.py` runs everything unless given `--tier quick`, which needs `--base <ref>` (for example `--base origin/dev`) and counts committed, uncommitted and untracked changes since then.
 
+## Build caches
+
+Pull request builds read the sccache and CPM caches but never save them, and GitHub only lets a pull request read caches saved on its own branch or the branch it targets.
+`phoenix_build_cache.yml` saves them on pushes to `dev`, with the same three Debug builds as `phoenix_checks.yml`. Change the runner, compiler or build type in both files, or the cache keys stop matching.
+The "Stop sccache" step of a build prints its hit rate.
+
 ## Module checks
 
 LSB's Lua and data checks only look at `scripts/` and `data/`, so `phoenix_checks.yml` adds two jobs for `modules/`.
@@ -56,7 +62,7 @@ Lua globals that Phoenix's C++ modules add are declared in `scripts/specs/phoeni
 
 ## Edits to upstream files
 
-- `pr_checks.yml`: Build is switched off with `if: false`, which also skips Test.
+- `pr_checks.yml`: the Build, Build_macOS, Test and Test_macOS jobs are commented out, so they don't show as skipped checks. On a merge conflict there, comment out upstream's version again.
 - `runner_build.yml`: clang-tidy also checks `modules/era` and `modules/phoenix` (with the overrides in `modules/.clang-tidy`).
 - `runner_test.yml`: runs `setup_tests.py`, and runs xi_test through `run_xi_test.py` so it skips the tests in `xi_test_skips.md`.
 - `build.yml`: also runs on pushes to `beta`, so PRs into beta can reuse its caches.

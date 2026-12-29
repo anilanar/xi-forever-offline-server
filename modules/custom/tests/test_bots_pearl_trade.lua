@@ -332,7 +332,15 @@ local function predicate(file, signature, suffix, context)
 end
 
 reset()
-xi.bots.deliveringPearl = ls.delivering
+do
+    -- (as bots.lua sets it)
+    local f = assert(io.open(root .. '/modules/custom/lua/bots.lua', 'rb'))
+    local text = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    local code = assert(text:match('(xi%.bots%.deliveringPearl = function%(id%).-\n    end\n)'))
+    assert(loadstring('local linkshells = ...\n' .. code))(ls)
+end
+
 jobs[bot.id] = {}
 local env = setmetatable({
     cfg = { enabled = true },
@@ -402,6 +410,20 @@ trades[bot.id] = nil
 ls.deliveriesTick()
 selectionChecks(false)
 missed()
+
+-- On an errand of its own (bot_travel.lua travel.go): nobody takes it along, its session does not end
+xi.botTravel = { onErrand = function(id) return id == bot.id end }
+check(not leave(bot.id), 'on an errand: session turnover')
+env.cfg.enabled = false
+check(leave(bot.id, true), 'on an errand: disabling the bots still works')
+env.cfg.enabled = true
+check(free(bot.id) == nil, 'on an errand: orb trip or battlefield assignment')
+check(party(bot.id) == nil, 'on an errand: hunt assignment')
+check(mission(bot.id) == nil, 'on an errand: mission assignment')
+check(#helpers(player, 1) == 0, 'on an errand: quest assignment')
+check(not idle(bot), 'on an errand: teleport assignment')
+xi.botTravel = nil
+selectionChecks(false)
 invites = 0
 invite()
 clock = clock + 61

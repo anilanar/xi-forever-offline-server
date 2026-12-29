@@ -371,6 +371,7 @@ return {
     [388] = { "Racing Chariot", 76, 77, 0, 0 },
     [389] = { "Racing Chariot", 76, 77, 0, 0 },
     [390] = { "Racing Chariot", 76, 77, 0, 0 },
+    [391] = { "Adamantoise", 80, 80, 1, 0 },
     [392] = { "Behemoth", 80, 80, 1, 0 },
     [393] = { "Fafnir", 80, 80, 1, 0 },
     [394] = { "Khimaira", 80, 80, 1, 0 },

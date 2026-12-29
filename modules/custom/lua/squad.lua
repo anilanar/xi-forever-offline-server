@@ -41,7 +41,25 @@ local jobIds =
     WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8,
     BST = 9, BRD = 10, RNG = 11, SAM = 12, NIN = 13, DRG = 14, SMN = 15,
     BLU = 16, COR = 17, PUP = 18, -- v1.17 (Treasures of Aht Urhgan jobs; your character must have unlocked them)
+    -- (2026-12-25) optional jobs: known by name always (a mate may still stand as one), chosen only while their launcher
+    -- switch is on (squad_optional_jobs.lua; parseJob below asks it)
+    DNC = 19, SCH = 20, GEO = 21, RUN = 22,
 }
+
+-- (2026-12-26) asked for by name, and done without where the file cannot be found (the kit's Gambits tests load this
+-- file by itself): then the optional jobs are simply closed
+local okOptionalJobs, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+if not okOptionalJobs or type(optionalJobs) ~= 'table' then
+    optionalJobs =
+    {
+        LAST           = 22,
+        open           = function(job) return (tonumber(job) or 0) >= 1 and (tonumber(job) or 0) <= 18 end, -- (the era's jobs stay open)
+        openNames      = function() return '' end,
+        patchAbilities = function(data) return data end,
+        patchSpells    = function(data) return data end,
+    }
+end
+local JOB_LAST     = optionalJobs.LAST -- every loop over job ids goes this far; a closed job simply has no levels
 
 local jobNames = {}
 for name, id in pairs(jobIds) do
@@ -55,6 +73,7 @@ local jobTitles =
     [6] = 'Thief', [7] = 'Paladin', [8] = 'Dark Knight', [9] = 'Beastmaster', [10] = 'Bard',
     [11] = 'Ranger', [12] = 'Samurai', [13] = 'Ninja', [14] = 'Dragoon', [15] = 'Summoner',
     [16] = 'Blue Mage', [17] = 'Corsair', [18] = 'Puppetmaster',
+    [19] = 'Dancer', [20] = 'Scholar', [21] = 'Geomancer', [22] = 'Rune Fencer',
 }
 
 local raceIds =
@@ -271,9 +290,12 @@ end
 
 -- (2026-12-16, plans: the Squad tab's "Squad options") the state of In towns, Mounts and Squad chatter for the menu, sent with
 -- plans only (without them no such line exists): town|<0 come in (!squad town off), 1 wait outside (!squad town on), 2 never
--- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>
+-- chosen (New squadmates come in, Classic wait outside)>, mount|<0 ride along, 1 wait>, chat|<0 off, 1 on>. town and mount: 3,
+-- there is no choice (xi.squad.alwaysAlong)
 local function optionLine(player, which)
-    if which == 'town' then
+    if which ~= 'chat' and xi.squad.alwaysAlong() then
+        return string.format('squadpanel:%s|3', which)
+    elseif which == 'town' then
         local town = 2
         if player:getCharVar('SQUAD_TOWN_FOLLOW') == 1 then
             town = 0
@@ -287,6 +309,13 @@ local function optionLine(player, which)
     end
 
     return string.format('squadpanel:chat|%d', player:getCharVar('SQUAD_CHAT_OFF') == 1 and 0 or 1)
+end
+
+-- Realistic travel: squadmates always ride along and come into towns. Waiting (!squad mount wait, !squad town on) sends them
+-- home and brings them back at once, which is no trip. What the player chose stays saved for the other ways of travel
+xi.squad.alwaysAlong = function()
+    local timer = rawget(xi, 'callTimer')
+    return type(timer) == 'table' and timer.realistic() ~= nil
 end
 
 -- Older alliance modules still request setup advice if the recruit module is missing.
@@ -494,7 +523,12 @@ local function speakFromMob(mob, event, vars)
     end
 end
 
-local jobList = 'WAR MNK WHM BLM RDM THF PLD DRK BST BRD RNG SAM NIN DRG SMN BLU COR PUP'
+local ERA_JOB_LIST = 'WAR MNK WHM BLM RDM THF PLD DRK BST BRD RNG SAM NIN DRG SMN BLU COR PUP'
+
+-- the jobs a mate can be in this world: the era's 18, and the optional jobs whose switch is on (2026-12-25)
+local function jobListNow()
+    return ERA_JOB_LIST .. optionalJobs.openNames()
+end
 
 local function usage(player)
     say(player, '!squad - list your squad mates')
@@ -510,7 +544,9 @@ local function usage(player)
     end
     say(player, '!squad autoattack <slot> auto | on | off   - whether a mate fights with its normal attacks (auto = by its job)')
     say(player, '!squad range <slot> melee | close | near | mid | long | far | auto   - how far a mate stands from the monster (6 / 10 / 15 / 18 / 20 yalms)')
-    say(player, '!squad give <item name or id>   - give an item to your squad once; every mate can then wear it')
+    say(player, '!squad give <item name or id>   - unlock gear for eligible squad mates')
+    say(player, '!squad gearcheck <item name or id>   - check the server level and jobs for a piece')
+    say(player, '!squad score <mate> <item name or id>   - explain an individual gear rating')
     say(player, '   item names as the game shows them, any capitals, spaces or underscores: Light Crossbow +1, light_crossbow_+1, or the id 17228')
     say(player, '!squad unlocked   - show what your squad has been given')
     say(player, '!squad equip <slot> <item name or id> [equip slot]   |   !squad unequip <slot> <equip slot or all>')
@@ -557,7 +593,7 @@ local function usage(player)
     say(player, '!squad words   - what you can ask your squad for in party chat (/p): spells, abilities, orders, items')
     say(player, 'Party chat: /p !note <text>   - add a memory to their adventure journal')
     say(player, '!startergear   - basic level 1 gear for you and every squad mate   (!startergear me | !startergear squad)')
-    say(player, 'Jobs: ' .. jobList)
+    say(player, 'Jobs: ' .. jobListNow())
 end
 
 local function parseJob(text)
@@ -565,7 +601,13 @@ local function parseJob(text)
         return nil
     end
 
-    return jobIds[string.upper(text)]
+    -- (2026-12-25) an optional job whose switch is off is not a job here: "Unknown job", as before
+    local job = jobIds[string.upper(text)]
+    if job ~= nil and not optionalJobs.open(job) then
+        return nil
+    end
+
+    return job
 end
 
 -- Food: squad mates eat free, modest food once they are level 11 or higher (see squad_food.lua)
@@ -1264,6 +1306,51 @@ end
 
 -- (Gambits v2, 2026-11-20) read-only access for the Squad Rule Set editor (gambits_squad.lua): the same levels a call uses
 xi.squad.levelsFor = levelsFor
+
+-- A summoned member can be below its earned level through Level Sync.
+-- Keep the job record untouched for EXP and equipment eligibility.
+xi.squad.panelLevels = function(player, mate, live)
+    local main, sub, subLevel = levelsFor(mate, nil, player)
+    if live ~= nil and live:getMainJob() == mate.mjob then
+        local effective = live:getMainLvl()
+        if effective > 0 and effective < main then
+            main, sub, subLevel = levelsFor(mate, effective, player)
+            if sub ~= 0 and live:getSubJob() == sub then
+                subLevel = live:getSubLvl()
+            end
+        end
+    end
+
+    return main, sub, subLevel
+end
+
+-- Characters add their effective merit value after applying the job cap.
+-- Trust skills use a different calculation. Never count gear toward the target.
+do
+    local skillMerits = {}
+    xi.squad.profileSkill = function(live, skill, value, cap)
+        if live ~= nil and cap > 0 and live:getObjType() == xi.objType.PC then
+            if not next(skillMerits) then
+                for name, id in pairs(xi.skill) do
+                    skillMerits[id] = xi.merit[name .. '_SKILL']
+                end
+
+                skillMerits[xi.skill.GUARD] = xi.merit.GUARDING_SKILL
+                skillMerits[xi.skill.PARRY] = xi.merit.PARRYING_SKILL
+            end
+
+            local merit = skillMerits[skill]
+            local bonus = merit and live:getMerit(merit) or 0
+            if bonus > 0 then
+                -- Older menus still read the first three fields.
+                return string.format('%d.%d.%d.%d', skill, value, cap + bonus, bonus)
+            end
+        end
+
+        return string.format('%d.%d.%d', skill, value, cap)
+    end
+end
+
 -- (F12) the gear rules !squad equip uses, for squad_wsset.lua: gear must be given to the squad first (unless all gear)
 xi.squad.requireUnlock = REQUIRE_UNLOCK
 
@@ -1841,8 +1928,9 @@ function SQUAD_CAMPX.healerSet(player, trusts)
 end
 
 -- A released mate cannot return during combat. Leave time for the zone follow
--- after the timer, without holding a camp indefinitely on a stale fall.
+-- after its trip, without holding a camp indefinitely on a stale fall.
 SQUAD_CAMPX.RETURN_GRACE = 15 -- seconds, including the five-second zone follow
+SQUAD_CAMPX.returnSeen = {} -- [member id] = when its trip last ran or waited out a fight (the zone follow ends the trip first)
 function SQUAD_CAMPX.returning(player, member, now)
     if member:getObjType() ~= xi.objType.PC or member:getZoneID() == player:getZoneID() then
         return false
@@ -1854,13 +1942,26 @@ function SQUAD_CAMPX.returning(player, member, now)
         return false
     end
 
+    local id, seen = member:getID(), SQUAD_CAMPX.returnSeen
     local fell = timer.fell(player, key)
     if fell <= 0 or fell > now then
+        seen[id] = nil
         return false
     end
 
-    local age = now - fell
-    return age < timer.fallSeconds(player) + SQUAD_CAMPX.RETURN_GRACE or (age < timer.FIGHT_HOLD_S and timer.fighting(player))
+    -- (realistic travel: a long way back does not stop the camp for longer than the timer of the other modes, or its Hardcore wait)
+    if timer.realistic() ~= nil and now - fell > timer.baseSeconds() and timer.floor(player, id) <= now then
+        seen[id] = nil
+        return false
+    end
+
+    local back = timer.botVar(id, timer.BOT_BACK)
+    if back > now or (back > 0 and select(2, timer.left(player, id)) == 'fight') then
+        seen[id] = now
+        return true
+    end
+
+    return now - math.max(back, seen[id] or 0) < SQUAD_CAMPX.RETURN_GRACE
 end
 
 -- everyone ready for a pull? nil when ready, else a reason (no side effects; the usual pull path says its own lines)
@@ -2055,15 +2156,30 @@ function SQUAD_CAMPX.linkIds(mob)
     return ids
 end
 
+-- CanLink checks distance in three dimensions. A matching Superlink ignores distance,
+-- so keep the previous horizontal estimates for those targets and for missing heights.
+function SQUAD_CAMPX.linkHeight(mob, pos)
+    if pos.y and xi.mobMod.SUPERLINK then
+        local ok, group = pcall(mob.getMobMod, mob, xi.mobMod.SUPERLINK)
+        if not ok or group ~= 0 then
+            return nil
+        end
+    end
+
+    return pos.y
+end
+
 -- the number of other living, unengaged monsters within `yalms` of pos (squadLinkPool's list) that can link with mob
 -- (2026-12-09: only those of its link party; before, any monster counted. Unknown party: any monster, as before)
 function SQUAD_CAMPX.neighbours(pool, mob, pos, yalms)
     local n, id = 0, mob:getID()
     local links = SQUAD_CAMPX.linkIds(mob)
+    local y = SQUAD_CAMPX.linkHeight(mob, pos)
     for _, o in ipairs(pool) do
         if o.id ~= id and (links == nil or links[o.id]) then
             local dx, dz = o.x - pos.x, o.z - pos.z
-            if dx * dx + dz * dz <= yalms * yalms then
+            local dy = y and o.y and o.y - y or 0
+            if dx * dx + dy * dy + dz * dz <= yalms * yalms then
                 n = n + 1
             end
         end
@@ -2520,7 +2636,7 @@ function squadLinkPool(zone)
         for _, m in ipairs(zone:getMobs() or {}) do
             if m:isAlive() and not m:isEngaged() then
                 local pos = m:getPos()
-                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, z = pos.z }
+                pool[#pool + 1] = { id = m:getID(), name = m:getName(), x = pos.x, y = pos.y, z = pos.z }
             end
         end
     end)
@@ -2530,10 +2646,12 @@ end
 
 function squadLinkCount(pool, mob, pos)
     local n, name, id, R = 0, mob:getName(), mob:getID(), SQUAD_LINK.radius
+    local y = SQUAD_CAMPX.linkHeight(mob, pos)
     for _, o in ipairs(pool) do
         if o.id ~= id then
             local dx, dz = o.x - pos.x, o.z - pos.z
-            local d2 = dx * dx + dz * dz
+            local dy = y and o.y and o.y - y or 0
+            local d2 = dx * dx + dy * dy + dz * dz
             if (o.name == name and d2 <= R * R) or d2 <= (SQUAD_LINK.near or 12) ^ 2 then
                 n = n + 1
             end
@@ -2541,6 +2659,111 @@ function squadLinkCount(pool, mob, pos)
     end
 
     return n
+end
+
+-- (2026-12-22, the owner: two Siege Bats stood close to the camp, the puller took a third one a little farther out and
+-- dragged it home past the two: all three came) the monsters a pulled one passes on its way back to camp that can link
+-- with it: those of its link party (SQUAD_CAMPX.linkIds; unknown: the same kind) within SQUAD_LINK.path yalms of the way.
+-- (2026-12-26, Discord Dragus, the tunnels of Crawlers' Nest) the way is the real one round the bends (SQUAD_CAMPX.wayHome),
+-- and one behind a wall all along it does not count: a monster needs a clear line to link (CMobEntity::CanLink). Without a
+-- way (no navmesh) the straight line is measured, without looking for walls.
+-- One the way brings no closer than it stands to begin with is not passed: that one is "beside" the target.
+-- Returns the count, the first one's name, and how many of them squadLinkCount does not count as beside it already (the 20
+-- yalms of a normal pull; Avoid links only looks as far as the player chose, so it needs the whole count).
+SQUAD_LINK.path = 12
+
+function SQUAD_CAMPX.pathLinks(pool, mob, pos, c, way, zone)
+    local links = SQUAD_CAMPX.linkIds(mob)
+    local name, id = mob:getName(), mob:getID()
+    local vx, vz = c.x - pos.x, c.z - pos.z
+    local len2 = vx * vx + vz * vz
+    local R2, same2, near2 = (SQUAD_LINK.path or 12) ^ 2, (SQUAD_LINK.radius or 20) ^ 2, (SQUAD_LINK.near or 12) ^ 2
+    local n, first, fresh, points = 0, nil, 0, nil
+    for _, o in ipairs(pool) do
+        if o.id ~= id and ((links ~= nil and links[o.id]) or (links == nil and o.name == name)) then
+            local ox, oz = o.x - pos.x, o.z - pos.z
+            local d2 = ox * ox + oz * oz
+            if points == nil then
+                points = way ~= nil and way() or false -- (asked for only when something can link)
+            end
+
+            local passed = false
+            local closer2 = math.max(0, math.sqrt(d2) - 1) ^ 2
+            if points then
+                for _, p in ipairs(points) do
+                    local dx, dz = o.x - p.x, o.z - p.z
+                    local at2 = dx * dx + dz * dz
+                    if at2 <= R2 and at2 < closer2 and SQUAD_CAMPX.sees(zone, o, p) then
+                        passed = true
+                        break
+                    end
+                end
+            else
+                local t = len2 > 0 and math.max(0, math.min(1, (ox * vx + oz * vz) / len2)) or 0
+                local dx, dz = vx * t - ox, vz * t - oz
+                local at2 = dx * dx + dz * dz
+                passed = at2 <= R2 and at2 < closer2
+            end
+
+            if passed then
+                n = n + 1
+                first = first or o.name
+                if not ((o.name == name and d2 <= same2) or d2 <= near2) then
+                    fresh = fresh + 1
+                end
+            end
+        end
+    end
+
+    return n, first, fresh
+end
+
+-- (2026-12-26) no wall between a monster and a point of the way? The engine's own test for a link. Cannot tell: yes
+function SQUAD_CAMPX.sees(zone, o, p)
+    if zone == nil or o.y == nil or p.y == nil or type(zone.lineOfSight) ~= 'function' then
+        return true
+    end
+
+    local ok, clear = pcall(zone.lineOfSight, zone, o, p)
+    return not ok or clear ~= false
+end
+
+-- (2026-12-26) the way a pulled monster takes home to the camp: points about three yalms apart, or nil (no navmesh, no way).
+-- Kept in c.ways while the monster stands within 2 yalms of where it was and the camp has not moved: with nothing to pull the
+-- pick runs every second, and it would search the same ways each time
+function SQUAD_CAMPX.wayHome(player, c, mob, pos)
+    if type(rawget(_G, 'SquadPathPoints')) ~= 'function' then
+        return nil
+    end
+
+    c.ways = c.ways or {}
+    local id = mob:getID()
+    local w = c.ways[id]
+    if w == nil or w.cx ~= c.x or w.cz ~= c.z or (w.x - pos.x) ^ 2 + (w.z - pos.z) ^ 2 > 4 then
+        local ok, points = pcall(SquadPathPoints, player, pos.x, pos.y, pos.z, c.x, c.y, c.z)
+        w = { x = pos.x, z = pos.z, cx = c.x, cz = c.z, points = ok and type(points) == 'table' and #points > 1 and points or nil }
+        c.ways[id] = w
+    end
+
+    return w.points
+end
+
+-- (2026-12-22) the pull log line: the best candidates of the last pick, lowest score first, with what was added to or
+-- kept from each. `seen` is campPick's list of { name, d, score, why }; at most `top` of them.
+function SQUAD_CAMPX.pickWhyText(seen, top)
+    table.sort(seen, function(a, b)
+        return a.score < b.score
+    end)
+
+    local out = {}
+    for i = 1, math.min(top or 3, #seen) do
+        local s = seen[i]
+        local scoreText = s.score == math.huge and 'skipped' or (math.abs(s.score - s.d) < 0.5 and string.format('%.0f', s.d) or
+            string.format('%.0f->%.0f', s.d, s.score))
+        out[#out + 1] = string.format('%s %s (%s)', s.name, scoreText, s.why ~= '' and s.why or 'clean')
+    end
+
+    return table.concat(out, ' | ')
 end
 
 -- the next monster for the puller: in range of camp, the right level, nobody else's, nearest to camp first
@@ -2625,6 +2848,7 @@ local function campPick(player, c)
     local avoid = SQUAD_CAMPX.linkAvoid(player)
     local linkPool = (SQUAD_LINK.on or avoid > 0) and squadLinkPool(zone) or {}
     local skippedLinks = 0
+    local seen = {} -- (2026-12-22) every candidate in range, for the pull log line (SQUAD_CAMPX.pickWhyText)
     c.avoidedLinks, c.noWay = 0, 0
     local dg = { alive = 0, kind = 0, range = 0, others = 0 }
     -- (2026-12-16, Discord blitz, Takabe) pull priority and the Valor page: a bonus in yalms off the score, both off by
@@ -2701,20 +2925,43 @@ local function campPick(player, c)
                     end
                 end
 
-                -- (2026-12-03) Avoid links on: no monster with another one within that many yalms
-                if free and avoid > 0 then
-                    local okN, near = pcall(SQUAD_CAMPX.neighbours, linkPool, mob, pos, avoid)
-                    if okN and near > 0 then
-                        free = false
-                        c.avoidedLinks = c.avoidedLinks + 1
+                local why = free and '' or 'another player near it'
+                -- (2026-12-22) the monsters it would pass on its way home that link with it (SQUAD_CAMPX.pathLinks)
+                local onWay, wayName, onWayFresh = 0, nil, 0
+                if free and (avoid > 0 or SQUAD_LINK.on) then
+                    -- (2026-12-26) along the real way home, searched for only when this one could still be the pick
+                    local way = score < bestD and function() return SQUAD_CAMPX.wayHome(player, c, mob, pos) end or nil
+                    local okP, n, nm, fresh = pcall(SQUAD_CAMPX.pathLinks, linkPool, mob, pos, c, way, zone)
+                    if okP and type(n) == 'number' then
+                        onWay, wayName, onWayFresh = n, nm, fresh
                     end
                 end
 
+                -- (2026-12-03) Avoid links on: no monster with another one within that many yalms; (2026-12-22) nor one
+                -- whose way home passes a monster that links with it
+                if free and avoid > 0 then
+                    local okN, near = pcall(SQUAD_CAMPX.neighbours, linkPool, mob, pos, avoid)
+                    if (okN and near > 0) or onWay > 0 then
+                        free = false
+                        c.avoidedLinks = c.avoidedLinks + 1
+                        why = (okN and near > 0) and string.format('Avoid links: %d within %d', near, avoid) or
+                            string.format('Avoid links: passes %s on the way back', tostring(wayName))
+                    end
+                end
+
+                -- (2026-12-22) one penalty for a link risk, beside it or on the way home: a monster that would bring a link
+                -- either way is never preferred to a nearer one for being "clean" beside itself, and among monsters that all
+                -- risk a link the nearest wins (the shortest pull)
                 if free and SQUAD_LINK.on then
                     local okL, links = pcall(squadLinkCount, linkPool, mob, pos)
-                    if okL and links > SQUAD_LINK.max then
+                    local beside = okL and links > SQUAD_LINK.max
+                    if beside or onWayFresh > 0 then
                         score = score + (SQUAD_LINK.penalty or 25)
                         skippedLinks = skippedLinks + 1
+                        why = beside and string.format('link: %d beside it', links) or ''
+                        if onWayFresh > 0 then
+                            why = why .. (why ~= '' and ', ' or 'link: ') .. string.format('passes %d on the way back', onWayFresh)
+                        end
                     end
                 end
 
@@ -2725,8 +2972,10 @@ local function campPick(player, c)
                 if free and score < bestD and SQUAD_CAMPX.noWalk(player, c, pos, d, zone) then
                     free = false
                     c.noWay = c.noWay + 1
+                    why = 'no way on foot'
                 end
 
+                seen[#seen + 1] = { name = mob:getName(), d = d, score = free and score or math.huge, why = why }
                 if free and score < bestD then
                     best, bestD = mob, score
                 end
@@ -2749,6 +2998,7 @@ local function campPick(player, c)
         print(string.format('[squad] pull: %d target(s) skipped, too many of the same kind close together (they link)', skippedLinks))
     end
 
+    c.pickWhy = (best ~= nil and #seen > 0) and SQUAD_CAMPX.pickWhyText(seen, 3) or nil
     return best
 end
 
@@ -2782,7 +3032,8 @@ SQUAD_CAMPX.say = campSay -- (2026-12-03: SQUAD_CAMPX.wait, above, names what th
 -- The opener calls it in party chat, so you can close it yourself. Mages magic burst (their job rules).
 -----------------------------------
 local SC_MELEE    = { [1] = true, [2] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [12] = true, [13] = true,
-                      [14] = true, [16] = true, [17] = true, [18] = true }
+                      [14] = true, [16] = true, [17] = true, [18] = true,
+                      [19] = true, [22] = true } -- (2026-12-25) Dancer and Rune Fencer fight in melee too
 local wsNames     = nil
 
 local function wsName(id)
@@ -3131,7 +3382,7 @@ function SQUAD_CAMPX.pick(player, c, now)
         local okBase, baseLvl, baseWho = pcall(squadCampBase, player)
         local okText, window = pcall(squadCampWindowText, player)
         local linksNote = (c.avoidedLinks or 0) > 0
-            and string.format(' (%d skipped: another monster within %d yalms, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
+            and string.format(' (%d skipped: a monster within %d yalms or on the way back, Avoid links)', c.avoidedLinks, SQUAD_CAMPX.linkAvoid(player)) or ''
         -- (2026-12-19, Discord Jaymz) and the ones in range that cannot be walked to from camp (a ledge above it)
         if (c.noWay or 0) > 0 then
             linksNote = linksNote .. string.format(' (%d skipped: no way on foot from camp)', c.noWay)
@@ -3153,6 +3404,13 @@ function SQUAD_CAMPX.pick(player, c, now)
     end
 
     SQUAD_CAMPX.notWaiting(player, c)
+    -- (2026-12-22) why this one: the best few candidates with their distance, score and link reasons. Once per pick, not
+    -- again when the same pick comes back a tick later (a Utsusemi before the run out asks again)
+    if c.pickWhy ~= nil and (c.pickWhy ~= c.pickWhyLogged or now - (c.pickWhyAt or 0) >= 15) then
+        c.pickWhyLogged, c.pickWhyAt = c.pickWhy, now
+        print('[squad] pull pick: ' .. c.pickWhy)
+    end
+
     return target
 end
 
@@ -5006,6 +5264,10 @@ end
 
 function squadAutoPoolFits(info, race, job)
     local skill = info.skill or 0
+    if xi.skill and xi.skill.FISHING and skill == xi.skill.FISHING then
+        return false
+    end
+
     if squadAutoSkips(info.name) or ((info.dmg or 0) > 0 and skill == 0 and not squadAutoIsGrip(info)) then
         return false
     end
@@ -5074,6 +5336,16 @@ function squadContentOn(tag)
 end
 
 function squadGearEraFits(itemId)
+    -- (2026-12-26) the optional jobs' own gear follows its job's switch (squad_optional_jobs.lua O.GEAR): its sources are
+    -- this world's own and the era table does not know them
+    local okJobs, jobsModule = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+    if okJobs and type(jobsModule) == 'table' and type(jobsModule.gearOpen) == 'function' then
+        local open = jobsModule.gearOpen(itemId) -- (nil: not a piece of these jobs)
+        if open ~= nil then
+            return open
+        end
+    end
+
     local era = squadGearEraTable()
     if era == nil then
         return true -- (no table: as before)
@@ -5215,6 +5487,11 @@ function squadAutoEquip(player, mate, sync)
     -- Judge's set) count for given gear too, not only for "Squad gets all gear": a given Cassie Earring is skipped now
     local never = type(squadAutoNeverIds) == 'function' and squadAutoNeverIds(player) or {}
     local function blocked(itemId, info)
+        -- A given rod is for manual use. Picking it would displace stat ammunition.
+        if xi.skill and xi.skill.FISHING and info.skill == xi.skill.FISHING then
+            return true
+        end
+
         return never[itemId] == true or (type(squadAutoSkips) == 'function' and squadAutoSkips(info.name))
     end
 
@@ -5349,7 +5626,7 @@ function squadAutoEquip(player, mate, sync)
                 break -- (sorted: everything from here on would make this job worse)
             end
 
-            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info)) then
+            if hasBit(c.info.slot, slot) and not used[c.id] and (ok == nil or ok(c.info, c.id)) then
                 use(c.id)
                 return c.id, c.info
             end
@@ -5464,6 +5741,14 @@ function squadAutoEquip(player, mate, sync)
         end
     end
 
+    -- GetSquadGearPool omits subskill. Look up only shortlisted Marksmanship
+    -- pieces in the existing item cache so a gun is not mistaken for a crossbow.
+    local function ammoType(info, id)
+        if info.skill == 26 and info.subskill == nil then
+            info = infoOf(id) or info
+        end
+        return info.subskill or 0
+    end
     local rangeId, rangeInfo
     if locked(2) then
         rangeId = saved[2]
@@ -5479,8 +5764,8 @@ function squadAutoEquip(player, mate, sync)
         local ammoSkill = ammoLock and (ammoLock.skill or 0) or 0
         if ammoLock and xi.recruits ~= nil and type(xi.recruits.comesNew) == 'function' and xi.recruits.comesNew(player, mate) then
             local ammoKind = ammoLock.subskill or 0
-            rangeId, rangeInfo = best(2, function(i)
-                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or (i.subskill or 0) == ammoKind)
+            rangeId, rangeInfo = best(2, function(i, id)
+                return (i.skill or 0) == ammoSkill and (ammoSkill == 25 or ammoType(i, id) == ammoKind)
             end)
             pick[2] = rangeId or (ammoSkill ~= 25 and ammoSkill ~= 26 and 0 or nil)
         elseif ammoSkill == 25 or ammoSkill == 26 then
@@ -5490,12 +5775,24 @@ function squadAutoEquip(player, mate, sync)
             rangeId, rangeInfo = best(2)
             pick[2] = rangeId
         end
+
+        -- (2026-12-28, Discord Yurial) a fishing rod put on before auto-equip stopped choosing them comes off: it kept Ranged
+        -- taken, so no stat ammunition was chosen either. A rod in a locked slot stays.
+        local wornInfo = pick[2] == nil and infoOf(saved[2]) or nil
+        if wornInfo and xi.skill and xi.skill.FISHING and wornInfo.skill == xi.skill.FISHING then
+            pick[2] = 0
+        end
     end
 
     if rangeId and not locked(3) then
         local rs = rangeInfo.skill or 0
         if rs == 25 or rs == 26 then
-            pick[3] = best(3, function(i) return (i.skill or 0) == rs end) or 0
+            -- EquipArmor removes the ranged weapon if a bullet goes on beside a crossbow
+            -- or a bolt beside a gun. Only bows share arrows across weapon subtypes.
+            local kind = ammoType(rangeInfo, rangeId)
+            pick[3] = best(3, function(i, id)
+                return (i.skill or 0) == rs and (rs == 25 or ammoType(i, id) == kind)
+            end) or 0
         elseif pick[2] ~= nil then
             -- (2026-12-06, R19) Ranged changed to something that shoots nothing (a throwing weapon): arrows or bolts left
             -- in Ammo would have no bow to go with, so they come off
@@ -5626,7 +5923,7 @@ end
 -- (default 2) have passed since it fell. A Raise still brings it back at once. Kept in a char var, so logging out or
 -- zoning does not clear it. Returns the line to say while the mate must wait, or nil.
 -- (2026-12-19, the owner's call/death timer decisions) Classic squadmates only, with their own settings; New squadmates and
--- bot players wait by the call/death timer (call_timer.lua, squad_recruits.lua fallWait).
+-- bot players travel back by the call/death timer (call_timer.lua T.homeTrip).
 xi.squad.fallenWaitSeconds = function()
     local minutes = tonumber(xi.settings.main.SQUAD_FALLEN_WAIT_MIN)
     if minutes == nil then
@@ -7779,12 +8076,28 @@ xi.squad.giveAF = function(player, mate, arg2, arg3)
     local result = -1
     if (xi.squad.bags and xi.squad.bags.worldOn()) or (xi.squad.bagGear and xi.squad.bagGear.on(player)) then
         say(player, 'Use the Bag window for that mate, or Rewards for an eligible quest copy.')
-    elseif mate.mjob >= jobIds.WAR and mate.mjob <= jobIds.PUP then
+    elseif
+        mate.mjob >= jobIds.WAR and
+        (mate.mjob <= jobIds.PUP or (okOptionalJobs and optionalJobs.open(mate.mjob)))
+    then
         local list = arg3 == nil or arg3 == ''
         local selected = tonumber(arg3)
         local unlocked = GetSquadUnlocks(charId)
         local slip = require('scripts/globals/porter_slip_items')[xi.item.MOOGLE_STORAGE_SLIP_04]
+        -- (2026-12-28) the optional jobs: the Dancer's and Scholar's artifact gear is on that slip; the Geomancer's and
+        -- Rune Fencer's pieces and Guslam's gifts are this world's own and on no slip (squad_copy_items.lua has them)
+        local pieces = {}
         for _, id in ipairs(slip) do
+            pieces[#pieces + 1] = id
+        end
+
+        if mate.mjob > jobIds.PUP then
+            for _, id in ipairs({ 24348, 24349, 24350, 24351, 24352, 24363, 24364, 24365, 24366, 24367, 20776, 21124, 21460, 21461 }) do
+                pieces[#pieces + 1] = id
+            end
+        end
+
+        for _, id in ipairs(pieces) do
             if (list or selected == id) and isRareItem(id) and not unlocked[id] and player:hasItem(id) then
                 local info = GetSquadItemInfo(id)
                 if info and info.valid and hasBit(info.slot, eq) and hasBit(info.jobs, mate.mjob - 1) and squadRaceFits(info, mate.race) then
@@ -8603,10 +8916,11 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'squadpanel:chan|' .. tostring(xi.addonChannel.version))
         end
         for _, mate in ipairs(squad) do
-            local main, sub, subLevel = levelsFor(mate, nil, player)
+            local live = summonedMate(player, mate.id) or mateBody(player, mate.id)
+            local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
             local role, mode = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
             -- (2026-12-10, recruits) an enlisted mate is out as a character, not as a Trust (squad_recruits.lua)
-            local isOut = isSummoned(player, mate.id) or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
+            local isOut = live ~= nil or (xi.recruits ~= nil and type(xi.recruits.mateOut) == 'function' and xi.recruits.mateOut(player, mate))
             local whole = paged.has[mate.slot] == true and not slim
             local jobLines = whole or slim -- (the job lists: the plans menu's job picker reads them for every mate)
             say(player, string.format('squadpanel:%d|%s|%s|%d|%s|%d|%s|%s|%d|%d', mate.slot, mate.name, jobNames[mate.mjob] or '???', main,
@@ -8643,7 +8957,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
 
                 local rsMod = require('modules/custom/lua/squad_rulesets')
                 rsCache.store = rsCache.store or rsMod.load()
-                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, summonedMate(player, mate.id) or mateBody(player, mate.id), rsCache.store,
+                say(player, 'squadpanel:' .. (rsMod.panelLine(player, mate, live, rsCache.store,
                     function(job) return jobNames[job] end)))
             end)
         end
@@ -8761,15 +9075,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         for _, mate in ipairs(details) do
             say(player, string.format('squadpanel:delay|%d|%d', mate.slot, SQUAD_DELAY.secs(player, mate.id, mate.mjob)))
         end
-        -- (servermenu 1.12) cd|<slot>|<seconds before this mate can be called again>: a mate who is away waits that long; for a
-        -- mate who is out (1.13) it is how long before a dismiss and call works straight away
-        -- (2026-12-19, the owner's call/death timer decisions) a New squadmate: the call/death timer, its fall included
-        for _, mate in ipairs(squad) do
-            local left = xi.callTimer.left(player, { mate = mate.id })
-            if left > 0 then
-                say(player, string.format('squadpanel:cd|%d|%d', mate.slot, left))
-            end
-        end
+        -- (2026-12-19, the owner's travel-time decisions) a squadmate can always be called: its call/death timer is the time it
+        -- travels (call_timer.lua), never a wait before a call, so the menu gets no cd|<slot>|<seconds> line (servermenu 1.12)
         for _, mate in ipairs(details) do
             local wsList = '-'
             for _, trust in ipairs(squadTrusts(player)) do
@@ -8953,6 +9260,24 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, string.format('squadpanel:cap4|%s', table.concat(allianceWords, ',')))
         end
 
+        -- (optional jobs, 2026-12-26) jobs_sch_dnc / jobs_geo_run = this server has switched the pair on
+        -- (main.ENABLE_SCH_DNC, main.ENABLE_GEO_RUN): the menu offers Dancer and Scholar, Geomancer and Rune Fencer in its
+        -- Job and Sub lists only then. A cap4 line of its own (the menu adds the words of every cap line up).
+        -- (required here: the function is at Lua's limit of 60 outer variables; 19 = Dancer, 21 = Geomancer)
+        local jobWords = {}
+        local okJobs, jobsModule = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+        local openJob = (okJobs and type(jobsModule) == 'table') and jobsModule.open or function() return false end
+        if openJob(19) then
+            jobWords[#jobWords + 1] = 'jobs_sch_dnc'
+        end
+
+        if openJob(21) then
+            jobWords[#jobWords + 1] = 'jobs_geo_run'
+        end
+
+        if #jobWords > 0 then
+            say(player, string.format('squadpanel:cap4|%s', table.concat(jobWords, ',')))
+        end
         pcall(function()
             require('modules/custom/lua/squad_presets').panel(player, squad, { jobNames = jobNames })
         end)
@@ -9021,10 +9346,9 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             return
         end
 
-        local main, sub, subLevel = levelsFor(mate, nil, player)
-        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
-        -- (V2, Discord bug reports 12-11) a mate out as a character (New) has live stats too
         local live               = summonedMate(player, mate.id) or mateBody(player, mate.id)
+        local main, sub, subLevel = xi.squad.panelLevels(player, mate, live)
+        local role, mode         = decodeBehavior(player:getCharVar('SQUAD_AI_' .. mate.id))
         local liveBody           = live ~= nil and live:getObjType() ~= xi.objType.TRUST
         local clean              = function(text) return tostring(text or '?'):gsub('|', '/') end
         -- (2026-12-03) a Randomized squad mate's sheet shows its rolled race, not the placeholder Hume male
@@ -9056,7 +9380,8 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         -- (servermenu 1.80, cap3 skills1), in three lines instead of the whole sheet:
         --   squadskills:<slot>|<called 1/0>|<main level>|<sub level>|<group c, d or m>|<skill id>.<value>.<cap>,...
         --   squadskills:<slot>|end
-        -- cap = the job's skill cap at its level (the main job's, else the support job's: trustutils.cpp does the same);
+        -- cap = the main or fallback support job cap plus the live character's effective skill merits.
+        -- If merits contributed, an optional fourth field gives the amount already included in the cap.
         -- value = the mate's own skill, gear included (getSkillLevel), while it is called. A mate that is not called
         -- reports its cap (times ALTER_EGO_SKILL_MULTIPLIER, what a Classic mate gets when called); the menu shows only
         -- the cap then, since a New mate (a character) has skills of its own that rise as it fights.
@@ -9098,7 +9423,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
                     end
 
                     if cap > 0 or value > 0 then
-                        parts[#parts + 1] = string.format('%d.%d.%d', skill, value, cap)
+                        parts[#parts + 1] = xi.squad.profileSkill(live, skill, value, cap)
                     end
                 end
 
@@ -9131,7 +9456,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             sub ~= 0 and jobNames[sub] or ((mate.sjob ~= 0 and mate.sjob ~= mate.mjob) and jobNames[mate.sjob] or '-'), subLevel, role, mode, raceNames[sheetRace] or '?', switchesOf(player, mate.id))) -- (a support job set but not active yet: level 0)
 
         local jobs = {}
-        for job = 1, 18 do
+        for job = 1, JOB_LAST do
             if mate.jobs[job] ~= nil then
                 jobs[#jobs + 1] = { job, mate.jobs[job].level }
             end
@@ -9320,7 +9645,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'Name must be 3-15 letters. Example: !squad new Bob WAR')
             return
         elseif job == nil then
-            say(player, 'Unknown job. Jobs: ' .. jobList)
+            say(player, 'Unknown job. Jobs: ' .. jobListNow())
             return
         elseif not jobUnlocked(player, job) then
             say(player, lockedMessage(player, job))
@@ -9950,6 +10275,18 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    if (action == 'mount' or action == 'town') and xi.squad.alwaysAlong() then
+        say(player, action == 'mount'
+            and 'Mount: with realistic travel your squad always rides along with you.'
+            or 'Town: with realistic travel your squad always comes into towns with you.')
+        say(player, 'To leave them behind, dismiss them. Call them again and they make their way to you.')
+        if xi.squad.plansOn(player) then
+            say(player, optionLine(player, action))
+        end
+
+        return
+    end
+
     -- (2026-11-30, Tetsu) the mates wait while you ride (squad_mount.lua) ...
     -- (2026-12-03, the user: "riding along should be the default") ... or, by default now, ride along on chocobos at your
     -- pace (mounts.lua rideLoop). SQUAD_MOUNT_WAIT = 1 is the waiting choice. !squad mount on|off still work (on = wait).
@@ -10228,6 +10565,34 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
             say(player, 'None of your squad mates are out.')
         end
 
+        return
+    end
+
+    if action == 'gearcheck' then
+        local itemId, _, why = squadFindItem(player, { arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, 'wear', false)
+        if itemId == 0 then
+            say(player, why)
+            return
+        end
+
+        local info = GetSquadItemInfo(itemId)
+        if not (info and info.valid) then
+            say(player, 'Choose an equippable item.')
+            return
+        end
+
+        local allowed = {}
+        for id = 1, #jobNames do
+            if hasBit(info.jobs, id - 1) then
+                allowed[#allowed + 1] = jobNames[id]
+            end
+        end
+
+        say(player, string.format('%s Lv%d (squad jobs)', info.name, info.level))
+        say(player, 'Server jobs: ' .. (#allowed > 0 and table.concat(allowed, ' ') or 'none'))
+        if (info.shield or 0) > 0 then
+            say(player, 'Shield eligibility follows the world rules. The client may list newer jobs.')
+        end
         return
     end
 
@@ -10709,6 +11074,31 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     end
 
+    if action == 'score' then
+        local itemId, _, why = squadFindItem(player, { arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 }, 'wear', false)
+        if itemId == 0 then
+            say(player, why)
+            return
+        end
+
+        local info = GetSquadItemInfo(itemId)
+        local lvl = levelsFor(mate)
+        if not (info and info.valid) then
+            say(player, 'Choose an equippable item.')
+        elseif not hasBit(info.jobs, mate.mjob - 1) then
+            say(player, jobNames[mate.mjob] .. ' cannot wear that item.')
+        elseif info.level > lvl then
+            say(player, string.format('Requires level %d. Your mate is level %d.', info.level, lvl))
+        elseif type(SQUAD_GEAR_SCORE) ~= 'table' or type(SQUAD_GEAR_SCORE.explain) ~= 'function' then
+            say(player, 'Gear ratings are unavailable.')
+        else
+            for _, line in ipairs(SQUAD_GEAR_SCORE.explain(info, mate.mjob, lvl)) do
+                say(player, line)
+            end
+        end
+        return
+    end
+
     if action == 'giveaf' then
         xi.squad.giveAF(player, mate, arg2, arg3)
         return
@@ -11174,7 +11564,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
         return
     elseif action == 'levels' then
         say(player, string.format('%s - job levels (unlisted jobs are level 1):', mate.name))
-        for id = 1, 18 do
+        for id = 1, JOB_LAST do
             local info = mate.jobs[id]
             if info ~= nil then
                 say(player, string.format('  %s %d  (%d exp)', jobNames[id], info.level, info.exp))
@@ -11205,7 +11595,7 @@ commandObj.onTrigger = function(player, action, arg1, arg2, arg3, arg4, arg5, ar
     elseif action == 'job' then
         local job = parseJob(arg2)
         if job == nil then
-            say(player, 'Unknown job. Jobs: ' .. jobList)
+            say(player, 'Unknown job. Jobs: ' .. jobListNow())
             return
         elseif not jobUnlocked(player, job, mate) and job ~= mate.mjob and job ~= mate.sjob then
             say(player, lockedMessage(player, job))
@@ -12428,6 +12818,27 @@ jobs[jobIds.PUP] =
     end,
 }
 
+-- (2026-12-25) Optional jobs (squad_optional_jobs.lua). Without an entry here a mate of the job runs no Rule Set at
+-- all (squadSpawn returns early). What they do is in their Stock Rule Sets; this is only where they stand.
+-- Dancer: melee, like a Thief. Scholar and Geomancer: stand back, like a White Mage. Rune Fencer: melee, like a Paladin.
+jobs[jobIds.DNC] = {}
+
+jobs[jobIds.SCH] =
+{
+    stance = function(mob)
+        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
+    end,
+}
+
+jobs[jobIds.GEO] =
+{
+    stance = function(mob)
+        mob:setMobMod(xi.mobMod.TRUST_DISTANCE, xi.trust.movementType.NO_MOVE)
+    end,
+}
+
+jobs[jobIds.RUN] = {}
+
 -----------------------------------
 -- Editable job rules (v1.5)
 --
@@ -12605,7 +13016,7 @@ local function ruleCondition(spec, isSub)
     return cond(id, ruleArg(spec[2], isSub))
 end
 
-local function ruleAction(spec)
+local function ruleAction(spec, early)
     if type(spec) ~= 'table' then
         return nil
     end
@@ -12685,6 +13096,40 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(smart.KIND.ERASE, mask) }
+    elseif kind == 'keepbuffs' or kind == 'weaken' then
+        -- (2026-12-26) "Keep buffs up" and "Weaken enemy" (squad_smart.lua S.BUFFS, S.WEAKEN). early = the rule's Refresh early
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local value = tonumber(spec[2]) or 0
+        local valid = okSm and type(smart) == 'table' and type(smart.validWeaken) == 'function' and ai.s.SQUAD_PICK ~= nil and
+            type(rawget(_G, 'SquadSmartKeepEngine')) == 'function'
+        if valid and kind == 'keepbuffs' then
+            valid = smart.validBuffMask(value)
+        elseif valid then
+            valid = smart.validWeaken(value)
+        end
+
+        if not valid then
+            print(string.format('[squad] %s needs the updated map server and its ticks - rule skipped', kind))
+            return nil
+        end
+
+        local pick = smart.KIND.WEAKEN
+        if kind == 'keepbuffs' then
+            pick = early and smart.KIND.BUFFS_EARLY or smart.KIND.BUFFS
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(pick, value) }
+    elseif kind == 'regenfit' or kind == 'curagafit' then
+        -- (2026-12-26, Discord blitz) "Regen to fit" and "Curaga to fit" (squad_smart.lua). curagafit: spec[2] = how many are hurt
+        local okSm, smart = pcall(require, 'modules/custom/lua/squad_smart')
+        local hurt = kind == 'curagafit' and tonumber(spec[2]) or 0
+        if not okSm or type(smart) ~= 'table' or ai.s.SQUAD_PICK == nil or type(rawget(_G, 'SquadSmartFitEngine')) ~= 'function'
+            or type(smart.validHurt) ~= 'function' or (kind == 'curagafit' and not smart.validHurt(hurt)) then
+            print(string.format('[squad] %s needs the updated map server%s - rule skipped', kind, kind == 'curagafit' and ' and a number of members (2-6)' or ''))
+            return nil
+        end
+
+        return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'regenfit' and smart.KIND.REGENFIT or smart.KIND.CURAGAFIT, hurt) }
     elseif kind == 'curefit' or kind == 'cleanse' then
         -- (2026-12-09, Discord blitz) "Cure to fit" and "Remove ailment": the spell is picked when the rule fires
         -- (squad_smart.lua, asked by the engine's SQUAD_PICK). cleanse carries its mask of ailments as spec[2].
@@ -12697,6 +13142,19 @@ local function ruleAction(spec)
         end
 
         return { ai.r.MA, ai.s.SQUAD_PICK, smart.arg(kind == 'curefit' and smart.KIND.CUREFIT or smart.KIND.CLEANSE, mask) }
+    elseif kind == 'rune' then
+        -- (2026-12-27, the optional jobs) Rune to fit: the rune against the element the enemy last cast, else against the
+        -- element of the day (the engine's RUNE_DAY, which reads "[Gambit]CastElement")
+        -- (2026-12-27, played on DEV: the rule never fired) the engine looks the action's ability up before it reads the
+        -- select, and skips the action when there is none: the argument must be a real ability. Ignis stands for all eight
+        -- (they share one recast, which is the one the rule status asks about); the engine picks the rune.
+        local ignis = (xi.jobAbility or xi.ja or {}).IGNIS
+        if ai.s.RUNE_DAY == nil or ignis == nil then
+            print('[squad] rune needs the map server with the rune pick - rule skipped')
+            return nil
+        end
+
+        return { ai.r.JA, ai.s.RUNE_DAY, ignis }
     elseif kind == 'enweak' then
         -- (2026-12-03, Discord Tetsu; S8) the Enspell of the element the mate's enemy is weakest to, cast on itself (the engine's
         -- EN_MOB_WEAKNESS: EnSpellAgainstTargetWeakness)
@@ -12880,7 +13338,7 @@ local function applyRules(mob, rules, isSub)
                 end
 
                 if target ~= nil then
-                    local id = addGambit(mob, target, condition, ruleAction(rule.action), rule.retry)
+                    local id = addGambit(mob, target, condition, ruleAction(rule.action, rule.early == true), rule.retry)
                     -- (2026-12-14, gear swaps stage 3) gs = the gear set a squad mate's body wears for this rule's action
                     -- (2026-12-15) gss = the set for the start of a cast or a shot only (Fast Cast, Snapshot), over gs
                     if (rule.gs ~= nil or rule.gss ~= nil) and id ~= nil and rawget(xi, 'v2') ~= nil and rawget(xi.v2, 'gearswap') ~= nil then
@@ -13957,11 +14415,6 @@ xi.squad = xi.squad or {}
 xi.squad.activeMates = activeMates
 -- (2026-11-30, Tetsu) for squad_mount.lua: the mates wait while you ride and come back when you get off
 xi.squad.callMate     = callMate
--- (player, { id = mate id }) -> seconds until this New squadmate can be called again: the call/death timer, its fall
--- included (2026-12-19, the owner's call/death timer decisions; alliance_form.lua).
-xi.squad.callTimerLeft = function(player, mate)
-    return (xi.callTimer.left(player, { mate = mate.id }))
-end
 xi.squad.isSummoned   = isSummoned
 xi.squad.orderedSquad = orderedSquad
 -- (2026-12-11) a squad row was removed elsewhere (squad_recruits.lua): its call order is read again

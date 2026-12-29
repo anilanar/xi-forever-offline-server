@@ -386,19 +386,12 @@ function H.think(bot, st)
     local h = st.hunt
     local id = bot:getID()
     local t = now()
-    pcall(H.traceMark, bot, h) -- (Anil, 2026-12-12: diagnosis, bots_hunt_anil.lua)
-    pcall(H.soloNote, bot, h, t)
     if not bot:isDead() and bot:getZoneID() == h.zone then
         onGround(bot, h, t) -- (2026-12-05: the strict walk gives a bot off the ground no way at all)
     end
 
     if bot:isDead() then
-        if not h.deadAt and bot:getPartySize() <= 1 then
-            pcall(H.soloDeath, bot, h, t) -- (Anil, 2026-12-12: solo death line)
-        end
-
         if not h.deadAt and bot:getPartySize() > 1 then
-            pcall(H.deathSnapshot, bot) -- (Anil, 2026-12-12: party death snapshot)
             deathLoopTurn(bot, h, nil, t) -- (2026-12-05: counted, a camp where the party keeps falling is given up)
         end
 
@@ -597,9 +590,14 @@ function H.think(bot, st)
             partyFoe = nil -- (2026-12-05: too strong on the way to camp: the party walks on)
         end
 
-        local target = mob or (leader:isEngaged() and leader:getTarget()) or H.leaderFight(lh) or partyFoe or nil
+        -- The leader can still be facing its last kill when the next fight reaches camp.
+        local target = mob or (leader:isEngaged() and leader:getTarget()) or nil
+        if not target or not target:isAlive() then
+            target = H.leaderFight(lh) or partyFoe
+        end
+
         local camp = (lh and lh.camp) or h.camp
-        if target and target:isAlive() then
+        if target then
             BotHeal(id, false)
             -- the leader is out pulling: the party holds the camp (each at its own place around it) and takes the
             -- monster when it is brought in. (Everyone used to run out with the leader and fight wherever it was.)
@@ -746,15 +744,6 @@ function H.think(bot, st)
     -- hitting the leader was nobody's fight; the party rested, the leader sat, stood to defend itself, sat ... each
     -- second) away from its camp, the party looks around itself
     local campHere = bot:getZoneID() == h.zone and h.camp and d2(bot:getPos(), h.camp) <= 30 * 30 and h.camp or nil
-    -- (Anil, 2026-12-13, "bind and run") its target down, a strong add still on the party: bound first, then the party runs
-    if h.phase ~= 'fight' and #party > 1 and H.runTurn and select(2, pcall(H.runTurn, bot, st, h, party, t)) == true then
-        if bot:getZoneID() ~= h.zone then
-            return 'zoning'
-        end
-
-        return
-    end
-
     if h.phase ~= 'fight' and (hp < (h.lastHP or 100) or t >= (h.threatAt or 0)) then
         if hp < (h.lastHP or 100) then
             h.threatAt = 0 -- (hurt: look now)
@@ -799,10 +788,6 @@ function H.think(bot, st)
     end
 
     if h.phase ~= 'fight' and campDanger(bot, h, party, t) then
-        if bot:getZoneID() ~= h.zone then
-            return 'zoning' -- (Anil, 2026-12-13, H.leaveCave: the party left the cave for another zone)
-        end
-
         return
     end
 
@@ -811,7 +796,6 @@ function H.think(bot, st)
         if target and target:isAlive() then
             h.fightAt = h.fightAt or t
             sleepTurn(bot, h, party, target, t) -- (2026-12-05, stage 3: an add is put to sleep)
-            pcall(H.bindDrag, bot, h, party, target, t) -- (Anil, 2026-12-13: and the fight walks away from a bound one)
             local untouched = target:getHPP() >= 100 and target:getTarget() == nil
             -- (2026-12-11) the pull landed, but nobody takes HP off it: a fight this party cannot win (H.fightStall)
             if not untouched and H.fightStall(bot, st, h, party, target, t) then
@@ -1172,14 +1156,6 @@ function H.think(bot, st)
         end
     end
 
-    -- (Anil, 2026-12-14) an NM camp (bots_nm.lua): its NM first, then the placeholders around its spawn; false = goal reached
-    if h.nm and H.NM then
-        free = H.NM.candidates(bot, h, t, mobs, players, partyIds)
-        if not free then
-            return stopHunt(bot, st, true)
-        end
-    end
-
     table.sort(free, function(a, b)
         if a.fit ~= b.fit then
             return a.fit < b.fit
@@ -1232,12 +1208,7 @@ function H.think(bot, st)
             links, adds, way = senses.pullRisk(c.mob, mobs, from, probe, nav)
         end
 
-        -- (Anil, 2026-12-13) a way around an aggressive monster far over the weakest member: that pull is passed over too
-        if not cut and #links == 0 and #adds == 0 and way and #way > 1 and probe and H.bindRunOn and H.bindRunOn(bot) then
-            adds = H.strongDetour(c.mob, mobs, from, probe)
-        end
-
-        if (#links == 0 and #adds == 0) or c.nm then -- (Anil, 2026-12-14: a camped NM is fought anyway)
+        if #links == 0 and #adds == 0 then
             best, bestWay = c.mob, way
             break
         end
@@ -1292,8 +1263,7 @@ function H.think(bot, st)
             end
 
             print(string.format('[bots] %s pulls %s Lv%d (%s, party of %d%s%s)', bot:getName(), best:getName(), best:getMainLvl(),
-                okC and CHECK[c] or '?', #party, hiText, bestWay and #bestWay > 1 and ', around an aggressive one' or '',
-                H.abTag and H.abTag(bot) or ''))
+                okC and CHECK[c] or '?', #party, hiText, bestWay and #bestWay > 1 and ', around an aggressive one' or ''))
         end
         -- the detours of its way (not the monster's own spot, the way's last point): out in order, back the other way
         h.route, h.routeBack = nil, nil
@@ -1328,15 +1298,6 @@ function H.think(bot, st)
     end
 
     -- nothing here: a new camp sometimes, or walk back to the camp
-    -- (Anil, 2026-12-14) an NM camp waits at its spot for the placeholders and the NM (bots_nm.lua), it never moves on
-    if h.nm then
-        if d2(bot:getPos(), h.camp) > 10 * 10 then
-            walkSafe(bot, h, h.camp)
-        end
-
-        return
-    end
-
     h.empty = (h.empty or 0) + 1
     -- (2026-12-06) a party that pulled here in the last 4 minutes waits for its monsters to come back (they respawn
     -- where they were) instead of walking off through other monsters to a camp it knows nothing about. Not when every
@@ -1401,21 +1362,9 @@ function H.think(bot, st)
                 return stopHunt(bot, st, true)
             end
 
-            if H.leaveCave and H.leaveCave(bot, st, h, party, 'finds nothing to fight around here') then
-                return 'zoning' -- (Anil, 2026-12-13)
-            end
-
             camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party, probe, nil, nil, H.partyLevels(party, h)) or camp
             print(string.format("[bots] %s's party finds nothing to fight around here: a camp elsewhere in the zone", bot:getName()))
             wasRisky = true -- (said: no second line below)
-        end
-
-        -- (Anil, 2026-12-13, Ordelles 02:02 wipe: "finds nothing to pull here: a new camp" 150 yalms off through the
-        -- tunnels, a Lv20 Goblin Tinkerer on the way) a party in a cave takes no new camp far off in it either: another zone
-        if camp and #party > 1 and H.leaveCave and d2(bot:getPos(), camp) > H.CAVE_WALK * H.CAVE_WALK and
-            H.leaveCave(bot, st, h, party, string.format('finds nothing to pull here, the next camp %d yalms off', math.floor(math.sqrt(d2(bot:getPos(), camp)))))
-        then
-            return 'zoning'
         end
 
         if camp then

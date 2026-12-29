@@ -341,12 +341,17 @@ end)
 -- Run at server start, and again by late/zz_af_party_again.lua after the late modules: a late module that loads a
 -- fresh copy of a quest (quest_waits.lua: Enveloped in Darkness, Yomi Okuri, A Thief in Norg ...) and drops the older
 -- copies would otherwise leave a copy without it. Checks already done here are left as they are.
+local bladeStart
 xi.afParty = xi.afParty or {}
 function xi.afParty.wrapAll(tag)
     local wrapped, failed = 0, 0
     for _, path in ipairs(questList) do
         local ok = pcall(function()
             modifyQuest(path, function(quest)
+                if path == 'scripts/quests/bastok/DRK_AF3_Blade_of_Evil' then
+                    bladeStart = quest.sections[1]
+                end
+
                 for _, section in ipairs(quest.sections) do
                     if type(section.check) == 'function' then
                         section.check = wrapCheck(section.check)
@@ -386,6 +391,44 @@ function xi.afParty.wrapAll(tag)
 
     print(string.format('[af_party] %sa party mate\'s job now counts for %d artifact quests and %d quest NPCs (%d could not be changed)', tag or '', wrapped, #LEGACY_NPCS, failed))
 end
+
+-- The party is restored after Beadeaux's first eligibility check. Wait until
+-- the character is in the zone before checking the actual quest a second time.
+m:addOverride('xi.zones.Beadeaux.Zone.afterZoneIn', function(player)
+    super(player)
+
+    local log = xi.questLog.BASTOK
+    local quests = xi.quest.id.bastok
+    if
+        player:getPreviousZone() ~= xi.zone.PASHHOW_MARSHLANDS or
+        player:getMainJob() == xi.job.DRK or
+        player:getQuestStatus(log, quests.BLADE_OF_EVIL) ~= xi.questStatus.QUEST_AVAILABLE or
+        not player:hasCompletedQuest(log, quests.DARK_PUPPET) or
+        player:isInEvent()
+    then
+        return
+    end
+
+    player:timer(1000, function(arrival)
+        if
+            arrival:getZoneID() ~= xi.zone.BEADEAUX or
+            arrival:getPreviousZone() ~= xi.zone.PASHHOW_MARSHLANDS or
+            arrival:isInEvent() or
+            arrival:isDead()
+        then
+            return
+        end
+
+        -- Check the current party and ownership. The event finish starts the quest.
+        local status = arrival:getQuestStatus(log, quests.BLADE_OF_EVIL)
+        if bladeStart and bladeStart.check(arrival, status) then
+            local cs = bladeStart[xi.zone.BEADEAUX].onZoneIn(arrival, arrival:getPreviousZone())
+            if cs then
+                arrival:startEvent(cs)
+            end
+        end
+    end)
+end)
 
 m:addOverride('xi.server.onServerStart', function()
     super()

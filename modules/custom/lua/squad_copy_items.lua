@@ -285,4 +285,30 @@ return
     [25725] = 'Forever Beta Shirt', -- Gift (given once)
     [27556] = 'Echad Ring', -- Quest
     [28540] = 'Warp Ring', -- Quest
+    -- (2026-12-28) the optional jobs' artifact gear and Guslam's gifts: got once (a coffer, Borghertz, Guslam), so a copy
+    -- goes to the squad and the player keeps the piece. The women's Dancer set and the War Hoop are above.
+    [14578] = 'Dancers Casaque', -- AF (men's cut)
+    [15002] = 'Dancers Bangles', -- AF (men's cut)
+    [15659] = 'Dancers Tights', -- AF (men's cut)
+    [15746] = 'Dancers Toe Shoes', -- AF (men's cut)
+    [16138] = 'Dancers Tiara', -- AF (men's cut)
+    [14580] = 'Scholars Gown', -- AF
+    [15004] = 'Scholars Bracers', -- AF
+    [15748] = 'Scholars Loafers', -- AF
+    [16140] = 'Scholars Mortarboard', -- AF
+    [16311] = 'Scholars Pants', -- AF
+    [24348] = 'Geomancers Mitaines', -- AF
+    [24349] = 'Geomancers Sandals', -- AF
+    [24350] = 'Geomancers Galero', -- AF
+    [24351] = 'Geomancers Pants', -- AF
+    [24352] = 'Geomancers Tunic', -- AF
+    [24363] = 'Runeists Mitons', -- AF
+    [24364] = 'Runeists Bandeau', -- AF
+    [24365] = 'Runeists Bottes', -- AF
+    [24366] = 'Runeists Trousers', -- AF
+    [24367] = 'Runeists Coat', -- AF
+    [20776] = 'Beorc Sword', -- AF (Guslam, level 40)
+    [21124] = 'Dowsers Wand', -- AF (Guslam, level 40)
+    [21460] = 'Matre Bell', -- Guslam, with the job
+    [21461] = 'Filiae Bell', -- Guslam, level 70
 }

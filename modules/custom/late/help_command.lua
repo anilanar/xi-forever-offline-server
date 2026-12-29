@@ -99,12 +99,12 @@ local TOPICS =
     { 'addons', 'add-on commands (no "!")', {
         '/stink pearl  replace a lost Stinkshell pearl  |  Equip in LS1 or LS2 for public chat with Discord, the app and the web',
         '/l (LS1) or /l2 (LS2)  |  /sl <text> or Alt+L  |  /stink  members and chat  |  Unequip to leave',
-        '/trove  open XITrove  |  /trove bag <slot>  a squad mate\'s bag  |  /craftzilla  the crafting window',
+        '/trove  open the Trove  |  /trove bag <slot>  a squad mate\'s bag  |  /craftzilla  the crafting window',
         '/menu  the Squads menu  |  /sq  the Squad tab  |  /sq sheet <slot>  |  /menu scale <0.75-3>',
         '/gambits (or /gv2)  the Gambits window  |  /gambits on | off  |  /autobox  |  /fm',
         '/venture  the Ventures window  |  /venture size 1.5-4  |  /venture sound | music | volume 0-100',
         '/tm  Tetra Master  |  /tm play easy | normal | hard  |  /tm scale 1-4',
-        '/cb  Crystal Boy  |  /vanasync open  |  /port  the FFXIPort window (if installed)',
+        '/cb  Crystal Boy  |  /vanasync open  |  /port  the Port travel window (if installed)',
         '/weather (or /wx)  Biscuit\'s weather window  |  /sqtrade  give gear and scrolls to your squad  |  /sqexp  squad exp bars',
     } },
     { 'new', 'recent commands', {

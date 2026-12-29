@@ -146,7 +146,7 @@ C.REST        = { low = 10, high = 100 }
 -- waits for a Raise before it goes to its Home Point). The same in a plain party and in an alliance (alliance_form.lua
 -- F.weakness, bots.lua xi.bots.raiseWait)
 C.WEAKNESS    = { rest = 'rests until the weakness is over', act = 'acts normally while weakened' }
-C.RAISE_WAIT  = { low = 1, high = 999, default = 3 }
+C.RAISE_WAIT  = { low = 0, high = 999, default = 3 } -- (2026-12-20, the owner) 0: it does not wait, it heads home at once
 
 -- the value of a rest word: 0 for off, 100 for on (what plans from before say), a whole number from 10 to 100, else nil
 function C.restValue(word)
@@ -193,7 +193,7 @@ local USAGE =
     followdist = 'follow normal | follow close | follow far',
     restfight  = 'restfight off | restfight <10-100> (in a fight, when MP is below that %; 100 = whenever not full)',
     weakness   = 'weakness rest | weakness act (after a Raise, until the weakness is over)',
-    raisewait  = 'raisewait <minutes> (with no Raise after this long: to its Home Point)',
+    raisewait  = 'raisewait <minutes> (with no Raise after this long: to its Home Point; 0 = no wait, home at once)',
     setpos     = 'position any | behind | side | front | ta | withyou | tank',
     tankpos    = 'tankpos front (in front of it, where the fight is) | tankpos <mark>',
     meleepos   = 'meleepos any | behind | side | front (those up close); for a person, a role or a party also ta | withyou | tank',
@@ -1291,7 +1291,7 @@ function C.rosterNames(player)
         local recruits = rawget(xi, 'recruits')
         if type(recruits) == 'table' and type(recruits.of) == 'function' and type(recruits.loadState) == 'function' then
             local okS, st = pcall(recruits.loadState)
-            for _, id in ipairs(okS and type(st) == 'table' and recruits.of(pid) or {}) do
+            for _, id in ipairs(okS and type(st) == 'table' and (recruits.callableIds or recruits.of)(pid) or {}) do
                 local e = st[id]
                 if e ~= nil then
                     roster[string.lower(tostring(e.name))] = true
@@ -4466,6 +4466,7 @@ local function partyLine(player, text, silent, front)
                 if
                     ctx.line == nil and
                     member:isAlive() and
+                    member:getZoneID() == player:getZoneID() and
                     not member:hasRecast(xi.recast.ABILITY, 0)
                 then
                     ctx.line = string.format('%s 2hr', member:getName())
@@ -5609,6 +5610,10 @@ A.describe.weakness = function(value)
 end
 
 A.describe.raisewait = function(value)
+    if tonumber(value) == 0 then
+        return 'does not wait for a Raise, goes to its Home Point at once'
+    end
+
     return string.format('waits %d minute%s for a Raise, then goes to its Home Point', tonumber(value) or 0, value == 1 and '' or 's')
 end
 
@@ -5693,7 +5698,7 @@ C.ORDER_LIST =
     { id = 'meleepos', label = 'Melee position', call = 'meleepos {v}', values = 'any,behind,side,front,ta,withyou,tank', base = true }, -- (the last three: a person, a role, a party),
     { id = 'rangedpos', label = 'Ranged position', call = 'rangedpos {v}', values = 'any,behind,side,front,ta,withyou,tank', base = true },
     { id = 'spacing', label = 'Ranged spacing', call = 'spacing {v}', values = '0,2,3,4,5,6,8,10,15', base = true },
-    { id = 'raisewait', label = 'Wait for Raise', call = 'raisewait {v}', values = '1,3,5,10,30,60', base = true },
+    { id = 'raisewait', label = 'Wait for Raise', call = 'raisewait {v}', values = '0,1,3,5,10,30,60', base = true },
     { id = 'getup', label = 'After a Raise', call = 'getup {v}', values = 'safe,now,call', base = true },
     { id = 'weakness', label = 'Weakness', call = 'weakness {v}', values = 'rest,act', base = true },
     { id = 'rest', label = 'Rest between fights', call = 'rest {v}', values = 'off,10,20,30,40,50,60,70,80,90,100', base = true },

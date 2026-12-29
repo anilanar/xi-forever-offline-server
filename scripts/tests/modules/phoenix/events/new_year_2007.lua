@@ -15,9 +15,12 @@ local kids =
     { zone = xi.zone.PORT_WINDURST,      name = 'Pyru-Copyru', ground =  -8.188, talk = 626, gift = 627 },
 }
 
-local herd = { 'DE_Wood_Ovis', 'DE_Fire_Ovis', 'DE_Earth_Ovis', 'DE_Gold_Ovis', 'DE_Water_Ovis' }
+local herd = { 'Mirthful_Ovis', 'Elated_Ovis', 'Smiling_Ovis', 'Estatic_Ovis', 'Playful_Ovis' }
 
-local greeting = 'Baaa! Baaaaaa! (Ah, it\'s the Year of the Sheep.)'
+-- The sheep's lines in West Ronfaure's text. The six fortunes are 7891 to 7896.
+local greeting     = 7888
+local giftGreeting = 7889
+local fortune1     = 7891
 
 describe('Phoenix New Year 2007', function()
     local player
@@ -57,19 +60,35 @@ describe('Phoenix New Year 2007', function()
         end
     end
 
-    -- True when the player was told a New Year's Gift can't be obtained since the last packet clear.
-    local function toldNoGift()
+    -- True when the player was told about the item since the last packet clear. offset counts from ITEM_CANNOT_BE_OBTAINED.
+    local function toldNoRoom(itemId, offset)
         for _, packet in ipairs(player.packets:getIncoming()) do
             if
                 packet.type == 0x02A and
-                packetReader.readU32(packet.data, 0x08) == gifts2007[1] and
-                packetReader.readU16(packet.data, 0x1A) % 0x8000 == zones[player:getZoneID()].text.ITEM_CANNOT_BE_OBTAINED
+                packetReader.readU32(packet.data, 0x08) == itemId and
+                packetReader.readU16(packet.data, 0x1A) % 0x8000 == zones[player:getZoneID()].text.ITEM_CANNOT_BE_OBTAINED + offset
             then
                 return true
             end
         end
 
         return false
+    end
+
+    -- Checks everything the Mirthful Ovis has said since the last packet clear, in order.
+    local function assertSheepLines(expected)
+        local lines = {}
+        for _, packet in ipairs(player.packets:getIncoming()) do
+            if
+                packet.type == 0x036 and
+                packet.data[0x0C] == 2 and
+                packetReader.readU32(packet.data, 0x04) == sheep(1):getID()
+            then
+                table.insert(lines, packetReader.readU16(packet.data, 0x0A))
+            end
+        end
+
+        assert(table.concat(lines, ' ') == table.concat(expected, ' '), string.format('expected "%s", got "%s"', table.concat(expected, ' '), table.concat(lines, ' ')))
     end
 
     setup(function()
@@ -128,14 +147,36 @@ describe('Phoenix New Year 2007', function()
         local zone = GetZone(xi.zone.EAST_RONFAURE)
         assert(zone, 'East Ronfaure never loaded')
 
-        local lead = zone:queryEntitiesByName('DE_Wood_Ovis')[1]
-        assert(lead, 'East Ronfaure got no herd at the start')
+        local lead = zone:queryEntitiesByName('Mirthful_Ovis')[1]
+        assert(lead, 'East Ronfaure has no sheep')
 
         lead:setStatus(xi.status.DISAPPEAR)
         zone:setLocalVar('[NewYear2007]Active', 0)
         xi.test.world:tick(xi.tick.TIME)
 
         assert(lead:getStatus() == xi.status.NORMAL, 'East Ronfaure got no herd')
+    end)
+
+    it('tries a zone again when its NPC was not found', function()
+        local trace       = {}
+        local realGetZone = GetZone
+        local missing     = moduleTest.standIn(trace, 'zone', { getLocalVar = 0, queryEntitiesByName = {} })
+        stub('GetZone', function(zoneId)
+            if
+                zoneId == xi.zone.NORTHERN_SAN_DORIA or
+                zoneId == xi.zone.WEST_RONFAURE
+            then
+                return missing
+            end
+
+            return realGetZone(zoneId)
+        end)
+
+        runEvent(2007, 1)
+
+        -- Jeanparmand and the five sheep.
+        assert(#moduleTest.callsTo(trace, 'zone:queryEntitiesByName') == 6, 'The zones were not searched')
+        assert(#moduleTest.callsTo(trace, 'zone:setLocalVar') == 0, 'A zone was marked with nobody in it')
     end)
 
     it('gives fishing image support when a New Year\'s Gift is used', function()
@@ -230,7 +271,7 @@ describe('Phoenix New Year 2007', function()
             runEvent(2007, 1)
         end)
 
-        it('sends the Wood Ovis bigger than the others', function()
+        it('sends the Mirthful Ovis bigger than the others', function()
             local sizes = {}
             player.packets:clear()
             player.entities:moveTo(sheep(1):getID())
@@ -249,36 +290,36 @@ describe('Phoenix New Year 2007', function()
                 end
             end
 
-            assert(sizes[1], 'The Wood Ovis was never sent')
+            assert(sizes[1], 'The Mirthful Ovis was never sent')
             for i = 2, #herd do
-                assert(sizes[i] and sizes[i] < sizes[1], string.format('%s is size %s and the Wood Ovis is %s', herd[i], tostring(sizes[i]), sizes[1]))
+                assert(sizes[i] and sizes[i] < sizes[1], string.format('%s is size %s and the Mirthful Ovis is %s', herd[i], tostring(sizes[i]), sizes[1]))
             end
         end)
 
-        it('walks from point to point with the Wood Ovis in front', function()
+        it('walks from point to point with the Mirthful Ovis in front', function()
             local lead      = sheep(1)
             local last      = sheep(5)
             local leadStart = { x = lead:getXPos(), z = lead:getZPos() }
             local lastStart = { x = last:getXPos(), z = last:getZPos() }
 
             xi.test.world:skipTime(5)
-            assert(lead:checkDistance(leadStart.x, lead:getYPos(), leadStart.z) > 0, 'The Wood Ovis never set off')
-            assert(last:checkDistance(lastStart.x, last:getYPos(), lastStart.z) == 0, 'The Water Ovis set off with the Wood Ovis')
+            assert(lead:checkDistance(leadStart.x, lead:getYPos(), leadStart.z) > 0, 'The Mirthful Ovis never set off')
+            assert(last:checkDistance(lastStart.x, last:getYPos(), lastStart.z) == 0, 'The Playful Ovis set off with the Mirthful Ovis')
 
             -- Each skipTime moves a walker one 400 ms step.
             for _ = 1, 3000 do
-                if lead:getLocalVar('[NewYear2007]Point') >= 3 then
+                if last:getLocalVar('[NewYear2007]Point') == 3 then
                     break
                 end
 
                 xi.test.world:skipTime(1)
             end
 
-            assert(lead:getLocalVar('[NewYear2007]Point') >= 3, 'The herd stopped at its first point')
-            assert(last:checkDistance(lastStart.x, last:getYPos(), lastStart.z) > 0, 'The Water Ovis never followed')
+            assert(lead:getLocalVar('[NewYear2007]Point') >= 3, 'The Mirthful Ovis stopped at its first point')
+            assert(last:getLocalVar('[NewYear2007]Point') == 3, 'The Playful Ovis stopped following')
         end)
 
-        it('stands still for about 10 seconds when the Wood Ovis is talked to', function()
+        it('stands still for about 10 seconds when the Mirthful Ovis is talked to', function()
             for _ = 1, 30 do
                 xi.test.world:skipTime(1)
             end
@@ -293,7 +334,7 @@ describe('Phoenix New Year 2007', function()
                 end
             end
 
-            assert(last:checkDistance(lastBefore.x, last:getYPos(), lastBefore.z) > 0, 'The Water Ovis was not walking')
+            assert(last:checkDistance(lastBefore.x, last:getYPos(), lastBefore.z) > 0, 'The Playful Ovis was not walking')
 
             player.entities:gotoAndTrigger(lead:getID())
 
@@ -301,16 +342,16 @@ describe('Phoenix New Year 2007', function()
             local lastSpot = { x = last:getXPos(), z = last:getZPos() }
             xi.test.world:skipTime(9)
 
-            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) == 0, 'The Wood Ovis kept walking')
-            assert(last:checkDistance(lastSpot.x, last:getYPos(), lastSpot.z) == 0, 'The Water Ovis kept walking')
+            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) == 0, 'The Mirthful Ovis kept walking')
+            assert(last:checkDistance(lastSpot.x, last:getYPos(), lastSpot.z) == 0, 'The Playful Ovis kept walking')
 
             xi.test.world:skipTime(2)
             for _ = 1, 3 do
                 xi.test.world:skipTime(1)
             end
 
-            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) > 0, 'The Wood Ovis never walked on')
-            assert(last:checkDistance(lastSpot.x, last:getYPos(), lastSpot.z) > 0, 'The Water Ovis never walked on')
+            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) > 0, 'The Mirthful Ovis never walked on')
+            assert(last:checkDistance(lastSpot.x, last:getYPos(), lastSpot.z) > 0, 'The Playful Ovis never walked on')
         end)
 
         it('pauses only once at a time', function()
@@ -318,7 +359,7 @@ describe('Phoenix New Year 2007', function()
                 xi.test.world:skipTime(1)
             end
 
-            -- The followers show the pause, since only the Wood Ovis is talked to.
+            -- The followers show the pause, since only the Mirthful Ovis is talked to.
             local lead = sheep(1)
             local last = sheep(5)
             player.entities:gotoAndTrigger(lead:getID())
@@ -340,7 +381,7 @@ describe('Phoenix New Year 2007', function()
             assert(last:checkDistance(lastSpot.x, last:getYPos(), lastSpot.z) == 0, 'The herd did not pause again once it walked on')
         end)
 
-        it('stands still when the Wood Ovis is traded an item', function()
+        it('stands still when the Mirthful Ovis is traded an item', function()
             for _ = 1, 30 do
                 xi.test.world:skipTime(1)
             end
@@ -352,23 +393,14 @@ describe('Phoenix New Year 2007', function()
 
             local leadSpot = { x = lead:getXPos(), z = lead:getZPos() }
             xi.test.world:skipTime(5)
-            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) == 0, 'The Wood Ovis kept walking')
+            assert(lead:checkDistance(leadSpot.x, lead:getYPos(), leadSpot.z) == 0, 'The Mirthful Ovis kept walking')
         end)
     end)
 
-    describe('Wood Ovis', function()
+    describe('Mirthful Ovis', function()
         local rolls
         local picks
-
-        local fortunes =
-        {
-            'Baa!!! Baaaaaa!!! (You will be blessed with unlimited happiness.)',
-            'Baa!!! Baaaaaa!!! (Your year will be overflowing with joy.)',
-            'Baa!!! Baaaaaa!!! (Your year will be filled with peace and love.)',
-            'Baa!!! Baaaaaa!!! (Your year will be as joyful as the last.)',
-            'Baa!!! Baaaaaa!!! (Your year will be fairly good...)',
-            'Baaa... Baaaaa... (Your year will bring fleas...lots of fleas.)',
-        }
+        local longest
 
         -- Trades one of an item the player is given first.
         local function tradeOne(itemId)
@@ -390,8 +422,10 @@ describe('Phoenix New Year 2007', function()
             runEvent(2007, 1)
 
             -- Percent rolls come from the queue. picks holds the fortune (6), the gift (5) and the blessing (4).
-            rolls = {}
-            picks = { [4] = 1, [5] = 1, [6] = 1 }
+            -- A blessing lasts as long as it can when longest is true, and as short as it can otherwise.
+            rolls   = {}
+            picks   = { [4] = 1, [5] = 1, [6] = 1 }
+            longest = false
 
             local realRandomInt = math.randomInt
             stub('math.randomInt', function(low, high)
@@ -400,6 +434,8 @@ describe('Phoenix New Year 2007', function()
                     #rolls > 0
                 then
                     return table.remove(rolls, 1)
+                elseif high == 60 then
+                    return longest and high or low
                 end
 
                 return picks[high] or realRandomInt(low, high)
@@ -409,7 +445,7 @@ describe('Phoenix New Year 2007', function()
         it('greets a player who talks to it', function()
             player.packets:clear()
             player.entities:gotoAndTrigger(sheep(1):getID())
-            moduleTest.assertChatLines(player, { greeting })
+            assertSheepLines({ greeting })
         end)
 
         it('takes an item that sells, greets, and gives a New Year\'s Gift with the fortune', function()
@@ -419,7 +455,7 @@ describe('Phoenix New Year 2007', function()
             assert(not player:hasItem(xi.item.CHUNK_OF_COPPER_ORE), 'The ore was not taken')
             assert(player:hasItem(gifts2007[1]), 'No New Year\'s Gift was given')
             assert(not player:hasStatusEffect(xi.effect.PROTECT), 'A blessing came with the gift')
-            moduleTest.assertChatLines(player, { greeting, fortunes[1] })
+            assertSheepLines({ giftGreeting, fortune1 })
         end)
 
         it('gives any of the five 2007 gifts', function()
@@ -462,11 +498,22 @@ describe('Phoenix New Year 2007', function()
             assert(not holds2007Gift(), 'A costly item won on a roll of 21')
         end)
 
+        it('gives the gift most of the time for a La Theine Cabbage', function()
+            rolls = { 76, 100 }
+            tradeOne(xi.item.LA_THEINE_CABBAGE)
+            assert(not player:hasItem(xi.item.LA_THEINE_CABBAGE), 'The cabbage was not taken')
+            assert(not holds2007Gift(), 'A cabbage won on a roll of 76')
+
+            rolls = { 75 }
+            tradeOne(xi.item.LA_THEINE_CABBAGE)
+            assert(holds2007Gift(), 'A cabbage lost on a roll of 75')
+        end)
+
         it('hands back gil, stacks and items that can\'t be sold, with a fortune and a blessing', function()
             local function check(name)
                 assert(not holds2007Gift(), string.format('%s won a gift', name))
                 assert(player:hasStatusEffect(xi.effect.PROTECT), string.format('%s got no blessing', name))
-                moduleTest.assertChatLines(player, { greeting, fortunes[1] })
+                assertSheepLines({ greeting, fortune1 })
                 player:delStatusEffect(xi.effect.PROTECT)
             end
 
@@ -500,7 +547,7 @@ describe('Phoenix New Year 2007', function()
 
             assert(not player:hasItem(xi.item.CHUNK_OF_COPPER_ORE), 'The ore was not taken')
             assert(not holds2007Gift(), 'A second gift was given')
-            assert(toldNoGift(), 'The player was told nothing')
+            assert(toldNoRoom(gifts2007[1], 0), 'The player was told nothing')
             assert(player:hasStatusEffect(xi.effect.PROTECT), 'No blessing was cast')
         end)
 
@@ -511,7 +558,7 @@ describe('Phoenix New Year 2007', function()
             rolls = { 1 }
             player.actions:tradeNpc(sheep(1), { xi.item.CHUNK_OF_COPPER_ORE })
             assert(player:hasItem(xi.item.CHUNK_OF_COPPER_ORE), 'The ore was taken with no room for the gift')
-            assert(toldNoGift(), 'The player was told nothing')
+            assert(toldNoRoom(gifts2007[1], 0), 'The player was told nothing')
 
             player:delItem(xi.item.BRONZE_DAGGER, 1)
             rolls = { 1 }
@@ -521,23 +568,23 @@ describe('Phoenix New Year 2007', function()
         end)
 
         it('gives a player one fortune a day', function()
-            for i, fortune in ipairs(fortunes) do
+            for i = 1, 6 do
                 picks[6] = i
                 rolls    = { 100, 100 }
                 tradeOne(xi.item.CHUNK_OF_COPPER_ORE)
-                moduleTest.assertChatLines(player, { greeting, fortune })
+                assertSheepLines({ greeting, fortune1 + i - 1 })
 
-                picks[6] = i % #fortunes + 1
+                picks[6] = i % 6 + 1
                 rolls    = { 100, 100 }
                 tradeOne(xi.item.MIGHTY_TALWAR)
-                moduleTest.assertChatLines(player, { greeting, fortune })
+                assertSheepLines({ greeting, fortune1 + i - 1 })
 
                 -- 25 Vana'diel days are one Earth day, so this always passes a JST midnight.
                 xi.test.world:skipVanaDays(25)
             end
         end)
 
-        it('casts each blessing for 30 seconds on four trades in five', function()
+        it('casts each blessing for 30 to 60 seconds on four trades in five', function()
             local effects = { xi.effect.PROTECT, xi.effect.SHELL, xi.effect.SHOCK_SPIKES, xi.effect.ENTHUNDER }
             for i, effectId in ipairs(effects) do
                 picks[4] = i
@@ -545,10 +592,14 @@ describe('Phoenix New Year 2007', function()
                 tradeOne(xi.item.CHUNK_OF_COPPER_ORE)
                 assert(not player:hasStatusEffect(effectId), string.format('Effect %d came on a losing roll', effectId))
 
-                rolls = { 100, 80 }
-                tradeOne(xi.item.CHUNK_OF_COPPER_ORE)
-                local effect = player:getStatusEffect(effectId)
-                assert(effect and effect:getDuration() == 30000, string.format('Effect %d did not come for 30 seconds', effectId))
+                for _, seconds in ipairs({ 30, 60 }) do
+                    longest = seconds == 60
+                    rolls   = { 100, 80 }
+                    tradeOne(xi.item.CHUNK_OF_COPPER_ORE)
+                    local effect = player:getStatusEffect(effectId)
+                    assert(effect and effect:getDuration() == seconds * 1000, string.format('Effect %d did not come for %d seconds', effectId, seconds))
+                    player:delStatusEffect(effectId)
+                end
             end
         end)
 
@@ -560,7 +611,7 @@ describe('Phoenix New Year 2007', function()
                 rolls    = { 100, 1 }
                 tradeOne(xi.item.CHUNK_OF_COPPER_ORE)
 
-                moduleTest.assertChatLines(player, { greeting, fortunes[1] })
+                assertSheepLines({ greeting, fortune1 })
                 local effect = player:getStatusEffect(effectId)
                 assert(effect and effect:getDuration() == 1800000, string.format('Effect %d was replaced', effectId))
             end
@@ -572,7 +623,7 @@ describe('Phoenix New Year 2007', function()
             player.packets:clear()
             player.actions:tradeNpc(sheep(1), { xi.item.CHUNK_OF_COPPER_ORE, xi.item.BRONZE_DAGGER })
             assert(player:hasItem(xi.item.CHUNK_OF_COPPER_ORE), 'The ore was taken with the dagger')
-            moduleTest.assertChatLines(player, {})
+            assertSheepLines({})
 
             player.actions:tradeNpc(sheep(1), { xi.item.CHUNK_OF_COPPER_ORE })
             assert(not player:hasItem(xi.item.CHUNK_OF_COPPER_ORE), 'The ore was not taken on its own')
@@ -667,9 +718,11 @@ describe('Phoenix New Year 2007', function()
             assert(player:hasItem(olderGift), 'Backing out used up the gift')
 
             fillInventory()
+            player.packets:clear()
             player.actions:tradeNpc('Jeanparmand', { olderGift }, { eventId = 824, finishOption = 2 })
             assert(player:hasItem(olderGift), 'A full inventory used up the gift')
             assert(not player:hasItem(xi.item.BATTLEDORE), 'A Battledore fit in a full inventory')
+            assert(toldNoRoom(xi.item.BATTLEDORE, 4), 'The player was not told to sort their inventory and trade again')
 
             player:delItem(xi.item.BRONZE_DAGGER, 1)
             player.actions:tradeNpc('Jeanparmand', { olderGift }, { eventId = 824, finishOption = 2 })

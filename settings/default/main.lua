@@ -38,6 +38,10 @@ xi.settings.main =
     ENABLE_TVR       = 1,
     ENABLE_VOIDWATCH = 1, -- Not an expansion, but has its own storyline. (Not Implemented)
     ENABLE_WOTG_NMS  = 0, -- (XI: Forever Offline) 1 = the recipes for the drops of the WotG-era NMs in older areas (content_tag WOTG_NMS). Keep it 1 whenever ENABLE_WOTG = 1 (the launcher does). The NMs: modules/init.txt custom/data/wotg_nms.
+    -- (XI: Forever Offline, 2026-12-25) Optional jobs, each pair without its expansion (content tags sch_dnc and geo_run;
+    -- modules/custom/data/optional_jobs). The launcher's switches write these. Keep them 0 for the 18 jobs of the era.
+    ENABLE_SCH_DNC   = 0, -- 1 = Scholar and Dancer: their abilities, traits and spells up to level 75, for players and squad mates
+    ENABLE_GEO_RUN   = 0, -- 1 = Geomancer and Rune Fencer: the same
 
     -- MOG HOUSE
     ENABLE_MOG_HOUSE_2F = 1, -- Enables Access to Mog House 2F / Mog Safe 2.
@@ -220,6 +224,7 @@ xi.settings.main =
     NM_LOTTERY_COOLDOWN = 1.0,
     NM_TIMED_RESPAWN = 1.0, -- (XI: Forever Offline) a notorious monster's own respawn wait times this: 1 = retail (the era), 0.1 = a tenth (never under a minute). lua_base_entity.cpp setRespawnTime
     MOB_RESPAWN_RATE = 1.0, -- (XI: Forever Offline) a regular monster's respawn wait times this: 1 = the era, 0.5 = half (never under 30 seconds). Notorious monsters use NM_TIMED_RESPAWN. src/map/spawn_handler.cpp
+    BOUNTY_HUNTERS = 1, -- (XI: Forever Offline) 1 = on (the era, 2007), 0 = no Goblin Bounty Hunters in the world. !bountyhunters changes it in game; the last change wins. modules/custom/lua/bounty_hunters.lua
 
     -- XI: Forever Offline, Tetra Master (modules/custom/lua/tetramaster.lua): multipliers on the chances and prices in
     -- modules/custom/lua/tetramaster_data.lua. 1.0 = as that file says, 0 = none. Set from the launcher (Rules > Tetra Master).
@@ -283,6 +288,8 @@ xi.settings.main =
     EXPLORER_MOOGLE_LV              = 10, -- Enables Explorer Moogle teleports and sets required level. Zero to disable.
     HALLOWEEN_2005                  = 0,  -- Set to 1 to Enable the 2005 version of Harvest Festival, will start on Oct. 20 and end Nov. 1.
     HALLOWEEN_YEAR_ROUND            = 0,  -- Set to 1 to have Harvest Festival initialize outside of normal times.
+    NEW_YEAR_YEAR                   = 0,  -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
+    NEW_YEAR_YEAR_ROUND             = 0,  -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
     EGG_HUNT                        =
     {
         START                       = { DAY = 6,  MONTH = 4 },
@@ -365,8 +372,6 @@ xi.settings.main =
     GUILD_SHOP_HOLIDAYS          = false, -- true/false. Close each guild shop on its weekly holiday.
     ENABLE_COSMETIC_WARDROBE     = false, -- true/false. Mog Wardrobe 8 opens at 80 slots and only accepts the cosmetic item list. Requires the cosmetic_wardrobe modules.
     GUILD_SHOP_PERSISTENCE       = false, -- true/false. Guild shop stock and prices survive server restarts. Requires the guild_shop_persistence module.
-    NEW_YEAR_YEAR                = 0,     -- Set to 2007 to run the 2007 New Year event from Jan. 1 00:00 JST to Jan. 15 17:00 JST. Requires the new_year_2007 module.
-    NEW_YEAR_YEAR_ROUND          = 0,     -- Set to 1 with NEW_YEAR_YEAR = 2007 to run the New Year event outside its dates.
 
     -- XI: FOREVER OFFLINE COMFORTS (2026-11-22; off = the era; modules/custom/late/comforts.lua)
     CASKET_SHOW_CODE             = 0,     -- 1 = on, 0 = off (the era). A locked treasure casket tells you its combination when you examine it.
@@ -394,7 +399,9 @@ xi.settings.main =
     SQUAD_MATES_RAISABLE         = 1,     -- Legacy Trust setting. V2 uses character Raise rules.
     SQUAD_BODIES                 = 2,     -- Compatibility key. Every squadmate uses V2. Its character is created on the first successful call.
     SQUAD_ALLIANCES              = 0,     -- 1 = on, 0 = off (default). Test feature: alliances, up to three parties of squadmates and bot players led by one player (!squad alliance, raid calls in party chat, plans). Off = nothing of it loads and the squad plays as before it. Needs a map server restart. modules/custom/lua/squad.lua xi.squad.alliancesOn (Launcher: RULES > Squad > Alliances (test))
+    SQUAD_TRAVEL                 = 1,     -- How squadmates and bot players come when called, and after a fall. 0 = no wait, 1 = timed (default): after the launcher's call/death timer, at once in towns, 2 = realistic: they make the trip from where they are, on foot, by chocobo, boat, airship and the warps the player has. modules/custom/lua/call_timer.lua (Launcher: RULES > Squad > When you call)
     SQUAD_POSITION_FREE_ABILITIES = 1,    -- 1 = on (default), 0 = off (the era's positions). A squad mate's Sneak Attack works from any side, its Trick Attack gives the enmity to the party's tank (else the enemy's target, else the most enmity), and a squad mate Paladin's Cover protects its target while it is within 20 yalms of the enemy, wherever it stands. Players and ordinary trusts keep the positions. src/map/utils/squad_position_free.h, src/map/utils/battleutils.cpp
+    BESIEGED                     = 0,     -- 1 = on, 0 = off (default). Besieged (Ranyxia): the beastman armies march on Al Zahbi, take prisoners and the Astral Candescence. Needs ENABLE_TOAU. Below a level cap of 99 the armies stay at the 75 era's strength. scripts/globals/siege.lua (Launcher: RULES > Content & quests > Besieged)
     MOUNTS                       = 1,     -- 1 = on (default), 0 = off. Mounts earned in classic content (drops, NMs, battlefields, milestones) and ridden with /mount; off = none earned and only chocobos can be ridden. modules/custom/lua/mounts.lua
     CHOCOBO_RAISING_PACE         = 0,     -- 0 = the era (default): one Chocobo Raising day is one Earth day; 1 = a Vana'diel week (7 h 41 min); 2 = a Vana'diel day (58 min). A chocobo being raised keeps its age when this changes. modules/custom/lua/chocobo_raising_pace.lua
     SKATEBOARD_ZONES             = 2,     -- Where the skateboard mount (key item 3122) can be ridden besides the normal mount areas: 0 = nowhere else, 1 = towns, 2 = towns and dungeons (default). Never instanced areas or Dynamis. Monsters do not attack riders, so 2 lets a rider cross a dungeon untouched. src/map/utils/mountutils.cpp canRide

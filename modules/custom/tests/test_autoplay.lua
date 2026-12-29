@@ -1304,6 +1304,103 @@ do -- strangers, and the monster that is still being pulled
     done()
 end
 
+-- the pulled monster goes before its links, as the mates see it since server v0.5.9 (the real xi.bots.linkWaits of lua/bots.lua)
+local function realLinkWaits()
+    local f = assert(io.open(root .. '/modules/custom/lua/bots.lua', 'rb'))
+    local s = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    local flee = assert(s:match('\nlocal CAMP_PULL_FLEE_HP = %d+'), 'bots.lua: CAMP_PULL_FLEE_HP was not found')
+    local wait = assert(s:match('\nxi%.bots%.PULL_LINK_WAIT = %d+'), 'bots.lua: PULL_LINK_WAIT was not found')
+    local body = assert(s:match('\nxi%.bots%.linkWaits = function.-\nend\n'), 'bots.lua: linkWaits was not found')
+    xi.bots    = {}
+    xi.v2      = { member = { isCampPuller = function(camp, who) return camp.pullerBot == who:getID() end } } -- (v2/member.lua, a mate as the puller)
+    local func = assert(loadstring(flee .. wait .. body))
+    setfenv(func, setmetatable({ os = { time = function() return math.floor(clock) end } }, { __index = _G }))()
+end
+
+for _, asked in ipairs({ true, false }) do -- (with the server's own answer, and with the lists of hate alone)
+    local how = asked and '' or ' (without SquadPartyFoes)'
+    -- the mate comes home with its monster, 14 yalms out, and a link that runs in front of it
+    local function pull()
+        local player, mate, c = atCamp(OPEN, 3, 4, 20, 6)
+        realLinkWaits()
+        local pulled, link    = on(mate, 8), on(mate, -2)
+        c.state, c.targetEnt, c.pullerBot, c.pullStart = 'pulling', pulled, mate.id, math.floor(clock)
+        SquadPartyFoes = asked and function(_, x, _, z, radius)
+            local best, bestAt, n = nil, radius, 0
+            for _, mob in ipairs(W.mobs) do
+                local at = far(mob.p, { x = x, z = z })
+                if mob.hp > 0 and mob.target and at <= radius then
+                    n = n + 1
+                    if at <= bestAt then best, bestAt = mob, at end
+                end
+            end
+            return n, best and best.name or '', best and best:getTargID() or 0
+        end or nil
+        send('autoplay', 'on')
+        return player, mate, c, pulled, link
+    end
+    local function finished()
+        xi.bots, xi.v2 = nil, nil
+        done()
+    end
+
+    local player, mate, c, pulled, link = pull()
+    run(10)
+    check(not player:isEngaged() and link.hits == nil, 'the link is first at the camp: he leaves it' .. how)
+    pulled.p.x = c.x + 9
+    check(run(15, function() return (pulled.hits or 0) > 2 end) and link.hits == nil, 'the pulled one is in, its puller not quite: he takes that one' .. how)
+    c.state, c.targetEnt, W.locals.SQUAD_CAMP_FOCUS = 'idle', nil, pulled:getTargID()
+    run(5)
+    check(player.target == pulled, 'and stays on it' .. how)
+    pulled.hp, W.locals.SQUAD_CAMP_FOCUS = 0, nil
+    check(run(20, function() return (link.hits or 0) > 2 end), 'then the link' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    local other = ent(1, 16002001, 'Other', c.x + 1, c.z)
+    W.party[3]  = other
+    other.target = link
+    run(10)
+    check(not player:isEngaged() and link.hits == nil, 'the link still waits when a mate hits it already (since v0.5.10)' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    link.target = player
+    check(run(15, function() return (link.hits or 0) > 2 end), 'a link on somebody else is fought at once' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    mate.hp = 30
+    check(run(15, function() return (link.hits or 0) > 2 end), 'the puller is badly hurt: help at once' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    run(15)
+    check(link.hits == nil, '(it waits)' .. how)
+    check(run(20, function() return (link.hits or 0) > 2 end), 'the pulled one never comes: the link after 8 seconds' .. how)
+    finished()
+
+    player, mate, c, pulled, link = pull()
+    xi.bots.linkWaits = function() error('broken') end
+    check(run(15, function() return (link.hits or 0) > 2 end) and drives[2], 'an error in there does not end it' .. how)
+    finished()
+end
+
+for _, role in ipairs({ 1, 0 }) do -- a mate has a link nobody claimed yet, another one the claimed monster
+    local player, mate    = atCamp(OPEN, 3, 4, 20, 5)
+    W.vars.SQUAD_PROLE_ME = role
+    local other           = ent(1, 16002001, 'Other', player.p.x - 4, player.p.z)
+    W.party[3]            = other
+    local link, claimed   = on(mate, 1), on(other, -1)
+    mate.target, other.target = link, claimed
+    W.each = function() link.claimed, claimed.claimed = player.target == link and (link.hits or 0) > 0, true end
+    send('autoplay', 'on')
+    run(8)
+    check(player.target == (role == 1 and claimed or link), role == 1 and 'the tank takes the claimed one first' or 'anybody else goes by the order of the party')
+    done()
+end
+
 do -- a pet of the party holds it: nobody else's
     local player, mate = atCamp(OPEN, 3, 4, 20, 4)
     mate.pet           = ent(2, 16003000, 'Wyvern', player.p.x + 6, player.p.z)

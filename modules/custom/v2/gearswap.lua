@@ -513,13 +513,32 @@ function S.put(bot, owner, base, target)
         s.pair = nil
     end
 
+    -- Restoring the saved pair can require the exact copy in the other hand.
+    -- Use the kit's out-of-combat swap and rollback. Never start one for an action.
+    local handled = false
+    local kit = rawget(xi, 'recruits') and xi.recruits.kit
+    if
+        s.act == nil and target[0] and target[1] and
+        target[0] == base[0] and target[1] == base[1] and
+        kit and type(kit.restoreHands) == 'function'
+    then
+        local moved
+        moved, handled = kit.restoreHands(bot, target)
+        if moved then
+            changed = changed + 2
+            s.held[0], s.held[1], s.pair = nil, nil, nil
+        end
+    end
+
     for _, slot in ipairs(S.ORDER) do
         local want, now = target[slot], bot:getEquipID(slot)
         if slot == 1 and s.pair ~= nil and want == s.pair.sub then
             want = nil
         end
 
-        if slot == 0 and want ~= nil and want ~= now then
+        if handled and slot <= 1 then
+            -- Both hands succeeded or the original pair was kept. No partial retry.
+        elseif slot == 0 and want ~= nil and want ~= now then
             local subWas = bot:getEquipID(1)
             local may = mayWear(bot, want)
             local loc = may and carried(bot, want) or nil
@@ -560,16 +579,10 @@ function S.put(bot, owner, base, target)
                     pcall(bot.equipItem, bot, base[slot], back, slot)
                 end
             end
-        elseif want == nil and base[slot] ~= nil and now == base[slot] then
-            -- the outfit's own piece is not wanted while a set's piece takes its slot away (a cloak the hat, a two-handed
-            -- Main the shield: overlay above). The game takes it off by itself as the other piece goes on; said here too
-            pcall(bot.unequipItem, bot, slot)
-            if bot:getEquipID(slot) == 0 then
-                changed = changed + 1
-            end
         elseif want == nil and s.held[slot] ~= nil then
-            -- no layer wants this slot any more, and what is there was a set's piece: off
-            if now == s.held[slot] then
+            -- EquipArmor removes covered outfit pieces on success. Only remove an
+            -- expired set piece here, so a failed replacement keeps the outfit.
+            if now == s.held[slot] and now ~= base[slot] then
                 pcall(bot.unequipItem, bot, slot)
                 changed = changed + 1
             end

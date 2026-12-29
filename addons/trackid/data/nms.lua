@@ -790,24 +790,24 @@ return {
     { "Plodding Funguar", 125, 126, 2, { 560 }, {}, "Comes back 5 minutes after its death." },
   },
   [207] = { -- cloister_of_flames
-    { "Ifrit Prime", 20, 85, 4, { 1, 2, 3, 4, 5, 6, 7, 12, 17, 22, 23, 24 }, {}, "Only inside a battlefield." },
+    { "Ifrit Prime", 20, 85, 4, { 1, 2, 3, 4, 5, 6, 7, 12, 17 }, {}, "Only inside a battlefield." },
   },
   [203] = { -- cloister_of_frost
-    { "Shiva Prime", 20, 85, 4, { 1, 2, 3, 22, 23, 24, 25, 30, 35, 40, 41, 42 }, {}, "Only inside a battlefield." },
+    { "Shiva Prime", 20, 85, 4, { 1, 2, 3, 22, 23, 24, 25, 30, 35 }, {}, "Only inside a battlefield." },
   },
   [201] = { -- cloister_of_gales
-    { "Garuda Prime", 20, 85, 4, { 1, 2, 3, 7, 8, 9, 10, 15, 20, 25, 26, 27 }, {}, "Only inside a battlefield." },
+    { "Garuda Prime", 20, 85, 4, { 1, 2, 3, 7, 8, 9, 10, 15, 20 }, {}, "Only inside a battlefield." },
   },
   [202] = { -- cloister_of_storms
-    { "Ramuh Prime", 20, 85, 4, { 1, 2, 3, 10, 11, 12, 13, 18, 23, 28, 29, 30 }, {}, "Only inside a battlefield." },
+    { "Ramuh Prime", 20, 85, 4, { 1, 2, 3, 10, 11, 12, 13, 18, 23 }, {}, "Only inside a battlefield." },
     { "Lightning Gremlin", 62, 62, 4, { 4, 6, 8 }, {}, "Only inside a battlefield." },
     { "Thunder Gremlin", 62, 62, 4, { 5, 7, 9 }, {}, "Only inside a battlefield." },
   },
   [211] = { -- cloister_of_tides
-    { "Leviathan Prime", 20, 85, 4, { 1, 2, 3, 4, 5, 6, 7, 12, 17, 22, 23, 24 }, {}, "Only inside a battlefield." },
+    { "Leviathan Prime", 20, 85, 4, { 1, 2, 3, 4, 5, 6, 7, 12, 17 }, {}, "Only inside a battlefield." },
   },
   [209] = { -- cloister_of_tremors
-    { "Titan Prime", 20, 99, 4, { 1, 2, 3, 7, 8, 9, 10, 15, 20, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42 }, {}, "Only inside a battlefield." },
+    { "Titan Prime", 20, 99, 4, { 1, 2, 3, 7, 8, 9, 10, 15, 20, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42 }, {}, "Only inside a battlefield." },
   },
   [197] = { -- crawlers_nest
     { "Demonic Tiphia", 60, 60, 1, { 270 }, { 269, "Wespe" }, "30% for each placeholder killed, from 60 minutes after its last death." },
@@ -2275,8 +2275,7 @@ return {
   },
   [25] = { -- misareaux_coast
     { "Upyri", 45, 45, 2, { 194 }, {}, "Comes back 21 to 24 hours after its death." },
-    { "Odqan", 49, 51, 2, { 121 }, {}, "Comes back 2 to 5 hours after its death." },
-    { "Odqan", 49, 51, 2, { 142 }, {}, "Comes back 2 to 5 hours after its death." },
+    { "Odqan", 49, 51, 2, { 121, 142 }, {}, "Comes back 2 hours after its death. Only in fog." },
     { "Ziphius", 55, 55, 3, { 284 }, {}, "Trade a slice of moat carp to one of the six traps on the shore (out from 22:00 to 03:59)." },
     { "Gration", 85, 85, 3, { 283 }, {}, "Trade hickory shield and picaroons shield to its ???." },
     { "Bloody Coffin", 50, 52, 4, { 280 }, {}, "Only during the quest The Call of the Sea." },
@@ -2591,7 +2590,7 @@ return {
     { "Shielded Chariot", 76, 77, 4, { 357 }, {}, "Only during the event of this area." },
     { "Vanilla Custard", 76, 77, 4, { 352 }, {}, "Only during the event of this area." },
     { "Amnaf BLU", 77, 79, 4, { 524 }, {}, "Only during the event of this area." },
-    { "Adamantoise", 80, 80, 4, { 494 }, {}, "Only during the event of this area." },
+    { "Adamantoise", 80, 80, 4, { 391, 494 }, {}, "Only during the event of this area." },
     { "Alexander", 80, 80, 4, { 536, 540, 720 }, {}, "Only during the event of this area." },
     { "Amnaf Psycheflayer", 80, 80, 4, { 525 }, {}, "Only during the event of this area." },
     { "Behemoth", 80, 80, 4, { 392, 490 }, {}, "Only during the event of this area." },

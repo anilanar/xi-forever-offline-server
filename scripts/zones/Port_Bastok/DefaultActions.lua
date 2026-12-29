@@ -13,7 +13,7 @@ return {
     ['Dehlner']          = { event = 46 },
     ['Eburacon']         = { event = 40 },
     ['Ehrhard']          = { event = 47 },
-    ['Ensetsu']          = { event = 27 },
+    ['Ensetsu']          = { event = 27, preferFallback = true },
     ['Evi']              = { event = 21 },
     ['Ferrol']           = { event = 254 },
     ['Grin']             = { text = ID.text.SUSPICIOUS_CHARACTERS }, -- TODO: Confirm old event was for quest "A Discerning Eye"
@@ -23,7 +23,7 @@ return {
     ['Johanna']          = { event = 18 },
     ['Juroro']           = { event = 253 },
     ['Kaede']            = { event = 26 },
-    ['Kagetora']         = { event = 23 },
+    ['Kagetora']         = { event = 23, preferFallback = true },
     ['Klaas']            = { event = 387 },
     ['Klaus']            = { messageSpecial = ID.text.DEPARTING_PASSENGER_DIALOG },
     ['Kurando']          = { event = 28 },

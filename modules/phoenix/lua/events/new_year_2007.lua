@@ -2,8 +2,8 @@
 -- 2007 New Year Event
 -- Set NEW_YEAR_YEAR to 2007 to run it from January 1 00:00 JST through January 15 17:00 JST.
 -- NEW_YEAR_YEAR_ROUND runs it outside those dates.
--- Five sheep walk 25 field zones, and the Wood Ovis at the front reads the fortune of anyone who trades it an item.
--- The herd is the 2027 sheep in place of the 2007 Bugards, on the 2007 rules.
+-- Five sheep walk 25 field zones, and the Mirthful Ovis at the front reads the fortune of anyone who trades it an item.
+-- The herd is the client's 2027 sheep in place of the 2007 Bugards, on the 2007 rules.
 -- Jeanparmand, Bunta and Pyru-Copyru take a New Year's Gift for a reading, a Battledore or fireworks, or a hint.
 -- Dilauriome on the Windurst-Jeuno airship paints a Hoary Spire from 2 Black Ink and a Bast Parchment for anyone wearing a Battledore.
 -- Source: https://www.playonline.com/pcd/topics/ff11/detail/1205/detail.html
@@ -21,9 +21,9 @@ local varNames =
 {
     ACTIVE  = '[NewYear2007]Active',
     FORTUNE = '[NewYear2007]Fortune',
-    HERD    = '[NewYear2007]Herd%d',
     PAUSED  = '[NewYear2007]Paused',
     POINT   = '[NewYear2007]Point',
+    READY   = '[NewYear2007]Ready',
 }
 
 -- New Year's Gift has no xi.item entry.
@@ -41,38 +41,52 @@ local cityNpcs =
     [xi.zone.WINDURST_JEUNO_AIRSHIP] = 'Dilauriome',
 }
 
-local herd =
+-- The herd in walking order. The zones' npcs.yaml files place them.
+local herd = { 'Mirthful_Ovis', 'Elated_Ovis', 'Smiling_Ovis', 'Estatic_Ovis', 'Playful_Ovis' }
+
+-- The sheep's nine lines in each zone's text start here: the greeting, the greeting with a gift, the greeting with an event item,
+-- then the six fortunes. The three greetings read the same in English but not in Japanese.
+local herdText =
 {
-    { name = 'Wood_Ovis',  packetName = 'Wood Ovis'  },
-    { name = 'Fire_Ovis',  packetName = 'Fire Ovis'  },
-    { name = 'Earth_Ovis', packetName = 'Earth Ovis' },
-    { name = 'Gold_Ovis',  packetName = 'Gold Ovis'  },
-    { name = 'Water_Ovis', packetName = 'Water Ovis' },
+    [xi.zone.BATALLIA_DOWNS        ] = 7494,
+    [xi.zone.BEAUCEDINE_GLACIER    ] = 7841,
+    [xi.zone.BUBURIMU_PENINSULA    ] = 7779,
+    [xi.zone.EASTERN_ALTEPA_DESERT ] = 7702,
+    [xi.zone.EAST_RONFAURE         ] = 7654,
+    [xi.zone.EAST_SARUTABARUTA     ] = 7484,
+    [xi.zone.JUGNER_FOREST         ] = 8406,
+    [xi.zone.KONSCHTAT_HIGHLANDS   ] = 7443,
+    [xi.zone.LA_THEINE_PLATEAU     ] = 7572,
+    [xi.zone.MERIPHATAUD_MOUNTAINS ] = 8258,
+    [xi.zone.NORTH_GUSTABERG       ] = 7839,
+    [xi.zone.PASHHOW_MARSHLANDS    ] = 8277,
+    [xi.zone.QUFIM_ISLAND          ] = 7735,
+    [xi.zone.ROLANBERRY_FIELDS     ] = 7453,
+    [xi.zone.SAUROMUGUE_CHAMPAIGN  ] = 7492,
+    [xi.zone.SOUTH_GUSTABERG       ] = 7451,
+    [xi.zone.TAHRONGI_CANYON       ] = 7487,
+    [xi.zone.THE_SANCTUARY_OF_ZITAH] = 7859,
+    [xi.zone.VALKURM_DUNES         ] = 7747,
+    [xi.zone.WESTERN_ALTEPA_DESERT ] = 7406,
+    [xi.zone.WEST_RONFAURE         ] = 7888,
+    [xi.zone.WEST_SARUTABARUTA     ] = 7812,
+    [xi.zone.XARCABARD             ] = 7803,
+    [xi.zone.YHOATOR_JUNGLE        ] = 7722,
+    [xi.zone.YUHTUNGA_JUNGLE       ] = 7747,
 }
 
--- The greeting and the fortunes come from the 2027 sheep in the client.
-local greeting = 'Baaa! Baaaaaa! (Ah, it\'s the Year of the Sheep.)'
-
-local fortunes =
-{
-    'Baa!!! Baaaaaa!!! (You will be blessed with unlimited happiness.)',
-    'Baa!!! Baaaaaa!!! (Your year will be overflowing with joy.)',
-    'Baa!!! Baaaaaa!!! (Your year will be filled with peace and love.)',
-    'Baa!!! Baaaaaa!!! (Your year will be as joyful as the last.)',
-    'Baa!!! Baaaaaa!!! (Your year will be fairly good...)',
-    'Baaa... Baaaaa... (Your year will bring fleas...lots of fleas.)',
-}
-
--- Capture needed. Items that sell for more win a New Year's Gift more often.
+-- Capture needed. Items that sell for more win a New Year's Gift more often, and a sheep's favorite food wins most of the time.
+-- Source: https://wiki.ffo.jp/html/32580.html
 local giftChances =
 {
+    { item = xi.item.LA_THEINE_CABBAGE, chance = 75 },
     { price = 10000, chance = 20 },
     { price =  2000, chance = 15 },
     { price =   500, chance = 10 },
     { price =     0, chance =  5 },
 }
 
--- Capture needed. A blessing lasts 30 seconds and never replaces a buff listed in keeps.
+-- Capture needed. A blessing lasts 30 to 60 seconds and never replaces a buff listed in keeps.
 local blessings =
 {
     {
@@ -487,7 +501,7 @@ local function walkOn(npc)
     end
 end
 
--- Capture needed. The whole herd stands still for 10 seconds when the Wood Ovis is talked to or traded.
+-- Capture needed. The whole herd stands still for 10 seconds when the Mirthful Ovis is talked to or traded.
 local function pauseHerd(lead)
     -- A herd that is already standing still isn't paused again.
     if lead:getLocalVar(varNames.PAUSED) == 1 then
@@ -500,16 +514,25 @@ local function pauseHerd(lead)
     end)
 
     local zone = lead:getZone()
-    for i = 1, #herd do
-        local sheep = GetNPCByID(zone:getLocalVar(string.format(varNames.HERD, i)))
+    for _, name in ipairs(herd) do
+        local sheep = zone:queryEntitiesByName(name)[1]
         if sheep then
             sheep:wait(10000)
         end
     end
 end
 
-local woodOvis =
+-- The engine clears the path right after onPathComplete, so the next walk starts a tick later.
+local function onPathComplete(npc)
+    npc:timer(100, walkOn)
+end
+
+local follower = { onPathComplete = onPathComplete }
+
+local mirthfulOvis =
 {
+    onPathComplete = onPathComplete,
+
     onTrade = function(player, npc, trade)
         local item = trade:getItem(0)
         if
@@ -530,7 +553,8 @@ local woodOvis =
             end
         end
 
-        local ID = zones[player:getZoneID()]
+        local zoneId = player:getZoneID()
+        local ID     = zones[zoneId]
         if
             sellable and
             not holdsGift and
@@ -545,16 +569,19 @@ local woodOvis =
             sellable and
             player:tradeComplete()
         then
-            for _, tier in ipairs(giftChances) do
-                if price >= tier.price then
-                    winsGift = math.randomInt(1, 100) <= tier.chance
+            for _, row in ipairs(giftChances) do
+                if
+                    item:getID() == row.item or
+                    (row.price and price >= row.price)
+                then
+                    winsGift = math.randomInt(1, 100) <= row.chance
                     break
                 end
             end
         end
 
         pauseHerd(npc)
-        player:printToPlayer(greeting, xi.msg.channel.SAY, npc:getPacketName())
+        player:messageText(npc, herdText[zoneId] + (winsGift and 1 or 0), 2)
 
         if winsGift then
             if holdsGift then
@@ -569,11 +596,11 @@ local woodOvis =
         -- Capture needed. A player keeps one fortune until JST midnight, whatever they trade.
         local fortune = player:getCharVar(varNames.FORTUNE)
         if fortune == 0 then
-            fortune = math.randomInt(1, #fortunes)
+            fortune = math.randomInt(1, 6)
             player:setCharVar(varNames.FORTUNE, fortune, JstMidnight())
         end
 
-        player:printToPlayer(fortunes[fortune], xi.msg.channel.SAY, npc:getPacketName())
+        player:messageText(npc, herdText[zoneId] + 2 + fortune, 2)
 
         if
             winsGift and
@@ -594,12 +621,12 @@ local woodOvis =
             end
         end
 
-        player:addStatusEffect(blessing.effect, { power = blessing.power, duration = 30, origin = player })
+        player:addStatusEffect(blessing.effect, { power = blessing.power, duration = math.randomInt(30, 60), origin = player })
     end,
 
     onTrigger = function(player, npc)
         pauseHerd(npc)
-        player:printToPlayer(greeting, xi.msg.channel.SAY, npc:getPacketName())
+        player:messageText(npc, herdText[player:getZoneID()], 2)
     end,
 }
 
@@ -619,46 +646,25 @@ local function update()
             local npc = zone:queryEntitiesByName(name)[1]
             if npc then
                 npc:setStatus(status)
+                zone:setLocalVar(varNames.ACTIVE, wanted)
             end
-
-            zone:setLocalVar(varNames.ACTIVE, wanted)
         end
     end
 
     for zoneId, route in pairs(routes) do
         local zone = GetZone(zoneId)
         if zone and zone:getLocalVar(varNames.ACTIVE) ~= wanted then
-            for i, member in ipairs(herd) do
-                local herdVar = string.format(varNames.HERD, i)
-
-                -- The herd is built the first time the event starts in the zone.
-                if zone:getLocalVar(herdVar) == 0 then
-                    local created = zone:insertDynamicEntity({
-                        objtype     = xi.objType.NPC,
-                        name        = member.name,
-                        packetName  = member.packetName,
-                        look        = 340, -- Capture needed. All five use the plain sheep model.
-                        entityFlags = i == 1 and 135 or 131, -- The Wood Ovis is sent at the largest size.
-                        x           = route[1].x,
-                        y           = route[1].y,
-                        z           = route[1].z,
-                        onTrade     = i == 1 and woodOvis.onTrade or nil,
-                        onTrigger   = i == 1 and woodOvis.onTrigger or nil,
-
-                        -- The engine clears the path right after this hook, so the next walk starts a tick later.
-                        onPathComplete = function(npc)
-                            npc:timer(100, walkOn)
-                        end,
-                    })
-
-                    if created then
-                        created:initNpcAi()
-                        zone:setLocalVar(herdVar, created:getID())
-                    end
-                end
-
-                local sheep = GetNPCByID(zone:getLocalVar(herdVar))
+            for i, name in ipairs(herd) do
+                local sheep = zone:queryEntitiesByName(name)[1]
                 if sheep then
+                    -- The first start in a zone gives each sheep its handlers and lets it walk.
+                    if sheep:getLocalVar(varNames.READY) == 0 then
+                        xi.module.ensureTable(string.format('xi.zones.%s.npcs', zone:getName()))
+                        xi.zones[zone:getName()].npcs[name] = i == 1 and mirthfulOvis or follower
+                        sheep:initNpcAi()
+                        sheep:setLocalVar(varNames.READY, 1)
+                    end
+
                     sheep:setStatus(status)
                     sheep:clearPath()
                     sheep:clearTimerQueue()
@@ -669,13 +675,13 @@ local function update()
                         sheep:setPos(lastPoint.x, lastPoint.y, lastPoint.z)
                         sheep:setLocalVar(varNames.POINT, #route)
 
-                        -- Capture needed. The other four follow the Wood Ovis 2.5 seconds apart.
+                        -- Capture needed. The other four follow the Mirthful Ovis 2.5 seconds apart.
                         sheep:timer((i - 1) * 2500, walkOn)
                     end
+
+                    zone:setLocalVar(varNames.ACTIVE, wanted)
                 end
             end
-
-            zone:setLocalVar(varNames.ACTIVE, wanted)
         end
     end
 end
@@ -746,13 +752,8 @@ local function finishKidGift(player, option)
         reward = fireworks[math.randomInt(1, #fireworks)]
     end
 
-    if player:getFreeSlotsCount() == 0 then
-        player:messageSpecial(zones[player:getZoneID()].text.ITEM_CANNOT_BE_OBTAINED, reward)
-        return
-    end
-
-    if player:tradeComplete() then
-        npcUtil.giveItem(player, reward)
+    if npcUtil.giveItem(player, reward, { fromTrade = true }) then
+        player:tradeComplete()
     end
 end
 

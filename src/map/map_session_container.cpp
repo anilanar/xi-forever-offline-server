@@ -217,7 +217,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
         auto& map_session_data = it->second;
 
         auto* PChar = map_session_data->PChar.get();
-        auto  now   = earth_time::now();
+        auto  now   = timer::now();
 
         if (now > map_session_data->last_update + 5s)
         {
@@ -229,7 +229,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
                 PChar->updatemask |= UPDATE_HP;
 
                 // Is this unintentionally sending extra packets when a player is disconnecting?
-                if (PChar->status == xi::Status::Normal)
+                if (PChar->status == xi::Status::Normal && PChar->loc.zone != nullptr)
                 {
                     PChar->loc.zone->SpawnPCs(PChar);
                 }
@@ -253,6 +253,9 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
                         otherMap = true;
                     }
                 }
+
+                ShowInfoFmt("[map-timeout] age={}s limit={}s character={} otherMap={}",
+                            timer::count_seconds(now - map_session_data->last_update), timeoutSetting, PChar != nullptr, otherMap);
 
                 if (PChar != nullptr)
                 {
@@ -313,7 +316,7 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
             PChar->isLinkDead = false;
             PChar->updatemask |= UPDATE_HP;
 
-            if (PChar->status == xi::Status::Normal)
+            if (PChar->status == xi::Status::Normal && PChar->loc.zone != nullptr)
             {
                 PChar->loc.zone->SpawnPCs(PChar);
             }
@@ -328,13 +331,23 @@ void MapSessionContainer::cleanupSessions(IPP mapIPP)
         {
             auto& map_session_data = pair.second;
 
-            auto now = earth_time::now();
+            auto now = timer::now();
 
             if (now > map_session_data->last_update + std::chrono::seconds(timeoutSetting))
             {
-                ShowWarningFmt("map_cleanup: pending session for charid {} expired, client did not connect", map_session_data->charID);
+                ShowWarningFmt("map_cleanup: pending session for charid {} expired", map_session_data->charID);
 
-                db::preparedStmt("DELETE FROM accounts_sessions WHERE charid = ?", map_session_data->charID);
+                // A delayed pending timeout must not remove a replacement login or a
+                // handoff owned by another map. A successful zone-in sets client_port.
+                // The lobby and each zone-out stamp pending rows using the DB clock.
+                // Require that row to be old too in case the same map was selected again.
+                if (getSessionByCharId(map_session_data->charID) == nullptr)
+                {
+                    db::preparedStmt("DELETE FROM accounts_sessions WHERE charid = ? AND client_port = 0 "
+                                     "AND (? = 0 OR server_addr = ?) AND (? = 0 OR server_port = ?) "
+                                     "AND UNIX_TIMESTAMP(last_zoneout_time) <= UNIX_TIMESTAMP() - ?",
+                                     map_session_data->charID, mapIPP.getIP(), mapIPP.getIP(), mapIPP.getPort(), mapIPP.getPort(), timeoutSetting);
+                }
 
                 return true; // Erase
             }

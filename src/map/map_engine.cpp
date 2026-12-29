@@ -102,7 +102,6 @@ MapEngine::~MapEngine()
     battleutils::FreePetSkillList();
     fishingutils::CleanupFishing();
     guildutils::Cleanup();
-    mobutils::Cleanup();
     traits::ClearTraitsList();
 
     petutils::FreePetList();
@@ -188,16 +187,16 @@ auto MapEngine::init() -> Task<void>
     ShowInfo("do_init: loading plants");
     gardenutils::Initialize();
 
+    traits::LoadTraitsList();
+
     ShowInfo("do_init: loading spells");
     spell::LoadSpellList();
     mobSpellList::LoadMobSpellList();
-    automaton::LoadAutomatonSpellList();
-    automaton::LoadAutomatonAbilities();
+    automaton::LoadAutomatonData();
 
     guildutils::Initialize();
     charutils::LoadExpTable();
     charutils::CheckCharPointsQueries();
-    traits::LoadTraitsList();
     effects::LoadEffectsParameters();
     grade::LoadGrades();
     mobutils::LoadSpeciesData();
@@ -209,7 +208,6 @@ auto MapEngine::init() -> Task<void>
     battleutils::LoadPetSkillsList();
     petutils::LoadPetList();
     trustutils::LoadTrustList();
-    mobutils::LoadSqlModifiers();
     jobpointutils::LoadGifts();
     daily::LoadDailyItems();
     roeutils::UpdateUnityRankings();
@@ -218,7 +216,6 @@ auto MapEngine::init() -> Task<void>
     CItemEquipment::LoadAugmentData(); // TODO: Move to itemutils
 
     co_await zoneutils::Initialize(scheduler_, config_);
-    instanceutils::Initialize(config_);
 
     if (!config_.lazyZones)
     {
@@ -256,13 +253,39 @@ auto MapEngine::init() -> Task<void>
             kTransportTickInterval,
             []()
             {
+                map_progress::mark(map_progress::Step::Ships);
                 ShipHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::Elevators);
                 ElevatorHandler::getInstance()->tick();
+                map_progress::mark(map_progress::Step::ScheduledDone);
             });
 
-        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(kPersistVolatileServerVarsInterval, serverutils::PersistVolatileServerVars);
-        pumpIPCToken_                   = scheduler_.intervalOnMainThread(kIPCPumpInterval, message::handle_incoming);
-        flushStatisticsToken_           = scheduler_.intervalOnMainThread(kTimeServerTickInterval, std::bind(&MapNetworking::flushStatistics, networking_.get()));
+        persistVolatileServerVarsToken_ = scheduler_.intervalOnMainThread(
+            kPersistVolatileServerVarsInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::SaveVars);
+                serverutils::PersistVolatileServerVars();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        pumpIPCToken_ = scheduler_.intervalOnMainThread(
+            kIPCPumpInterval,
+            []()
+            {
+                map_progress::mark(map_progress::Step::IPC);
+                message::handle_incoming();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
+
+        flushStatisticsToken_ = scheduler_.intervalOnMainThread(
+            kTimeServerTickInterval,
+            [this]()
+            {
+                map_progress::mark(map_progress::Step::NetworkStats);
+                networking().flushStatistics();
+                map_progress::mark(map_progress::Step::ScheduledDone);
+            });
 
         persistSweepToken_ = scheduler_.intervalOnMainThread(
             kPersistSweepInterval,
@@ -345,8 +368,8 @@ auto MapEngine::sampleProgress() -> Task<void>
             const auto point = map_progress::read();
             const auto age   = std::chrono::duration_cast<std::chrono::milliseconds>(now - heartbeat).count();
             const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - previous).count();
-            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={}",
-                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone);
+            ShowInfoFmt("[map-progress] age={}ms sampleGap={}ms sequence={} last={} zone={} char={}",
+                        std::max<int64>(0, age), gap, point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
         }
     }
 }
@@ -398,7 +421,7 @@ auto MapEngine::watchdogWatcher() -> Task<void>
                 ShowCriticalFmt("!!! INACTIVITY WATCHDOG HAS TRIGGERED !!!");
                 ShowCriticalFmt("Process main tick has taken {}ms or more.", period);
                 const auto point = map_progress::read();
-                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={}", point.sequence, magic_enum::enum_name(point.step), point.zone);
+                ShowCriticalFmt("[map-progress] watchdog sequence={} last={} zone={} char={}", point.sequence, magic_enum::enum_name(point.step), point.zone, map_progress::subject.load(std::memory_order_relaxed));
                 ShowCriticalFmt("Killing Process!!!");
 
                 // Allow some time for logging to flush

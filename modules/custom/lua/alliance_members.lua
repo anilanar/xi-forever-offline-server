@@ -616,9 +616,92 @@ S.prune = function(player, plan)
     return dropped
 end
 
+-- A Venture edit sets both jobs on the card. The marker only identifies that pair.
+-- It can never put an older choice back onto the card after an in-game job change.
+local function takeVentureJobs(slot, mate, marker)
+    local main, sub = tonumber(mate.mjob), tonumber(mate.sjob) or 0
+    local job, support = plans.JOBS[main], plans.JOBS[sub]
+    if job == nil or (sub ~= 0 and support == nil) or marker ~= main * 32 + sub then
+        return false
+    end
+
+    if slot.job == job and slot.sub == support then
+        return false
+    end
+
+    -- Remember the old support job as followJob does. Both new jobs were explicit.
+    if slot.job ~= nil and slot.job ~= job then
+        slot.s = slot.s or {}
+        slot.s[slot.job] = slot.s[slot.job] or {}
+        slot.s[slot.job].sub = slot.sub or 'none'
+    end
+
+    slot.job, slot.sub = job, support
+    return true
+end
+
+-- The relay can change a card while its owner stays online. Read the markers
+-- from the database together, since getCharVar can still hold the old value.
+S.ventureJobs = function(player, squad)
+    local record = xi.alliance.record(player)
+    local plan = record and record.plan
+    if not plan or not plan.slots or not plans.on(player) or S.applying[player:getID()] then
+        return
+    end
+
+    local markers = player:getCharVarsWithPrefix('SQUAD_VJOB_')
+    local changed = {}
+    for _, mate in ipairs(squad) do
+        local marker = markers[string.format('SQUAD_VJOB_%d', mate.id)]
+        if marker ~= nil then
+            local slot, previous
+            local ok, err = pcall(function()
+                -- A V2 recruit can be lined up under its body's name instead of its card's.
+                local party, place = plans.slotOf(plan, string.lower(mate.name))
+                local rec = nil
+                slot = party and plan.slots[party][place]
+                if not slot then
+                    rec = S.forMate(player, mate)
+                    slot = S.slotFor(plan, rec)
+                end
+
+                if slot then
+                    previous = { job = slot.job, sub = slot.sub }
+                    if takeVentureJobs(slot, mate, marker) then
+                        rec = rec or S.forMate(player, mate)
+                        S.applyValues(player, rec, slot)
+                        S.lookSoon(player, rec)
+                        S.push(player, rec)
+                        changed[slot] = previous
+                    end
+                end
+            end)
+            if not ok then
+                -- The next poll retries this pair. Other cards can still be saved now.
+                if previous then
+                    slot.job, slot.sub = previous.job, previous.sub
+                end
+
+                print(string.format('[ventures] Could not refresh card %d: %s', mate.id, tostring(err)))
+            end
+        end
+    end
+
+    if next(changed) then
+        local ok, err = pcall(xi.alliance.touch, player)
+        if not ok then
+            for slot, previous in pairs(changed) do
+                slot.job, slot.sub = previous.job, previous.sub
+            end
+
+            error(err, 0)
+        end
+    end
+end
+
 -- a plan put in use (load, new, log in): each member it names takes the plan's jobs (squadmates: their card, as
 -- !squad job does) and the plan's values for that job; a bot player keeps its own jobs (flag x when they differ)
-S.apply = function(player, plan)
+S.apply = function(player, plan, why)
     local id = player:getID()
     S.applying[id] = true
     local ok, err = pcall(function()
@@ -628,6 +711,10 @@ S.apply = function(player, plan)
                 if rec ~= nil and rec.kind == 'm' then
                     local mateId = rec.mate.id
                     local changed = false
+                    if why == 'log in' then
+                        takeVentureJobs(slot, rec.mate, player:getCharVar(string.format('SQUAD_VJOB_%d', mateId)))
+                    end
+
                     if slot.job ~= nil and slot.job ~= plans.JOBS[rec.mate.mjob] then
                         changed = S.quiet(player, 'job', rec.slotArg, slot.job)
                     end

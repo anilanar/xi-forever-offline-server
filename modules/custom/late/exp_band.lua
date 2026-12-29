@@ -200,7 +200,7 @@ local function bandList(player)
         end })
     end
 
-    table.insert(options, { 'How do they differ?', function(p)
+    table.insert(options, { 'Details', function(p)
         for _, b in ipairs(BANDS) do
             say(p, string.format('%s: +%d%%, up to %d min and %d bonus exp a use, %d charges, %s between uses, %d CP.',
                 b.name, b.power, b.minutes, b.cap, b.charges, everyText(b), b.price))
@@ -211,7 +211,8 @@ local function bandList(player)
     table.insert(options, { 'Never mind', function(p)
     end })
 
-    sendMenu(player, { title = string.format('Experience bands (you have %d CP)', player:getCP()), options = options })
+    -- The entire quoted menu must fit in the 150-byte chat payload.
+    sendMenu(player, { title = string.format('EXP bands (%d CP)', player:getCP()), options = options })
 end
 
 m:addOverride('xi.conquest.overseerOnEventUpdate', function(player, csid, option, guardNation)

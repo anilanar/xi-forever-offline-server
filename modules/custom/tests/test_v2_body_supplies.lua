@@ -304,5 +304,52 @@ W.supplies = true
 check(alone:getItemCount(HOLY) == 2 and count('[RT]', HOLY)(alone) == 2, 'yours stay in its bag, counted, until its owner is there')
 check(alone:getItemCount(ANTIDOTE) == 0, 'free items go back all the same')
 
+print('== owner unlocks, moved supplies and failed removals')
+do
+    local guest, b = character(91, 50), character(BODY, 50)
+    guest:setCharVar('SQUAD_ITEMU_' .. ECHO, 1)
+    guest:setCharVar('SQUAD_AI_' .. ECHO, 9)
+    K.syncVars(guest, BODY, ECHO)
+    check(K.mateVar('SQUAD_ITEMU_' .. ECHO) == nil and guest:getCharVar('SQUAD_ITEMU_' .. BODY) == 0,
+        'the same number on an item and a card does not make an unlock a card setting')
+    check(guest:getCharVar('SQUAD_AI_' .. BODY) == 9, 'an actual setting still follows its mate')
+    K.settingsOut(guest, BODY, ECHO)
+    check(guest:getCharVar('SQUAD_ITEMU_' .. ECHO) == 1, 'the owner keeps the unlock')
+
+    guest:setCharVar(sqm(ECHO), 48)
+    K.supplyMoveIn(b, guest, mate)
+    check(b:getItemCount(ECHO) == 48 and guest:getCharVar(sqm(ECHO)) == 0, 'four stacks moved into the body')
+    b.bag[ECHO] = 47 -- one used
+    K.supplyMoveBack(b, guest, MATE)
+    check(b:getItemCount(ECHO) == 0 and guest:getCharVar(sqm(ECHO)) == 47, 'all 47 left after use go back')
+    K.supplyMoveBack(b, guest, MATE)
+    check(guest:getCharVar(sqm(ECHO)) == 47, 'a second pass cannot pay twice')
+
+    b.bag[GRAPE] = 2 -- its own
+    guest:setCharVar(sqj(GRAPE), 3)
+    K.supplyMoveIn(b, guest, mate)
+    local del = b.delItem
+    b.delItem = function(self, id, qty)
+        if id == GRAPE and self.bag[id] < 5 then return false end
+        return del(self, id, qty)
+    end
+    K.supplyMoveBack(b, guest, MATE)
+    check(guest:getCharVar(sqj(GRAPE)) == 1 and count('[RT]', GRAPE)(b) == 2 and b:getItemCount(GRAPE) == 4,
+        'only a successful removal is credited, the balance stays marked')
+    b.delItem = del
+    K.supplyMoveBack(b, guest, MATE)
+    check(guest:getCharVar(sqj(GRAPE)) == 3 and count('[RT]', GRAPE)(b) == 0 and b:getItemCount(GRAPE) == 2,
+        'a retry recovers the balance and leaves the body its own items')
+
+    b.bag[HOLY] = 1
+    b:setCharVar('[RS]' .. HOLY, 1)
+    b.delItem = function() return false end
+    K.supplyFreeBack(b)
+    check(count('[RS]', HOLY)(b) == 1, 'an issued item that did not leave stays marked')
+    b.delItem = del
+    K.supplyFreeBack(b)
+    check(b:getItemCount(HOLY) == 0 and guest:getCharVar(sqm(HOLY)) == 0, 'an issued item never becomes a refund')
+end
+
 print(string.format('test_v2_body_supplies: %d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -103,6 +103,19 @@ do
     check(#xi.squad.bodies(p) == 0, 'not a fallen one, not one in another area')
 end
 
+section('A level-synced V2 body reports its current level separately from earned EXP')
+do
+    local war = character(WARP, 'Wara', WAR, 25)
+    local p = world({ war })
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|25|'), 'card shows the synced level')
+    check(has(run(p, 'sheet', '1', 'exp'), 'squadexp:1|WAR|25|-|0|60|'), 'exp retains the earned level in its own field')
+    check(has(run(p, 'panel'), 'squadpanel:2|Blu|BLU|60|'), 'a different absent card keeps its earned level')
+    war.level = 60
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|60|'), 'sync released, display restored')
+    war.level, war.zone = 25, 117
+    check(has(run(p, 'panel'), 'squadpanel:1|War|WAR|60|'), 'an out-of-zone body cannot overwrite the card')
+end
+
 section('U7, U8: the menu shows the rules and the Wake to act count')
 do
     local war = character(WARP, 'Wara', WAR)
@@ -215,7 +228,22 @@ do
     zoneIn(false, true)
     check(#CALLED == 0, 'a new login: nobody comes by itself')
 
+    -- realistic travel: neither choice is there; what was chosen stays saved
+    local timer = rawget(xi, 'callTimer')
+    xi.callTimer = { realistic = function() return {} end }
+    HOME = {}
+    zoneIn(true)
+    check(not xi.squad.townWait(p, war) and #HOME == 0, 'realistic travel: they come into the town')
+    said = run(p, 'town', 'off')
+    check(has(said, 'always comes into towns') and p.vars.SQUAD_TOWN_WAIT == 1, '... the command says so and saves nothing: ' .. said)
+    said = run(p, 'mount', 'wait')
+    check(has(said, 'always rides along') and p.vars.SQUAD_MOUNT_WAIT ~= 1, '... mounts too: ' .. said)
+    xi.callTimer = timer
+    check(xi.squad.townWait(p, war), 'another way of travel: the choice counts again')
+    xi.squad.townForget(p)
+
     -- off a mount in a town
+    HOME = {}
     members = { war, blu }
     p = world(members)
     p.vars.SQUAD_MOUNT_WAIT, p.vars.SQUAD_TOWN_WAIT = 1, 1

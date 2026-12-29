@@ -375,7 +375,8 @@ describe('Ballista License', function()
 
         -- A licence holder, who would otherwise get the earring menu.
         player:addKeyItem(xi.keyItem.BALLISTA_LICENSE)
-        player:setCharVar('SandoriaFirstTrust', 0)
+        -- The Trust quest keeps its step in its own quest variable now (it was the character variable SandoriaFirstTrust).
+        player:setCharVar(string.format('Quest[%d][%d]Prog', xi.questLog.SANDORIA, xi.quest.id.sandoria.TRUST_SANDORIA), 0)
         player.entities:gotoAndTrigger('Excenmille', { eventId = 893 })
 
         -- A foreigner, who would otherwise get the remark on their nation.

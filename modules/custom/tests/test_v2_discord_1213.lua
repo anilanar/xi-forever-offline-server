@@ -52,7 +52,7 @@ local leader = { getCharVar = function(_, k) return W.vars[k] or 0 end }
 xi.bots.isCasting = function() return W.action == 30 end
 BotIsMoving = function() return false end
 BotStop = function() end
-BotAbility = function() W.provokes = (W.provokes or 0) + 1 end
+BotAbility = function() W.provokes = (W.provokes or 0) + 1 return W.accept end
 BotShoot = function() W.asked = W.asked + 1 if W.accept then W.action = 12 end return true end
 BotCast = function() W.asked = W.asked + 1 if W.accept then W.action = 30 end return true end
 local P = {}
@@ -116,6 +116,22 @@ for _ = 1, 2 do
 end
 clock = clock + 4
 check(W.provokes == 3 and open(p) == true and W.provokes == 3 and p.shots == 1, 'refused three times: it opens as on Auto')
+p = new({ sub = 1, away = 15, accept = false, vars = { SQUAD_PULLOPEN_7 = 3 } })
+check(not open(p) and W.provokes == 1 and (p.provokes or 0) == 0, 'a Provoke packet rejected by the server is no attempt')
+check(p.tryAt == nil and p.closerTill == clock + 2, 'no four-second pause after a rejected Provoke')
+clock = clock + 1
+check(not open(p) and W.provokes == 1, 'move closer before retrying Provoke')
+clock, W.accept = clock + 1, true
+check(open(p) and W.provokes == 2 and p.provokes == 1 and W.asked == 0, 'retry Provoke with the first attempt available')
+clock = clock + 1
+check(open(p) and W.provokes == 2, 'after submission, wait the normal time')
+p = new({ sub = 1, away = 15, accept = false, vars = { SQUAD_PULLOPEN_7 = 3 } })
+for _ = 1, 3 do
+    open(p)
+    clock = clock + 4
+end
+W.accept = true
+check(open(p) and W.provokes == 4 and p.provokes == 1 and W.asked == 0, 'three rejected packets do not force a ranged fallback')
 p = new({ sub = 1, away = 15, crossbow = false, vars = { SQUAD_PULLOPEN_7 = 3 } })
 p.provokes = 3
 check(open(p) == false and W.provokes == nil, 'with nothing else to open with it walks in')

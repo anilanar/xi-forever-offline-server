@@ -21,7 +21,12 @@
     BotNameTaken(name) -> true when any character has it (a failed query counts as taken)
     BotIsBot(charId) -> bool                          BotList() -> { charId = { name, online, zone } }
     BotMoveTo(charId, x, y, z) -> bool                BotFollow(charId, entity, distance)   BotStop(charId)
+    BotTravelTo(charId, x, y, z) -> state, length, monster  (travel: any place in
+      its area a player can walk to, round the monsters that would attack it; travel::plan)
     BotIsMoving(charId) -> bool
+    BotHome(charId) -> zone, x, y, z, nation (its Home Point, logged in or not; zone 0: it never set one)
+    BotNationHome(nation) -> zone, x, y, z (the Home Point of a bot of that nation that set none)
+    BotSavedPlace(charId) -> zone, x, y, z (where it logs in; zone 0: no such character)
     BotAttack(charId, target) / BotAttackOff(charId)  BotCast(charId, spellId, target)
     BotWeaponSkill(charId, wsId, target)              BotAbility(charId, abilityId, target)
     BotShoot(charId, target) (a ranged attack, /shoot)
@@ -43,6 +48,7 @@
 #include "bot_pearl_trade.h"
 #include "bot_search_invite.h"
 #include "squad_body_row.h"
+#include "travel_plan.h"
 
 #include "common/database.h"
 #include "common/lua.h"
@@ -51,6 +57,7 @@
 
 #include "map/ability.h"
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/helpers/squad_alliance_on.h"
 #include "map/alliance.h"
 #include "map/autotranslate.h"
@@ -61,6 +68,7 @@
 #include "map/entities/mob_entity.h"
 #include "map/items.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/map_progress.h"
 #include "map/map_session.h"
 #include "map/map_constants.h"
 #include "map/navmesh/navmesh.h"
@@ -74,7 +82,6 @@
 #include "map/packets/c2s/0x033_trade_res.h"
 #include "map/packets/c2s/0x034_trade_list.h"
 #include "map/packets/s2c/0x023_item_trade_list.h"
-#include "map/utils/jailutils.h"
 #include "map/utils/hardcoreutils.h"
 #include "common/settings.h" // (2026-12-21) mateLotsRare: the squad bags level
 #include <functional>
@@ -88,6 +95,7 @@
 #include "map/packets/c2s/0x05d_motion.h"
 #include "map/packets/c2s/0x06e_group_solicit_req.h"
 #include "map/packets/c2s/0x06f_group_leave.h"
+#include "map/packets/c2s/0x071_group_strike.h"
 #include "map/packets/c2s/0x074_group_solicit_res.h"
 #include "map/packets/c2s/0x077_group_change2.h"
 #include "map/packets/c2s/0x0b5_chat_std.h"
@@ -130,15 +138,18 @@
 #include "map/packets/c2s/0x042_trophy_absence.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
-#include <cctype>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -167,6 +178,26 @@ constexpr float MaxSubStepYalms = 0.5f;
 // Counts movement ticks, so a bot's debt is kept only while it walks on consecutive ticks.
 uint64 g_moveTick = 0;
 
+// what stopped a travelling body the last time it asked: while nothing changed, it need not be planned again
+struct TravelBarrier
+{
+    uint32            monsterId = 0;
+    std::string       monster;
+    position_t        monsterAt{};
+    position_t        bodyAt{};
+    position_t        goal{};
+    timer::time_point until{};
+};
+
+// one that waits for its turn to be planned, and then for its body to ask what came of it
+struct TravelWish
+{
+    position_t                    goal{};
+    timer::time_point             asked{};
+    std::optional<travel::Answer> answer;
+    timer::time_point             answered{};
+};
+
 struct Bot
 {
     uint32                      charId    = 0;
@@ -181,6 +212,17 @@ struct Bot
     // walking
     std::vector<position_t>     path;
     size_t                      pathIdx   = 0;
+    // travel (BotTravelTo): the end of the path travel::plan made (onTravelPath), the ledges and hops on it, where it is going,
+    // and when it next looks round for monsters
+    std::optional<position_t>    travelEnd;
+    travel::Drops                drops;
+    std::optional<position_t>    hopTo; // it is on a hop, off the walking map: where that ends
+    position_t                   travelGoal{};
+    timer::time_point            travelLookAt{};
+    std::optional<TravelBarrier> travelBarrier;
+    bool                         travelWaits = false; // a monster is in its way: it goes to a calm place and waits there
+    timer::time_point            travelAskedAt{};
+    std::optional<TravelWish>    travelWish;
     // catching up after late movement ticks (stepMovement)
     float                       moveDebt  = 0.0f; // seconds of walking that late ticks could not walk yet
     uint64                      moveTick  = 0;    // the movement tick it last walked on and kept walking after
@@ -475,7 +517,7 @@ auto readyForPearl(CCharEntity* character) -> bool
 {
     return character->loc.zone && character->status != xi::Status::Disappear && !character->requestedZoneChange &&
            !character->isDead() && !character->isInEvent() && !character->m_PMonstrosity && !character->m_moghouseID &&
-           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !jailutils::InPrison(character) &&
+           !character->PInstance && !character->PBattlefield && !character->isInDynamis() && !character->isJailed() &&
            character->PAI && !character->PAI->IsEngaged();
 }
 
@@ -904,22 +946,6 @@ bool enhancedMovementFor(CCharEntity* character)
     return watched;
 }
 
-// (2026-12-19) a character off the walking map, near enough to step straight back onto it at `ground` (its nearest
-// point): at most stepOnReach away sideways, 1.5 up or down, and no wall in between (the zone's collision mesh, at
-// chest height as in line of sight checks).
-constexpr float stepOnReach = 2.5f; // (the reach of the navmesh's own start search, DetourNavMesh polyPickExt)
-
-auto canStepOnto(CZone* PZone, const position_t& at, const position_t& ground) -> bool
-{
-    if (!PZone || botnav::horizontalDistanceSquared(at, ground) > stepOnReach * stepOnReach || std::abs(at.y - ground.y) > 1.5f)
-    {
-        return false;
-    }
-
-    constexpr float chest = 2.0f;
-    return !PZone->xiMesh()->rayIntersect(Vector3{ at.x, at.y - chest, at.z }, Vector3{ ground.x, ground.y - chest, ground.z });
-}
-
 // (2026-12-19) is it standing off the walking map (more than a step's tolerance from the ground under it)?
 auto offWalkingMap(NavMesh* nav, const position_t& at, position_t& ground) -> bool
 {
@@ -1025,7 +1051,7 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     // never walked again: the start was refused. Within stepOnReach of the ground, with no wall in between, the plan
     // starts there and the first leg steps back onto it (stepMovement walks that leg straight).
     const bool startOk = groundStart && std::abs(start.y - groundStart->y) <= 1.5f &&
-                         (botnav::horizontalDistanceSquared(start, *groundStart) <= 0.75f * 0.75f || canStepOnto(PChar->loc.zone, start, *groundStart));
+                         (botnav::horizontalDistanceSquared(start, *groundStart) <= 0.75f * 0.75f || travel::canStepOnto(PChar->loc.zone, start, *groundStart));
     if (!startOk || !groundEnd ||
         botnav::horizontalDistanceSquared(end, *groundEnd) > 0.75f * 0.75f || std::abs(end.y - groundEnd->y) > 2.0f)
     {
@@ -1046,6 +1072,320 @@ auto planPath(CCharEntity* PChar, const position_t& goal) -> std::vector<positio
     }
     // No direct-line fallback: failed or missing navigation means wait.
     return out;
+}
+
+// it walks a path travel::plan made
+auto onTravelPath(const Bot* b) -> bool
+{
+    return b->travelEnd && !b->path.empty() && distance(b->path.back(), *b->travelEnd) < 0.01f;
+}
+
+// it is on a hop of that path (never planned from there: the walking map has no ground under it)
+auto onHop(const Bot* b) -> bool
+{
+    return b->hopTo && onTravelPath(b) && b->pathIdx < b->path.size() && distance(b->path[b->pathIdx], *b->hopTo, true) < 0.3f;
+}
+
+// The time planning may take in a movement tick (100 ms): many bodies that set off together, or that a monster stops
+// together, wait in line (g_travelLine).
+constexpr float PlanMsPerTick = 6.0f;
+
+struct TravelLoad
+{
+    uint64 tick   = 0;
+    float  spent  = 0.0f; // milliseconds in this tick
+    uint32 plans  = 0;    // since BotTravelStats was last read
+    uint32 waited = 0;
+    float  total  = 0.0f;
+    float  most   = 0.0f;
+};
+
+TravelLoad g_travelLoad;
+auto&      g_travelLine = *new std::deque<uint32>(); // (never freed, as g_bots)
+
+auto mayPlan() -> bool
+{
+    if (g_travelLoad.tick != g_moveTick)
+    {
+        g_travelLoad.tick  = g_moveTick;
+        g_travelLoad.spent = 0.0f;
+    }
+
+    return g_travelLoad.spent < PlanMsPerTick;
+}
+
+// it stands before the same monster, on the way to the same goal, and neither moved: the answer is the same
+auto sameBarrier(Bot* b, CCharEntity* PChar, const position_t& goal) -> bool
+{
+    constexpr float same = 2.0f;
+    if (!b->travelBarrier || !b->path.empty() || timer::now() > b->travelBarrier->until ||
+        distance(b->travelBarrier->goal, goal) > same * 2.0f || distance(b->travelBarrier->bodyAt, PChar->loc.p) > 0.5f)
+    {
+        return false;
+    }
+
+    // (and no other one comes near where it waits)
+    const travel::Watchers watchers(PChar, 60.0f);
+    if (watchers.of(PChar->loc.p, travelpath::CalmMargin, false))
+    {
+        return false;
+    }
+
+    bool there = false;
+    PChar->loc.zone->ForEachMobInstance(PChar, [&](CMobEntity* PMob)
+                                        {
+                                            there = there || (PMob->id == b->travelBarrier->monsterId && distance(PMob->loc.p, b->travelBarrier->monsterAt) <= same &&
+                                                              travel::noticeRange(PMob, PChar) > 0.0f);
+                                        });
+    return there;
+}
+
+// plans the way and sets off
+auto travelTo(Bot* b, CCharEntity* PChar, const position_t& goal) -> travel::Plan
+{
+    travel::Plan plan;
+    if (sameBarrier(b, PChar, goal))
+    {
+        plan.state   = "blocked";
+        plan.monster = b->travelBarrier->monster;
+        return plan;
+    }
+
+    mayPlan(); // (this tick's account)
+    const auto begun  = timer::now();
+    plan              = travel::plan(PChar, goal);
+    const float took  = std::chrono::duration<float, std::milli>(timer::now() - begun).count();
+    g_travelLoad.most = std::max(g_travelLoad.most, took);
+    g_travelLoad.spent += took;
+    g_travelLoad.total += took;
+    ++g_travelLoad.plans;
+
+    b->followId       = 0;
+    b->followReserved = false;
+    b->followSlot     = -1;
+    b->combatReserved = false;
+    b->path           = plan.path;
+    b->pathIdx        = 0;
+    b->drops          = plan.drops;
+    b->travelGoal     = goal;
+    // (each body at its own moment, so they do not all look ahead in one tick)
+    b->travelLookAt = timer::now() + travel::LookInterval + std::chrono::milliseconds(PChar->id % 5 * 100);
+    b->travelEnd.reset();
+    b->travelBarrier.reset();
+    b->travelWaits = plan.state == "blocked";
+    if (!b->path.empty())
+    {
+        b->travelEnd = b->path.back();
+    }
+    else if (plan.state == "blocked")
+    {
+        // (cornered: nothing better to go to just now)
+        b->travelLookAt  = timer::now() + std::chrono::seconds(5);
+        b->travelBarrier = TravelBarrier{ plan.monsterId, plan.monster, plan.monsterAt, PChar->loc.p, goal, timer::now() + std::chrono::seconds(30) };
+    }
+
+    return plan;
+}
+
+// it is planned in its turn
+void waitForTravel(Bot* b, const position_t& goal)
+{
+    if (!b->travelWish)
+    {
+        g_travelLine.push_back(b->charId);
+        ++g_travelLoad.waited;
+    }
+
+    b->travelWish = TravelWish{ goal, timer::now(), std::nullopt, {} };
+}
+
+// Its body asks: planned at once when no one waits, else in its turn, and told when it asks again.
+auto askTravel(Bot* b, CCharEntity* PChar, const position_t& goal) -> travel::Answer
+{
+    const auto now   = timer::now();
+    auto&      wish  = b->travelWish;
+    b->travelAskedAt = now;
+    if (wish && wish->answer)
+    {
+        // (a goal that moves on: it walks to where that was, the caller asks again when it is far enough off)
+        const float same = [&]
+        {
+            if (!b->path.empty())
+            {
+                return 30.0f;
+            }
+
+            return 3.0f;
+        }();
+        const bool holds = now - wish->answered < std::chrono::seconds(5) && distance(wish->goal, goal) <= same;
+        const auto told  = *wish->answer;
+        wish.reset();
+        if (holds)
+        {
+            return told;
+        }
+    }
+
+    if (!wish && !onHop(b) && g_travelLine.empty() && mayPlan())
+    {
+        return travelTo(b, PChar, goal);
+    }
+
+    waitForTravel(b, goal);
+    travel::Answer busy;
+    busy.state = "busy";
+    return busy;
+}
+
+// Those in line, once a movement tick: one at least. A body that has not asked again for a while does something else now (it
+// fights, say), and is passed over.
+void serveTravel()
+{
+    constexpr auto      patience = std::chrono::seconds(10);
+    bool                any      = false;
+    std::vector<uint32> later; // (on a hop: planned from where that ends)
+    while (!g_travelLine.empty() && (!any || mayPlan()))
+    {
+        Bot* b = botOf(g_travelLine.front());
+        g_travelLine.pop_front();
+        CCharEntity* PChar = charOf(b);
+        if (!b || !b->travelWish || b->travelWish->answer)
+        {
+            continue;
+        }
+
+        if (!PChar || !b->online || b->zoning || PChar->isDead() || !PChar->loc.zone || PChar->PAI->IsEngaged() ||
+            timer::now() - b->travelWish->asked > patience)
+        {
+            b->travelWish.reset();
+            continue;
+        }
+
+        if (onHop(b))
+        {
+            later.push_back(b->charId);
+            continue;
+        }
+
+        any                     = true;
+        b->travelWish->answer   = travelTo(b, PChar, b->travelWish->goal);
+        b->travelWish->answered = timer::now();
+    }
+
+    g_travelLine.insert(g_travelLine.end(), later.begin(), later.end());
+}
+
+// Its hop is over before its end (told to do something else): down at the landing, for the walking map has no ground under it
+// and no way can be planned from there. Not when it was placed elsewhere meanwhile.
+void endHop(Bot* b)
+{
+    CCharEntity* PChar = charOf(b);
+    if (b->hopTo && PChar && PChar->loc.zone && b->moveZone == PChar->getZone() && distance(PChar->loc.p, b->movePos) <= 0.05f)
+    {
+        sendPosition(b, *b->hopTo, PChar->loc.p.rotation, false, 0.0f);
+    }
+
+    b->hopTo.reset();
+}
+
+// it does something else now
+void endTravel(Bot* b)
+{
+    endHop(b);
+    b->travelEnd.reset();
+    b->drops.clear();
+    b->travelBarrier.reset();
+    b->travelWish.reset();
+    b->travelWaits = false;
+}
+
+// planned again for a monster that moved: now, or in its turn
+void lookedAgain(Bot* b, CCharEntity* PChar)
+{
+    if (b->travelWish && !b->travelWish->answer)
+    {
+        return; // (it waits for its turn already)
+    }
+
+    if (g_travelLine.empty() && mayPlan())
+    {
+        travelTo(b, PChar, b->travelGoal);
+        return;
+    }
+
+    b->travelWish.reset();
+    waitForTravel(b, b->travelGoal);
+}
+
+// Monsters move, and one may walk up to where it waits for another: it goes to the next calm place then.
+void lookAround(Bot* b, CCharEntity* PChar)
+{
+    const auto now = timer::now();
+    if (!b->travelWaits || !b->path.empty() || now < b->travelLookAt || PChar->PAI->IsEngaged() ||
+        now - b->travelAskedAt > std::chrono::seconds(30))
+    {
+        return;
+    }
+
+    constexpr float room = travelpath::CalmMargin / 2.0f;
+    b->travelLookAt      = now + travel::LookInterval;
+    const travel::Watchers watchers(PChar, travel::LookAhead * 2.0f);
+    if (watchers.of(PChar->loc.p, room, false))
+    {
+        lookedAgain(b, PChar);
+    }
+}
+
+// Every LookInterval it looks at the next LookAhead yalms of its way, and plans again when a monster would notice it there
+// now. It walks on meanwhile, or stops when there is no way (the caller asks again and hears why).
+void lookAhead(Bot* b, CCharEntity* PChar)
+{
+    const auto now = timer::now();
+    if (now < b->travelLookAt || !onTravelPath(b) || onHop(b))
+    {
+        return;
+    }
+
+    b->travelLookAt = now + travel::LookInterval;
+    const travel::Watchers watchers(PChar, travel::LookAhead * 2.0f);
+    auto* const            map = travel::mapOf(PChar->loc.zone);
+    if (watchers.empty() || !map)
+    {
+        return;
+    }
+
+    travelpath::Tread tread(map->query, travelpath::groundAt(map->query, travel::toMesh(PChar->loc.p)));
+    position_t        from   = PChar->loc.p;
+    float             walked = 0.0f;
+    for (std::size_t i = b->pathIdx; i < b->path.size() && walked < travel::LookAhead; ++i)
+    {
+        const position_t& to     = b->path[i];
+        const float       length = distance(from, to);
+        const int         count  = std::max(1, static_cast<int>(std::ceil(length / 2.0f)));
+        for (int step = 1; step <= count && walked + length * static_cast<float>(step - 1) / static_cast<float>(count) < travel::LookAhead; ++step)
+        {
+            const float      f = static_cast<float>(step) / static_cast<float>(count);
+            const position_t line(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f, from.z + (to.z - from.z) * f, 0, 0);
+            const auto       at    = travel::fromMesh(tread.to(travel::toMesh(line)).at);
+            const float      slack = [&]
+            {
+                if (distance(at, b->travelGoal) < travelpath::GoalReach)
+                {
+                    return travelpath::GoalRoom;
+                }
+
+                return travel::LookSlack;
+            }();
+            if (watchers.of(at, -slack, walked + length * f < travel::LookNear))
+            {
+                lookedAgain(b, PChar);
+                return;
+            }
+        }
+
+        walked += length;
+        from = to;
+    }
 }
 
 // (2026-12-19, Discord Yurial, Hexblood: New tanks ran away from Trick Attack) players: count real players too. A new spot keeps clear of
@@ -1421,6 +1761,37 @@ void reserveFollowPosition(Bot* b, CCharEntity* character, CCharEntity* leader)
     b->path.clear(); // no reachable free spot: wait, never collapse onto the leader
 }
 
+// a travelling body stands at a ledge of its path (or where the walking map is cut), and its next point is the landing: that
+// drop, its landing on the walking map there, or nothing
+auto dropAt(Bot* b, CCharEntity* PChar, const position_t& at, const position_t& next) -> std::optional<travelpath::Drop<position_t>>
+{
+    auto* nav = PChar->loc.zone->navMesh();
+    if (!nav || !onTravelPath(b))
+    {
+        return std::nullopt;
+    }
+
+    for (const auto& drop : b->drops)
+    {
+        if (!travelpath::atDrop(at, next, drop))
+        {
+            continue;
+        }
+
+        const auto ground = nav->findClosestValidPoint(drop.landing);
+        if (!ground || botnav::horizontalDistanceSquared(*ground, drop.landing) > 0.15f * 0.15f || std::abs(ground->y - drop.landing.y) > 0.5f)
+        {
+            return std::nullopt;
+        }
+
+        auto made    = drop;
+        made.landing = *ground;
+        return made;
+    }
+
+    return std::nullopt;
+}
+
 void stepMovement(Bot* b, float dt)
 {
     CCharEntity* PChar = charOf(b);
@@ -1509,10 +1880,17 @@ void stepMovement(Bot* b, float dt)
     if (b->path.empty() || b->pathIdx >= b->path.size())
     {
         b->path.clear();
+        lookAround(b, PChar);
         return;
     }
 
     if (!endBotRest(b)) return; // no walking until the server confirms rest has ended
+
+    lookAhead(b, PChar); // (travel: a monster in its way since it set off)
+    if (b->path.empty())
+    {
+        return;
+    }
 
     // (2026-12-07, manual test: bots riding along fell behind your chocobo) a mounted character's speed is sent at half its
     // pace (CBattleEntity::UpdateSpeed: map.MOUNT_SPEED / 2, the client doubles it), so a riding bot walked at 0.8 of its run
@@ -1545,6 +1923,13 @@ void stepMovement(Bot* b, float dt)
     float       budget      = g_runYalmsPerSec * (paceUnits / 50.0f) * stepSeconds;
     position_t  pos         = PChar->loc.p;
     uint8       rot         = pos.rotation;
+    // (a travelling body walks on the ground and takes its ledges whether a player is in the area or not)
+    const bool grounded = enhanced || onTravelPath(b);
+    if (b->hopTo && !onHop(b))
+    {
+        b->hopTo.reset(); // (it was given another path)
+    }
+
     while (budget > 0 && b->pathIdx < b->path.size())
     {
         const position_t& next = b->path[b->pathIdx];
@@ -1555,6 +1940,55 @@ void stepMovement(Bot* b, float dt)
         {
             // (straight above or below, the direction is undefined: keep the facing it had)
             rot = rotationTowards(pos, next);
+        }
+
+        // a travelling body on a hop: over ground the walking map lacks (a steep bank), at its walking pace
+        if (b->hopTo)
+        {
+            const float step  = std::min({ d, budget, MaxSubStepYalms });
+            const auto  floor = [mesh = PChar->loc.zone->xiMesh()](const float x, const float y, const float z) -> std::optional<float>
+            {
+                const auto hit = mesh->query(x, y, z);
+                if (!hit)
+                {
+                    return std::nullopt;
+                }
+
+                return hit->y;
+            };
+            const auto to = *b->hopTo;
+            pos           = travelpath::hopStep(pos, to, step, floor);
+            budget -= std::max(step, 0.05f);
+            if (distance(pos, to, true) < 0.001f)
+            {
+                b->hopTo.reset();
+                ++b->pathIdx;
+            }
+
+            continue;
+        }
+
+        // at a ledge of a travelling body's path: one quick fall to the landing, as a player falls. The 1.5 yalm height limit
+        // of a walking step is passed for this step only; the landing must be on the walking map.
+        if (!b->drops.empty())
+        {
+            if (const auto drop = dropAt(b, PChar, pos, next))
+            {
+                if (drop->hop && distance(pos, drop->landing, true) > travelpath::HopStep)
+                {
+                    b->hopTo = drop->landing;
+                    continue;
+                }
+
+                if (!drop->hop)
+                {
+                    ShowInfoFmt("[bots] {} takes a jump link ({:.1f} yalms down) at {:.1f} {:.1f} {:.1f}", PChar->getName(), drop->landing.y - pos.y, pos.x, pos.y, pos.z);
+                }
+
+                pos = drop->landing;
+                ++b->pathIdx;
+                break; // (the fall is this update's move)
+            }
         }
 
         position_t wanted = pos;
@@ -1576,14 +2010,35 @@ void stepMovement(Bot* b, float dt)
         position_t checked = pos;
         auto* nav = PChar->loc.zone->navMesh();
         checked = wanted;
-        if (enhanced && (!nav || !botnav::groundStep(pos, wanted, checked, [nav](const position_t& from, const position_t& to, position_t& result)
-            { return nav->moveAlongSurface(from, to, result); })))
+        if (grounded && (!nav || !botnav::groundStep(pos, wanted, checked, [nav](const position_t& from, const position_t& to, position_t& result)
+                                                     {
+                                                         return nav->moveAlongSurface(from, to, result);
+                                                     })))
         {
+            // a travelling body's step along a wall or a steep bank: taken when it still comes closer to the corner
+            position_t slid{};
+            if (nav && onTravelPath(b) && nav->moveAlongSurface(pos, wanted, slid) && std::abs(slid.y - pos.y) <= 2.5f &&
+                distance(slid, next, true) <= d - step * 0.4f)
+            {
+                pos = slid;
+                budget -= step;
+                continue;
+            }
+
+            // a travelling body passes a corner within a yalm that the check cannot land on: the inset path puts corners on poly
+            // edges, where the projection can slide away, and the same plan would come back every time
+            position_t ground{};
+            const bool off = nav && offWalkingMap(nav, pos, ground);
+            if (nav && !off && onTravelPath(b) && d <= 1.0f && b->pathIdx + 1 < b->path.size())
+            {
+                ++b->pathIdx;
+                continue;
+            }
+
             // (2026-12-19) off the walking map (planPath allowed the start, canStepOnto), it walks straight back onto
             // the nearest ground first: the ground check slid every step to the map's edge and refused it, so a member
             // by a wall never moved again. The path's own first point may lie further in (the corridor keeps clear of walls).
-            position_t ground{};
-            if (!nav || b->pathIdx != 0 || !offWalkingMap(nav, pos, ground) || !canStepOnto(PChar->loc.zone, pos, ground))
+            if (!nav || b->pathIdx != 0 || !off || !travel::canStepOnto(PChar->loc.zone, pos, ground))
             {
                 b->path.clear();
                 b->followRepath = timer::now() + std::chrono::milliseconds(1000);
@@ -1659,15 +2114,16 @@ void stepWalkingBots()
     {
     for (auto& [id, b] : g_bots)
     {
-        if (b->online && !b->zoning && (!b->path.empty() || b->followId != 0))
+        if (b->online && !b->zoning && (!b->path.empty() || b->followId != 0 || b->travelWaits))
         {
             stepMovement(b.get(), dt);
         }
     }    }
 
+    serveTravel();
 }
 
-void upsertSessionRow(Bot* b, CZone* PZone)
+void upsertSessionRow(Bot* b, CZone* PZone, CCharEntity* PChar)
 {
     // Never delete-then-insert here. accounts_parties has a foreign key on accounts_sessions(charid) with
     // ON DELETE CASCADE, so deleting the session row on every zone change also deleted the bot's party row:
@@ -1680,10 +2136,123 @@ void upsertSessionRow(Bot* b, CZone* PZone)
     uint8        key[20]{};
     const uint32 ip   = PZone ? PZone->GetIP() : 0;
     const uint16 port = PZone ? PZone->GetPort() : 0;
-    db::preparedStmt("INSERT INTO accounts_sessions(accid,charid,session_key,server_addr,server_port,client_addr,version_mismatch) "
-                     "VALUES(?,?,?,?,?,?,?) "
-                     "ON DUPLICATE KEY UPDATE server_addr = VALUES(server_addr), server_port = VALUES(server_port), version_mismatch = 0",
-                     b->accId, b->charId, key, ip, port, 0, 0);
+
+    // LoadChar registers equipped pearls before a fresh login has a session
+    // row to update. Publish only accepted memberships, in their actual slots.
+    auto* first  = PChar->PLinkshell1 ? PChar->getLinkshell(SLOT_LINK1) : nullptr;
+    auto* second = PChar->PLinkshell2 ? PChar->getLinkshell(SLOT_LINK2) : nullptr;
+    db::preparedStmt("INSERT INTO accounts_sessions(accid,charid,session_key,server_addr,server_port,client_addr,version_mismatch,"
+                     "linkshellid1,linkshellrank1,linkshellid2,linkshellrank2) "
+                     "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
+                     "ON DUPLICATE KEY UPDATE server_addr = VALUES(server_addr), server_port = VALUES(server_port), version_mismatch = 0, "
+                     "linkshellid1 = VALUES(linkshellid1), linkshellrank1 = VALUES(linkshellrank1), "
+                     "linkshellid2 = VALUES(linkshellid2), linkshellrank2 = VALUES(linkshellrank2)",
+                     b->accId, b->charId, key, ip, port, 0, 0,
+                     first ? PChar->PLinkshell1->getID() : 0u, first ? first->GetLSType() : 0,
+                     second ? PChar->PLinkshell2->getID() : 0u, second ? second->GetLSType() : 0);
+}
+
+// the crystal that is the Home Point of a bot of this nation that set none (homepoint.lua)
+auto nationHome(const xi::Nation nation) -> std::optional<std::pair<xi::ZoneId, position_t>>
+{
+    switch (nation)
+    {
+        case xi::Nation::Sandoria:
+            return std::pair{ xi::ZoneId::PortSanDoria, position_t{ -66.077f, -4, -104.948f, 0, 192 } };
+        case xi::Nation::Bastok:
+            return std::pair{ xi::ZoneId::BastokMines, position_t{ 39, 0, -43, 0, 0 } };
+        case xi::Nation::Windurst:
+            return std::pair{ xi::ZoneId::WindurstWoods, position_t{ 9, -2, 0, 0, 0 } };
+        default:
+            return std::nullopt;
+    }
+}
+
+void setHome(CCharEntity* PChar, const xi::ZoneId zone, const position_t& pos)
+{
+    const auto result = db::preparedStmt("UPDATE chars SET home_zone = ?, home_rot = ?, home_x = ?, home_y = ?, home_z = ? WHERE charid = ?",
+                                         zone,
+                                         pos.rotation,
+                                         pos.x,
+                                         pos.y,
+                                         pos.z,
+                                         PChar->id);
+    if (!result || result->rowsAffected() != 1)
+    {
+        ShowWarningFmt("[bots] Could not update the Home Point of {}", PChar->getName());
+        return;
+    }
+
+    PChar->profile.home_point.destination = zone;
+    PChar->profile.home_point.p           = pos;
+}
+
+// A new bot starts beside its caller. With the opening cutscene disabled,
+// charCreate binds that spot as its Home Point, even inside a Spire. None
+// of these four lobbies has a Home Point. Use a crystal in the nation's city
+// for affected bots, including old recruits.
+// One that never set a Home Point gets the same: after a fall it would be sent to area 0, which leads nowhere.
+void repairHomePoint(CCharEntity* PChar)
+{
+    if (!PChar)
+    {
+        return;
+    }
+
+    switch (PChar->profile.home_point.destination)
+    {
+        case xi::ZoneId::Unknown:
+        case xi::ZoneId::SpireOfHolla:
+        case xi::ZoneId::SpireOfDem:
+        case xi::ZoneId::SpireOfMea:
+        case xi::ZoneId::SpireOfVahzl:
+            break;
+        default:
+            return;
+    }
+
+    if (const auto home = nationHome(PChar->profile.nation))
+    {
+        setHome(PChar, home->first, home->second);
+    }
+}
+
+// The areas of an expansion that is switched off sleep until a player enters (zoneutils::LoadZoneList). A bot that logged out in
+// one, or was sent to area 0 by a Home Point it never set, comes back at its Home Point; when that sleeps too, at its
+// nation's.
+void leaveSleepingArea(CCharEntity* PChar)
+{
+    auto& loc = PChar->loc;
+    if (loc.destination != xi::ZoneId::Unknown && zoneutils::GetZone(loc.destination) != nullptr)
+    {
+        return;
+    }
+
+    const auto& home = PChar->profile.home_point;
+    if (home.destination != xi::ZoneId::Unknown && zoneutils::GetZone(home.destination) != nullptr)
+    {
+        loc.destination = home.destination;
+        loc.p           = home.p;
+    }
+    else if (const auto start = nationHome(PChar->profile.nation))
+    {
+        loc.destination = start->first;
+        loc.p           = start->second;
+    }
+    else
+    {
+        return;
+    }
+
+    loc.boundary        = 0;
+    PChar->m_moghouseID = 0;
+    db::preparedStmt("UPDATE chars SET pos_zone = ?, pos_rot = ?, pos_x = ?, pos_y = ?, pos_z = ?, moghouse = 0, boundary = 0 WHERE charid = ?",
+                     loc.destination,
+                     loc.p.rotation,
+                     loc.p.x,
+                     loc.p.y,
+                     loc.p.z,
+                     PChar->id);
 }
 
 // Log in / zone in: the same packets the test framework (and a real client) send.
@@ -1714,6 +2283,12 @@ auto zoneIn(Bot* b) -> bool
 
     CCharEntity* PChar = s->PChar.get();
     PChar->PSession    = s;
+    if (!b->zoning) // a log in, not a change of area
+    {
+        repairHomePoint(PChar);
+        leaveSleepingArea(PChar);
+    }
+
     if (zoneutils::GetZone(PChar->loc.destination) == nullptr)
     {
         ShowWarningFmt("[bots] {}: zone {} is not loaded on this map server", PChar->getName(), PChar->loc.destination);
@@ -1721,7 +2296,7 @@ auto zoneIn(Bot* b) -> bool
         return false;
     }
 
-    upsertSessionRow(b, zoneutils::GetZone(PChar->loc.destination));
+    upsertSessionRow(b, zoneutils::GetZone(PChar->loc.destination), PChar);
 
     GP_CLI_COMMAND_LOGIN login{};
     login.UniqueNo = b->charId;
@@ -1739,6 +2314,7 @@ auto zoneIn(Bot* b) -> bool
     b->zoning   = false;
     b->lastStep = timer::now();
     b->path.clear();
+    endTravel(b);
     drainPackets(b);
 
     // (2026-12-15, Discord jamiehavok and Jaymz: "my squadmates all have ?s by their name") a bot character is new, so it
@@ -2855,6 +3431,7 @@ class BotsModule : public CPPModule
                                }
 
                                callLua("onLogin", charOf(b), sol::lua_nil);
+                               repairHomePoint(charOf(b)); // (a new one set it as it logged in)
                                return { true, "logged in" };
                            });
 
@@ -3052,6 +3629,30 @@ class BotsModule : public CPPModule
                            });
 
         // cheap checks for the brains (called every second per bot)
+        // Elapsed seconds, including blocked time. Lua os.clock measures CPU time on Linux.
+        ::lua.set_function("BotElapsedSeconds", []() -> double
+                           {
+                               return std::chrono::duration<double>(timer::now().time_since_epoch()).count();
+                           });
+
+        ::lua.set_function("BotProgressSequence", []() -> uint32
+                           {
+                               return map_progress::read().sequence;
+                           });
+
+        // The periodic inventory pass runs inside the global Lua tick, across all zones.
+        ::lua.set_function("BotInventoryProgress", [](bool active)
+                           {
+                               if (active)
+                               {
+                                   map_progress::mark(map_progress::Step::BotInventory);
+                               }
+                               else
+                               {
+                                   map_progress::mark(map_progress::Step::BotLua);
+                               }
+                           });
+
         ::lua.set_function("BotIsOnline", [](uint32 charId) -> bool
                            {
                                Bot* b = botOf(charId);
@@ -3083,6 +3684,7 @@ class BotsModule : public CPPModule
                                if (on)
                                {
                                    b->path.clear();
+                                   endTravel(b);
                                    b->followId = 0;
                                    b->followReserved = false;
                                    b->followSlot = -1;
@@ -3147,9 +3749,65 @@ class BotsModule : public CPPModule
 
                                b->followSlot = -1;
                                b->combatReserved = false;
+                               endTravel(b);
                                b->path     = planPath(PChar, position_t(x, y, z, 0, 0));
                                b->pathIdx  = 0;
                                return !b->path.empty(); // (false: no way there, or it already stands there)
+                           });
+
+        // travel: walks to any place in its area a player could walk to, under Sneak and Invisible.
+        // -> state, yalms to walk, monster (name):
+        //   'moving'   on its way
+        //   'there'    it stands there
+        //   'short'    no way there: on its way to the nearest place it can walk to (BotIsMoving false: it stands there)
+        //   'blocked'  no way past that monster: on its way to a calm place before it (BotIsMoving false: it waits there)
+        //   'none'     it, or the goal, is not on the walking map, or it is not in the world
+        //   'busy'     others are planned first: it waits in line, nothing changed; ask again next turn, the answer is kept
+        ::lua.set_function("BotTravelTo", [](uint32 charId, float x, float y, float z) -> std::tuple<std::string, float, std::string>
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!PChar || !b->online || PChar->isDead() || !PChar->loc.zone)
+                               {
+                                   return { "none", 0.0f, "" };
+                               }
+
+                               const auto plan = askTravel(b, PChar, position_t(x, y, z, 0, 0));
+                               return { plan.state, plan.length, plan.monster };
+                           });
+
+        // -> does the ground there lead on to the rest of its area (false: a boat, a balcony, behind a counter)? true when not known
+        ::lua.set_function("BotGroundLeadsOn", [](uint16 zoneId, float x, float y, float z) -> bool
+                           {
+                               CZone*      PZone = zoneutils::GetZone(static_cast<xi::ZoneId>(zoneId));
+                               auto* const map   = travel::mapOf(PZone);
+                               if (!map)
+                               {
+                                   return true;
+                               }
+
+                               const auto ref = travel::groundNear(*map, position_t(x, y, z, 0, 0)).first;
+                               if (!ref)
+                               {
+                                   return true;
+                               }
+
+                               const bool walls = dynamic_cast<const NullXiMesh*>(PZone->xiMesh()) == nullptr;
+                               return travelpath::leadsOn(*map->mesh, *map->ways, ref, travel::LeadsOnRoom, [&](const travelpath::Crossing& crossing)
+                                                          {
+                                                              return travel::mayCross(PZone, walls, crossing);
+                                                          });
+                           });
+
+        // -> plans made, their milliseconds (sum, longest), and how often one had to wait its turn, since the last call
+        ::lua.set_function("BotTravelStats", []() -> std::tuple<uint32, float, float, uint32>
+                           {
+                               const auto load     = g_travelLoad;
+                               g_travelLoad.plans  = 0;
+                               g_travelLoad.waited = 0;
+                               g_travelLoad.total  = 0.0f;
+                               g_travelLoad.most   = 0.0f;
+                               return { load.plans, load.total, load.most, load.waited };
                            });
 
         // exactGap: this very point with this room to others, or false (reserveCombatDestination)
@@ -3162,6 +3820,8 @@ class BotsModule : public CPPModule
                                {
                                    return false;
                                }
+
+                               endTravel(b);
                                return reserveCombatDestination(b, PChar, position_t(x, y, z, 0, 0), besidePlayers.value_or(false),
                                                                exactGap ? std::optional<float>(*exactGap) : std::nullopt);
                            });
@@ -3193,6 +3853,7 @@ class BotsModule : public CPPModule
                                b->followRepath = {};
                                b->combatReserved = false;
                                b->path.clear();
+                               endTravel(b);
                                return true;
                            });
 
@@ -3209,6 +3870,7 @@ class BotsModule : public CPPModule
                                    b->followSlot = -1;
                                    b->combatReserved = false;
                                    b->path.clear();
+                                   endTravel(b);
                                }
                            });
 
@@ -3296,6 +3958,21 @@ class BotsModule : public CPPModule
 
         ::lua.set_function("BotWeaponSkill", [](uint32 charId, uint32 wsId, const sol::object& target) -> bool
                            { return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::Weaponskill, targetOf(target), wsId); });
+
+        // A controller can still be locked after login or casting even when
+        // the character looks idle. Packet acceptance does not check this.
+        ::lua.set_function("BotCanAct", [](uint32 charId) -> bool
+                           {
+                               Bot*         b     = botOf(charId);
+                               CCharEntity* PChar = charOf(b);
+                               if (!b || !b->online || b->zoning || !PChar || !PChar->PAI || !PChar->PAI->CanChangeState())
+                               {
+                                   return false;
+                               }
+
+                               auto* controller = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+                               return controller && controller->canAct();
+                           });
 
         // (2026-12-12) does this ability only go on an enemy (BotAbility then needs the bot to fight one)?
         ::lua.set_function("BotAbilityNeedsEnemy", [](uint32 abilityId) -> bool
@@ -4107,6 +4784,54 @@ class BotsModule : public CPPModule
                                PChar->SetLocalVar("BotNoConquest", 1);
 
                                return action(charId, GP_CLI_COMMAND_ACTION_ACTIONID::HomepointMenu, nullptr, 0);
+                           });
+
+        // its Home Point, where a warp takes it, and its nation
+        ::lua.set_function("BotHome", [](uint32 charId) -> std::tuple<uint16, float, float, float, uint8>
+                           {
+                               if (const CCharEntity* PChar = charOf(botOf(charId)))
+                               {
+                                   const auto& home = PChar->profile.home_point;
+                                   return { static_cast<uint16>(home.destination), home.p.x, home.p.y, home.p.z, static_cast<uint8>(PChar->profile.nation) };
+                               }
+
+                               const auto rset = db::preparedStmt("SELECT home_zone, home_x, home_y, home_z, nation FROM chars WHERE charid = ? LIMIT 1", charId);
+                               if (!rset || !rset->next())
+                               {
+                                   return { 0, 0.0f, 0.0f, 0.0f, 0 };
+                               }
+
+                               return { rset->get<uint16>("home_zone"), rset->get<float>("home_x"), rset->get<float>("home_y"), rset->get<float>("home_z"), rset->get<uint8>("nation") };
+                           });
+
+        // (no such nation: San d'Oria's)
+        ::lua.set_function("BotNationHome", [](uint8 nation) -> std::tuple<uint16, float, float, float>
+                           {
+                               const auto [zone, pos] = nationHome(static_cast<xi::Nation>(nation)).value_or(*nationHome(xi::Nation::Sandoria));
+                               return { static_cast<uint16>(zone), pos.x, pos.y, pos.z };
+                           });
+
+        ::lua.set_function("BotSetHome", [](uint32 charId, uint16 zone, float x, float y, float z) -> bool
+                           {
+                               CCharEntity* PChar = charOf(botOf(charId));
+                               if (!PChar)
+                               {
+                                   return false;
+                               }
+
+                               setHome(PChar, static_cast<xi::ZoneId>(zone), position_t{ x, y, z, 0, 0 });
+                               return true;
+                           });
+
+        ::lua.set_function("BotSavedPlace", [](uint32 charId) -> std::tuple<uint16, float, float, float>
+                           {
+                               const auto rset = db::preparedStmt("SELECT pos_zone, pos_x, pos_y, pos_z FROM chars WHERE charid = ? LIMIT 1", charId);
+                               if (!rset || !rset->next())
+                               {
+                                   return { 0, 0.0f, 0.0f, 0.0f };
+                               }
+
+                               return { rset->get<uint16>("pos_zone"), rset->get<float>("pos_x"), rset->get<float>("pos_y"), rset->get<float>("pos_z") };
                            });
 
         // (2026-11-28, Discord "Telling a Squad member to raise is not working") dead with a Raise or Reraise offered: accept it,
@@ -4929,6 +5654,10 @@ class BotsModule : public CPPModule
                                return PChar->PParty->GetSyncTarget()->getName();
                            });
 
+        // the bot the Lua side works on now (0 = none), so the watchdog's last line names it if that work never ends
+        ::lua.set_function("BotWorkingOn", [](uint32 charId)
+                           { map_progress::about(charId); });
+
         // how fast the bots run at normal speed (yalms per second), set from bots.lua
         ::lua.set_function("BotSetRunSpeed", [](float yalmsPerSec) -> float
                            {
@@ -5160,6 +5889,64 @@ class BotsModule : public CPPModule
             return true;
         }
 
+        // (2026-12-20, the owner's decision) the game's own Remove (the party menu, /pcmd kick) of a bot from a real player's
+        // party is the player dismissing it. The stock handler kicks it here, then Lua is told at once (xi.bots.onPartyKick:
+        // bots_party_keep.lua), before anything (a bot's own turn, the alliance's pass) can put it back. Also one changing
+        // areas or offline, in his party only in the database (the stock handler's other branch). A Remove that took nobody
+        // out tells nothing.
+        if (packet.getType() == 0x071)
+        {
+            const auto* strike = packet.as<GP_CLI_COMMAND_GROUP_STRIKE>();
+            if (static_cast<GP_CLI_COMMAND_GROUP_STRIKE_KIND>(strike->Kind) != GP_CLI_COMMAND_GROUP_STRIKE_KIND::Party || !PChar->PParty)
+            {
+                return false;
+            }
+
+            const auto name    = asStringFromUntrustedSource(strike->sName, sizeof(strike->sName));
+            auto*      PVictim = dynamic_cast<CCharEntity*>(PChar->PParty->GetMemberByName(name));
+            const auto botId   = [&]() -> uint32
+            {
+                if (PVictim != nullptr)
+                {
+                    return PVictim->id;
+                }
+
+                return charutils::getCharIdFromName(name);
+            }();
+
+            // its party row, as the stock handler reads it for a member that is not loaded here
+            const auto hasRow = [&]() -> bool
+            {
+                const auto rset = db::preparedStmt("SELECT charid FROM accounts_parties WHERE partyid = ? AND charid = ? LIMIT 1", PChar->id, botId);
+                return rset && rset->next();
+            };
+
+            if (botId == 0 || botId == PChar->id || botOf(botId) == nullptr || (PVictim == nullptr && !hasRow()))
+            {
+                return false;
+            }
+
+            strike->process(session, PChar);
+
+            CCharEntity* PBot = charOf(botOf(botId));
+            const bool   left = [&]() -> bool
+            {
+                if (PBot != nullptr && PBot->PParty != nullptr)
+                {
+                    return PBot->PParty != PChar->PParty;
+                }
+
+                return PBot != nullptr || !hasRow();
+            }();
+
+            if (left)
+            {
+                callLua("onPartyKick", PChar, sol::make_object(::lua, botId));
+            }
+
+            return true;
+        }
+
         // (2026-11-21) a real player offers a bot a trade: the stock handler sends the request as usual and the bot
         // "accepts" it shortly after (OnZoneTick); when the player presses OK, the bot presses OK too
         if (packet.getType() == 0x032)
@@ -5343,6 +6130,8 @@ class BotsModule : public CPPModule
         // all bots, every 200 ms, after a zone has finished its own tick
         const auto now = timer::now();
 
+        // This callback can run on any zone tick. Its global work has no single zone.
+        map_progress::mark(map_progress::Step::BotGifts);
         // (2026-11-21) gift trades (see g_gifts)
         for (auto it = g_gifts.begin(); it != g_gifts.end();)
         {
@@ -5418,7 +6207,14 @@ class BotsModule : public CPPModule
         {
             if (Scheduler* scheduler = findScheduler())
             {
-                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(MoveInterval, []() { stepWalkingBots(); }));
+                g_moveTimer = new Scheduler::Token(scheduler->intervalOnMainThread(
+                    MoveInterval,
+                    []()
+                    {
+                        map_progress::mark(map_progress::Step::BotWalking);
+                        stepWalkingBots();
+                        map_progress::mark(map_progress::Step::ScheduledDone);
+                    }));
             }
         }
 
@@ -5427,6 +6223,7 @@ class BotsModule : public CPPModule
             return;
         }
 
+        map_progress::mark(map_progress::Step::BotSessions);
         g_lastGlobalTick = now;
 
         if (findScheduler() != nullptr)
@@ -5449,12 +6246,15 @@ class BotsModule : public CPPModule
                 continue;
             }
 
+            map_progress::about(id);
             tickBot(b.get());
         }
+        map_progress::about(0);
 
         // (2026-11-21, delukard) bot players in a party with a real player pass every drop at once, so your loot comes
         // to you without waiting out the lot timer. The launcher's "Bots pass all loot" (bots_config.lua pass_loot, on by
         // default; bots_life.lua sets BOTS_PASS_LOOT).
+        map_progress::mark(map_progress::Step::BotLoot);
         if (!nobody && ::lua["BOTS_PASS_LOOT"].get_or(true))
         {
             for (auto& [id, b] : g_bots)
@@ -5497,6 +6297,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastLuaTick >= std::chrono::seconds(1) && findScheduler() != nullptr)
         {
             g_lastLuaTick = now;
+            map_progress::mark(map_progress::Step::BotLua);
             callLuaPlain("onTick");
         }
 
@@ -5504,6 +6305,7 @@ class BotsModule : public CPPModule
         if (!nobody && now - g_lastFriendSweep >= std::chrono::seconds(10))
         {
             g_lastFriendSweep = now;
+            map_progress::mark(map_progress::Step::BotFriends);
             sweepFriendRequests();
         }
     }

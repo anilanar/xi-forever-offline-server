@@ -76,8 +76,9 @@ local SEEK_GIVE_UP  = 30 * 60  -- ... after this it stops looking, until the nex
 local RAISE_WAIT    = 180
 local BACK_RUN      = { 30, 60 }
 local RAISE_AGAIN   = 30     -- seconds before a healer tries again a Raise that was not taken
-local TANK_JOBS     = { PLD = 1, NIN = 1, WAR = 2 } -- who tanks (lower first)
-local HEAL_JOBS     = { WHM = 1, RDM = 2 }          -- who heals
+-- (2026-12-27, the owner) the optional jobs: a Rune Fencer tanks in the first rank, a Scholar heals in the rank of a Red Mage
+local TANK_JOBS     = { PLD = 1, NIN = 1, RUN = 1, WAR = 2 } -- who tanks (lower first)
+local HEAL_JOBS     = { WHM = 1, RDM = 2, SCH = 2 } -- who heals
 
 -- where to hunt, by level and nation (0 San d'Oria, 1 Bastok, 2 Windurst)
 local AREAS = {
@@ -173,8 +174,8 @@ local ZONE_FULL_BIG, ZONE_FULL_SMALL = 10, 4
 local HOME_NATION = { [230] = 0, [231] = 0, [232] = 0, [100] = 0, [101] = 0, [102] = 0, [234] = 1, [235] = 1, [236] = 1, [106] = 1, [107] = 1, [108] = 1,
                       [238] = 2, [239] = 2, [240] = 2, [241] = 2, [115] = 2, [116] = 2, [117] = 2 }
 
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
-local HEALERS = { WHM = true, RDM = true }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local HEALERS = { WHM = true, RDM = true, SCH = true }
 local NUKERS = { BLM = true, RDM = true }
 -- the job's starting weapon (xi.player.charCreate gives it but does not equip it)
 local START_WEAPON = { WAR = 'ONION_SWORD', WHM = 'ONION_ROD', BLM = 'ONION_STAFF', RDM = 'ONION_DAGGER', THF = 'ONION_KNIFE' }

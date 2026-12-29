@@ -35,6 +35,22 @@ describe('Module: squad artifact hands', function()
         return player
     end
 
+    for _, both in ipairs({ false, true }) do
+        it('starts Vermillion for an unaccompanied Red Mage with both prerequisites = ' .. tostring(both), function()
+            local player = xi.test.world:spawnPlayer({ zone = xi.zone.UPPER_JEUNO, job = xi.job.RDM, level = 55 })
+            assert(player:getPartySize() == 1 and #player:getPartyWithTrusts() == 1)
+            player:addQuest(xi.questLog.SANDORIA, sandy.ENVELOPED_IN_DARKNESS)
+            if both then
+                player:addQuest(xi.questLog.SANDORIA, sandy.CHASING_QUOTAS)
+            end
+
+            xi.quest.setVar(player, xi.questLog.JEUNO, jeuno.BORGHERTZS_DRAGON_HANDS, 'Option', xi.job.DRG)
+            player.entities:gotoAndTrigger('Guslam', { eventId = 155 })
+            player.assert:hasQuest(xi.questLog.JEUNO, jeuno.BORGHERTZS_VERMILLION_HANDS)
+            player.assert.no:hasQuest(xi.questLog.JEUNO, jeuno.BORGHERTZS_DRAGON_HANDS)
+        end)
+    end
+
     it('starts only the eligible main job when both jobs qualify', function()
         local player = redMageWithDragoon()
         player:addQuest(xi.questLog.SANDORIA, sandy.ENVELOPED_IN_DARKNESS)

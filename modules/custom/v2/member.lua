@@ -44,7 +44,8 @@ M.PERKS =
     spells        = true, -- all by level, or one scroll teaches the squad
     maxSkills     = true, -- skills at their maximum (laid over its own, never written)
     keepLevel     = true, -- a fall costs exp, never a level
-    callBack      = true, -- back after a fall when you call it
+    -- (2026-12-20, the owner) "callBack" (back after a fall when you call it) is retired: a call releases every fallen member
+    -- now (call_timer.lua T.releaseOnCall). A saved callBack in perks_config.lua or a GM's [V2]Perk_callBack is never read
     fastRest      = true, -- rests fast
     noShare       = true, -- takes no share of gil and drops
     ownerMerits   = true, -- yours replace its own (3.4)
@@ -317,6 +318,16 @@ M.visitorController = function(bot)
     end
 
     return true, nil
+end
+
+-- is this the one the camp sends out to pull? camp.pullerBot: a character's id, camp.puller: the card id of a Classic
+-- squad mate. A camp that names nobody: yes, whoever has the monster on it
+M.isCampPuller = function(camp, entity)
+    if camp.pullerBot then
+        return camp.pullerBot == entity:getID()
+    end
+
+    return (camp.puller or 0) == 0 or entity:getLocalVar('SQUAD_ID') == camp.puller
 end
 
 M.settingsId = function(entity, leader)

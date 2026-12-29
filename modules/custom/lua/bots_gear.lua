@@ -12,7 +12,7 @@
 local GR = {}
 
 local DATA_PATH   = 'modules/custom/lua/bots_gear_data'
-local JOBS        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOBS        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local SLOT_ORDER  = { 0, 1, 5, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }
 local PAIR        = { [12] = 11, [14] = 13 } -- the second earring / ring: a different piece than the first
 local SPEND_SHARE = 0.45      -- of its gil, at most, on one shopping trip
@@ -25,6 +25,7 @@ local data -- false when the file is missing
 
 local function gearData()
     if data == nil then
+        pcall(require, 'modules/custom/lua/bots_gear_more') -- (2026-12-27) the optional jobs' lists and scores, laid over the tables
         local ok, d = pcall(require, DATA_PATH)
         data = (ok and type(d) == 'table') and d or false
         if not data then
@@ -43,40 +44,10 @@ local function note(text)
     print('[bots] ' .. text)
 end
 
--- (2026-12-12, Anil: "dagger sucks for thf for a veeery long time" - "either sword or h2h") a Thief's main hand also
--- takes the one-handed swords a Thief can wear, up to Lv29: the era's levelling swords (Xiphos, Sapara, Scimitar, Tuck,
--- Gladius ...). Rows as in bots_gear_data.lua ({ id, level, score, price, two-handed }), score 1440 x damage / delay
--- like the generator's for daggers; levels, prices and stats from the server's item tables and the other jobs' lists.
-local THF_SWORDS = {
-    { 16535, 1, 37.4, 200, 0 }, { 16600, 1, 38.4, 500, 0 }, { 16623, 1, 44.8, 4000, 0 }, { 16610, 1, 49.2, 10000, 0 },
-    { 16530, 7, 50.5, 2900, 0 }, { 16624, 7, 58.4, 5000, 0 }, { 16551, 7, 54.9, 600, 0 }, { 16801, 7, 62.6, 3000, 0 },
-    { 16544, 10, 63.2, 2500, 0 }, { 16531, 13, 75.8, 2000, 0 }, { 16552, 13, 79.3, 5000, 0 }, { 16625, 13, 87.7, 10000, 0 },
-    { 16632, 13, 78.5, 6200, 0 }, { 16802, 13, 84.3, 10500, 0 }, { 17678, 15, 71.8, 1800, 0 }, { 16626, 18, 96.0, 4000, 0 },
-    { 16621, 18, 105.7, 11000, 0 }, { 16629, 19, 88.8, 10000, 0 }, { 16631, 22, 94.7, 2300, 0 }, { 16513, 23, 95.6, 7000, 0 },
-    { 16617, 23, 104.7, 17000, 0 }, { 16532, 27, 107.4, 5000, 0 }, { 16608, 27, 116.8, 9000, 0 },
-}
-local thfMain -- (the Thief's daggers and those swords, built once)
-
 local function listFor(bot, slot)
     local d = gearData()
     local job = JOBS[bot:getMainJob()]
-    local list = d and job and d[job] and d[job][slot] or nil
-    if list and job == 'THF' and slot == 0 then
-        if not thfMain then
-            thfMain = {}
-            for _, e in ipairs(list) do
-                thfMain[#thfMain + 1] = e
-            end
-
-            for _, e in ipairs(THF_SWORDS) do
-                thfMain[#thfMain + 1] = e
-            end
-        end
-
-        return thfMain
-    end
-
-    return list
+    return d and job and d[job] and d[job][slot] or nil
 end
 
 local function entryOf(list, id)
@@ -493,7 +464,7 @@ local STYLES = {
 }
 local STYLE_ORDER = { 'bow', 'crossbow', 'gun', 'boomerang', 'chakram', 'thrown' } -- ([Bot]Pull is an index in here)
 local PULL_JOBS = { WAR = true, THF = true, PLD = true, DRK = true, RNG = true, SAM = true, NIN = true, COR = true }
-local MAGES = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, BRD = true }
+local MAGES = { WHM = true, BLM = true, RDM = true, SMN = true, BLU = true, BRD = true, SCH = true, GEO = true }
 
 local PULL_ITEM = {} -- never sold (bots_craft.lua and the shop above look here)
 for _, s in pairs(STYLES) do
@@ -743,6 +714,24 @@ function GR.offRod(bot)
             bot:unequipItem(SLOT_RANGED)
         end
     end)
+    GR.wearBell(bot)
+end
+
+-- (2026-12-27, optional jobs) a Geomancer's handbell sits in the ranged slot, which the gear lists never fill (pull
+-- gear and the rod live there). A Geomancer bot wears the Matre Bell that came with its job (bots_jobs.lua
+-- J.unlockGift) whenever that slot is empty; without a bell its auras work at half skill. Only a Geomancer.
+local MATRE_BELL = 21460
+function GR.wearBell(bot)
+    local ok, done = pcall(function()
+        if bot:getMainJob() ~= 21 or bot:getEquipID(SLOT_RANGED) ~= 0 or not bot:hasItem(MATRE_BELL) then
+            return false
+        end
+
+        bot:equipItem(MATRE_BELL, 0, SLOT_RANGED)
+        return bot:getEquipID(SLOT_RANGED) == MATRE_BELL
+    end)
+
+    return ok and done == true
 end
 
 -- (2026-12-05, the evening's database: synced to 13, a level 19 Thief wore 2 pieces and a level 20 Warrior had no
@@ -820,6 +809,7 @@ function GR.fillEmpty(bot)
     -- server's item tables: { level, slot mask, ... }) says where a piece goes: only those slots are tried. A piece the
     -- index does not know is tried as before.
     if GR.slotIndex == nil then
+        pcall(require, 'modules/custom/lua/bots_gear_more') -- (2026-12-27) the optional jobs' lists and scores, laid over the tables
         local okX, idx = pcall(require, 'modules/custom/lua/bots_gear_index')
         GR.slotIndex = (okX and type(idx) == 'table') and idx or false
     end

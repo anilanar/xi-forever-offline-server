@@ -4,7 +4,7 @@
 -----------------------------------
 local source = arg[1] or 'modules/custom/lua/crowds_field.lua'
 local checks, failures = 0, 0
-local zoneId = 100
+local zoneId = 147 -- Beadeaux
 local time, timer, zone, field, party, members, primary, alternate, owner, visitor
 local function check(value, message)
     checks = checks + 1
@@ -74,6 +74,9 @@ local function entity(id, x)
 
     function e:clearEnmityForEntity(target)
         self.cleared = target
+        if self.target == target then
+            self.target = nil
+        end
     end
 
     e.printToPlayer = noop
@@ -114,6 +117,16 @@ local function reset()
         e.setSpawn, e.setMobMod, e.setRoamFlags, e.spawn, e.setAllegiance = noop, noop, noop, noop, noop
         e.setBaseSpeed, e.setMagicCastingEnabled, e.setMobAbilityEnabled = noop, noop, noop
         e.addMod, e.updateHealth, e.setHP, e.setAnimation, e.addListener = noop, noop, noop, noop, noop
+        function e:addListener(event, _, cb)
+            if event == 'DEATH' then
+                self.die = cb
+            end
+        end
+
+        function e:getTP()
+            return 0
+        end
+
         function e:getMaxHP()
             return 100
         end
@@ -131,7 +144,9 @@ local function reset()
         end
 
         function e:timer(ms, callback)
-            if self == members[1] and ms ~= 2500 then
+            if ms == 2500 then
+                self.join = callback
+            elseif self == members[1] or (party and self.id == party.leader.id) then
                 timer = callback
             end
         end
@@ -276,6 +291,58 @@ tick()
 time = time + 61
 tick()
 check(party.over and field.parties[zoneId].nextAt > time, 'unreachable camp uses the same fallback')
+
+-- Run the normal pull through first hate and the delayed melee assist.
+local function pull()
+    reset()
+    tick()
+    tick(true)
+    tick(true)
+    assert(party.state == 'fight' and members[1].target == primary)
+end
+
+local function afterAssist()
+    tick()
+    for _, m in ipairs(members) do
+        if m.alive and m.join then
+            m.join()
+            m.join = nil
+        end
+    end
+
+    tick()
+end
+
+pull()
+afterAssist()
+check(members[5].target == primary and members[6].target == primary, 'both melee assist the tank')
+check(not members[2].target, 'the healer does not enter melee')
+local tags = members[5].tags
+tick()
+check(members[5].tags == tags, 'a fighting member does not get repeat hate')
+members[5].target = nil
+afterAssist()
+check(members[5].target == primary, 'a lost attack is retried during the fight')
+
+pull()
+members[1].alive = false
+members[1].die()
+afterAssist()
+check(not party.over and members[5].target == primary and members[6].target == primary, 'the new leader still sends the other melee in')
+
+pull()
+primary.claim = owner.id
+afterAssist()
+check(not members[5].target and not members[6].target, 'no delayed attack after a player claims the target')
+check(members[1].cleared == primary and primary.cleared ~= owner, 'only field party enmity is removed')
+check(party.state ~= 'fight' and party.kills == 0 and not party.targetId, 'yielding a claim does not award a kill')
+
+pull()
+afterAssist()
+primary.claim = visitor.id
+tick()
+check(not members[5].target and not members[6].target and members[1].cleared == primary, 'a later player claim ends active melee')
+check(primary.claim == visitor.id and primary.cleared ~= visitor, 'the player keeps the claim')
 
 print(string.format('Field parties: %d checks, %d failures', checks, failures))
 assert(failures == 0, 'field party regression')

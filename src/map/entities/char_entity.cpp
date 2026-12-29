@@ -227,7 +227,7 @@ CCharEntity::CCharEntity()
     retriggerLatents = false;
 
     resetPetZoningInfo();
-    petZoningInfo.petID = 0;
+    petZoningInfo.petID = {};
 
     m_SaveTime    = timer::time_point::min();
     m_reloadParty = false;
@@ -614,6 +614,11 @@ auto CCharEntity::isFishing() const -> bool
            animation == xi::Animation::NewFishingStart;
 }
 
+auto CCharEntity::isJailed() const -> bool
+{
+    return m_GMlevel == 0 && getZone() == xi::ZoneId::MordionGaol;
+}
+
 void CCharEntity::setPetZoningInfo()
 {
     if (PPet == nullptr || PPet->objtype != TYPE_PET)
@@ -630,7 +635,7 @@ void CCharEntity::setPetZoningInfo()
 
     switch (PPetEntity->getPetType())
     {
-        case PET_TYPE::JUG_PET:
+        case xi::PetType::JugPet:
             if (!settings::get<bool>("map.KEEP_JUGPET_THROUGH_ZONING"))
             {
                 break;
@@ -638,15 +643,15 @@ void CCharEntity::setPetZoningInfo()
             petZoningInfo.jugSpawnTime = PPetEntity->getJugSpawnTime();
             petZoningInfo.jugDuration  = PPetEntity->getJugDuration();
             [[fallthrough]];
-        case PET_TYPE::AVATAR:
-            if (PPetEntity->petID() == PETID_ALEXANDER || PPetEntity->petID() == PETID_ODIN || PPetEntity->petID() == PETID_ATOMOS)
+        case xi::PetType::Avatar:
+            if (PPetEntity->isTemporaryAvatar())
             {
                 // Alexander, Odin and Atomos cannot persist through zoning.
                 break;
             }
             [[fallthrough]];
-        case PET_TYPE::AUTOMATON:
-        case PET_TYPE::WYVERN:
+        case xi::PetType::Automaton:
+        case xi::PetType::Wyvern:
             petZoningInfo.petLevel = PPetEntity->getSpawnLevel();
             petZoningInfo.petHP    = PPet->health.hp;
             petZoningInfo.petTP    = PPet->health.tp;
@@ -668,15 +673,15 @@ void CCharEntity::resetPetZoningInfo()
     petZoningInfo.petTP        = 0;
     petZoningInfo.petMP        = 0;
     petZoningInfo.respawnPet   = false;
-    petZoningInfo.petType      = PET_TYPE::AVATAR;
+    petZoningInfo.petType      = xi::PetType::Avatar;
     petZoningInfo.jugSpawnTime = timer::time_point{};
     petZoningInfo.jugDuration  = 0s;
 }
 
 auto CCharEntity::shouldPetPersistThroughZoning() const -> bool
 {
-    PET_TYPE petType{};
-    auto     PPetEntity = dynamic_cast<CPetEntity*>(PPet);
+    xi::PetType petType{};
+    auto        PPetEntity = dynamic_cast<CPetEntity*>(PPet);
 
     if (PPetEntity == nullptr && !petZoningInfo.respawnPet)
     {
@@ -692,10 +697,10 @@ auto CCharEntity::shouldPetPersistThroughZoning() const -> bool
         petType = petZoningInfo.petType;
     }
 
-    return petType == PET_TYPE::WYVERN ||
-           petType == PET_TYPE::AVATAR ||
-           petType == PET_TYPE::AUTOMATON ||
-           (petType == PET_TYPE::JUG_PET && settings::get<bool>("map.KEEP_JUGPET_THROUGH_ZONING"));
+    return petType == xi::PetType::Wyvern ||
+           petType == xi::PetType::Avatar ||
+           petType == xi::PetType::Automaton ||
+           (petType == xi::PetType::JugPet && settings::get<bool>("map.KEEP_JUGPET_THROUGH_ZONING"));
 }
 
 void CCharEntity::setAutomatonFrame(const xi::AutomatonFrame frame)
@@ -2074,11 +2079,11 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
             CPetSkill*  PPetSkill  = battleutils::GetPetSkill(std::to_underlying(PAbility->getID()));
 
             // is a real pet (charmed pets won't return a valid PPetEntity)
-            // and has pet ability in the pet_skills sql table
+            // and has a pet skill in data/pets.yaml
             if (PPetEntity && PPetSkill) // don't display msg and notify pet
             {
                 // For jug pet abilities, the JobAbility FINISH packet targets the player, not the pet
-                action_target_t& actionTarget = action.addTarget((PPetEntity->getPetType() == PET_TYPE::JUG_PET) ? this->id : PTarget->id);
+                action_target_t& actionTarget = action.addTarget((PPetEntity->getPetType() == xi::PetType::JugPet) ? this->id : PTarget->id);
                 action_result_t& actionResult = actionTarget.addResult();
                 actionResult.animation        = ActionAnimation::PetSkillStart;
                 actionResult.resolution       = ActionResolution::Hit;
@@ -2086,7 +2091,7 @@ void CCharEntity::OnAbility(CAbilityState& state, action_t& action)
                 auto PPetTarget = PTarget->entityId();
 
                 // set primary target for jug ready abilities (JA targets the player, but the pet acts like a mob and makes its own decision on the skill target)
-                if (PPetEntity->getPetType() == PET_TYPE::JUG_PET)
+                if (PPetEntity->getPetType() == xi::PetType::JugPet)
                 {
                     if ((PPetSkill->getValidTargets() & xi::TargetType::Enemy) != xi::TargetType::None)
                     {

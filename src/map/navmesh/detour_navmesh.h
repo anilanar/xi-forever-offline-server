@@ -54,6 +54,12 @@ public:
 
     [[nodiscard]] static auto detourStatusString(uint32 status) -> std::string;
 
+    // The mesh itself, for searches of a module's own.
+    auto detour() const -> const dtNavMesh*
+    {
+        return navMesh_;
+    }
+
 private:
     // Traversal filter: walk all flags, skip DISABLED, and skip links when asked to.
     auto makeFilter(AvoidLinks avoidLinks) const -> dtQueryFilter;

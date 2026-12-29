@@ -116,6 +116,33 @@ for i = 1, 20 do
 end
 pick(many)
 check(asked <= 20, string.format('%d path searches for 20 monsters nearest-first is at most one each', asked))
+
+section('a neighbour on another floor must not send the puller past a safe target')
+SQUAD_LINK.on = true
+local close = monster('Crawler', 8, 0)
+local far = monster('Rabbit', 31, 0)
+local upstairs = monster('Crawler', 8, 24)
+function close:getParty()
+    return { self, upstairs }
+end
+
+local player, camp = world({ far, close, upstairs })
+check(campPick(player, camp) == close, 'a crawler 24 yalms above does not add the 25-yalm penalty')
+player.vars.SQUAD_LINK_AVOID = 12
+check(campPick(player, camp) == close and camp.avoidedLinks == 0, 'Avoid links ignores the other floor')
+upstairs.y = 0
+check(campPick(player, camp) == far and camp.avoidedLinks > 0, 'Avoid links still rejects a nearby linked crawler')
+player.vars.SQUAD_LINK_AVOID = 0
+check(campPick(player, camp) == far, 'a close pair still gets the ordinary proximity penalty')
+upstairs.y = 24
+xi.mobMod.SUPERLINK = 26
+function close:getMobMod(mod)
+    return mod == xi.mobMod.SUPERLINK and 1 or 0
+end
+
+check(campPick(player, camp) == far, 'a forced link keeps the old conservative penalty')
+player.vars.SQUAD_LINK_AVOID = 12
+check(campPick(player, camp) == far and camp.avoidedLinks > 0, 'a forced link keeps the Avoid links check')
 end
 ]==]
 

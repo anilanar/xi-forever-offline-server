@@ -459,8 +459,47 @@ local function isGear(id)
     return ok and valid
 end
 
+-- (2026-12-27, Discord Jaymz, squad-bugs) a spell scroll the squad would not take: it knows the spell already, the spell
+-- comes by itself on this world or below level 18, or it is a spirit pact. Before, the scroll went into the mate's bag
+-- and stayed there (onBodyGift used up nothing). Now it stays in your bag and you are told why. squadLearnScroll
+-- (squad.lua) decides, as it does after the trade; its take() answers false here, so nothing is learned or taken yet.
+-- -> 'keep' (none needed), 'one' (a new shared spell), or false (ordinary trade)
+local function scrollKept(bot, giver, owner, id)
+    local member, learn = rawget(xi.v2, 'member'), rawget(_G, 'squadLearnScroll')
+    local knows = type(member) ~= 'table' or type(member.perk) ~= 'function' or member.perk(bot, 'spells') == true
+    if not knows or type(learn) ~= 'function' then
+        return false
+    end
+
+    local said, wouldTake = nil, false
+    local okL, dealt = pcall(learn, owner, function(text)
+        said = said or text
+    end, id, function()
+        wouldTake = true
+        return false
+    end)
+    if not okL then
+        return false
+    elseif wouldTake then
+        return 'one'
+    elseif not dealt then
+        return false
+    end
+
+    if said then
+        if not said:find('nothing was taken', 1, true) then
+            said = said .. ' The scroll stays with you.'
+        end
+
+        giver:printToPlayer(said, xi.msg.channel.SYSTEM_3)
+    end
+
+    return 'keep'
+end
+
 -- (C++, bots.cpp) the player pressed OK on a trade to a bot: info = { from = name, items = { { slot = trade slot, id, qty } } }.
--- -> the trade slots to take out of the trade again: gear the player keeps (unlocked for the squad now, or before)
+-- -> the trade slots to take out of the trade again: gear the player keeps (unlocked for the squad now, or before), and
+-- (2026-12-27) a spell scroll the squad would not take (scrollKept)
 function IT.onTradeOffer(bot, info)
     local out = {}
     local owner = bodyOwner(bot:getID())
@@ -470,19 +509,28 @@ function IT.onTradeOffer(bot, info)
 
     local party = rawget(xi.v2, 'party')
     local offer = party and party.gearOffer
-    if type(offer) ~= 'function' then
-        return out
-    end
 
     local giver, answers = giverOf(info.from, owner), {}
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
-        if id and isGear(id) then
+        if id and type(offer) == 'function' and isGear(id) then
             if answers[id] == nil then
                 answers[id] = offer(giver, owner, bot:getName(), id) or false
             end
 
             if answers[id] == 'keep' then
+                out[#out + 1] = row.slot
+            end
+        elseif id and IT.why(id) == 'scroll' then
+            if answers[id] == nil then
+                answers[id] = scrollKept(bot, giver, owner, id)
+            end
+
+            if answers[id] == 'one' then
+                -- The unlock happens after OK. Reserve just the first scroll for it,
+                -- or later copies in this same offer end up in the mate's bag.
+                answers[id] = 'keep'
+            elseif answers[id] == 'keep' then
                 out[#out + 1] = row.slot
             end
         end
@@ -573,9 +621,12 @@ function IT.onBodyGift(bot, info)
     for _, row in ipairs(info.items) do
         local id = tonumber(row.id)
         if id and IT.why(id) == nil and suppliesOn(bot:getID()) and not IT.unlocked(owner, id) then
-            IT.offer(giver, owner, id, function()
+            local result = IT.offer(giver, owner, id, function()
                 return takeOne(bot, id)
             end)
+            if result == 'unlocked' then
+                row.qty = (tonumber(row.qty) or 1) - 1
+            end
         elseif id and not IT.levelThree() and isGear(id) and party and type(party.gearTaken) == 'function' and
             not GetSquadUnlocks(owner:getID())[id]
         then
@@ -1428,6 +1479,11 @@ if type(rawget(xi, 'bots')) == 'table' and not IT._giftWrapped then
     end
 
     xi.bots.onTradeOffer = function(bot, info)
+        -- The recipient still has its pre-trade inventory at this point.
+        if type(xi.bots.onPearlOffer) == 'function' then
+            pcall(xi.bots.onPearlOffer, bot, info)
+        end
+
         local ok, slots = pcall(IT.onTradeOffer, bot, info)
         if not ok then
             print('[v2] gear offered to a squad mate: ' .. tostring(slots))

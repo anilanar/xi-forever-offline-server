@@ -166,7 +166,10 @@ describe('Era automaton attachments', function()
 
             local slows = moduleTest.callsTo(trace, 'executeMobskillStatusEffect')
             assert(#slows == 1, string.format('expected one Slow, got %d', #slows))
-            assert(slows[1][1][1].tier == 6, string.format('expected tier 6 Slow under Overdrive, got %s', slows[1][1][1].tier))
+            -- automaton_global removes the Overdrive maneuver multiplier when WotG is enabled.
+            local expected = xi.pre(xi.expansion.WOTG) and 6 or 4
+            assert(slows[1][1][1].tier == expected,
+                string.format('one Earth Maneuver with Overdrive expected tier %d, got %s', expected, slows[1][1][1].tier))
         end)
 
         it('makes Analyzer remember one skill and ignore maneuvers', function()

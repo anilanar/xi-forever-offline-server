@@ -28,7 +28,8 @@ end
 package.preload['modules/module_utils'] = function() return true end
 package.preload['modules/custom/lua/squad_requests_data'] = function() return dofile(ROOT .. '/modules/custom/lua/squad_requests_data.lua') end
 package.preload['modules/custom/lua/squad_ja_jobs_data'] = function()
-    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 }, [513] = { 15, 5 } } }
+    return { abilities = { [35] = { 1, 5 }, [18] = { 3, 0, sp = true }, [16] = { 1, 0, sp = true }, [44] = { 6, 15 }, [46] = { 9, 25 }, [41] = { 6, 5 }, [513] = { 15, 5 },
+        [79] = { 4, 15 }, [74] = { 3, 15 }, [61] = { 5, 40 } } }
 end
 
 local COST = { [1] = 8, [2] = 24, [3] = 46 }
@@ -159,6 +160,7 @@ load('lua/squad_requests.lua')
 load('v2/party.lua')
 local Q = load('v2/requests.lua')
 load('v2/words.lua')
+load('v2/chain.lua')
 local file = assert(io.open(ROOT .. '/modules/custom/lua/bots.lua', 'rb'))
 local source = file:read('*a'):gsub('\r\n', '\n')
 file:close()
@@ -214,6 +216,10 @@ for _, line in ipairs({ 'sneak and invis', 'sneak invis', 'stealth', 'invis and 
     local c = asked()
     check(#c == 2 and c[1].who == c[2].who and c[1].id ~= c[2].id and you.effects[71] and you.effects[69], '"' .. line .. '": both, one caster')
     check(c[2] and c[2].at - c[1].at < 6, '"' .. line .. '": the second follows the pause, not the first one\'s recast')
+end
+for _, line in ipairs({ 'sneak', 'snk', 'sneaky' }) do
+    world() you.effects[71] = true say(line) run(5)
+    check(#casts == 0 and heard('you already have sneak') and not heard('you already has'), line .. ': second-person reply and no duplicate cast')
 end
 world() say('we should sneak past the undead') run(5)
 check(#casts == 0 and talked == 1, 'conversation stays conversation')
@@ -616,6 +622,125 @@ thief(2) lina.recast['2:41'] = now + 100 say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard("steal isn't ready yet"), 'on recast: says so')
 thief(2) you.target = nil say('steal') run(3)
 check(#lina.used == 0 and #said == 1 and heard('no enemy targeted'), 'nothing to steal from: says so')
+-- An incoming hit can precede the leader and the thief selecting a target.
+do
+    local function incoming(distance)
+        thief(distance)
+        you.target = nil
+        ouryu.fights = mira
+        function you:hasClaim(mob) return not mob.foreign end
+    end
+
+    incoming(20) say('steal') walk(2)
+    check(lina.follows and lina.follows[1] == 'Ouryu', 'approaches the only attacker without a cursor target')
+    walk(6)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'steals exactly once from the attacker')
+    incoming(2) say('Lina steal') run(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'an addressed Steal uses the attacker')
+    incoming(2) crab.fights = mira say('steal') run(3)
+    check(#lina.used == 0 and heard('no enemy targeted'), 'two attackers require a target')
+    incoming(2) crab.fights = mira say('steal Tiny Crab') run(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'an explicit target still wins')
+    incoming(2) ouryu.effects[xi.effect.SLEEP_I] = true say('steal') run(3)
+    check(#lina.used == 0, 'never guesses a sleeping target')
+    incoming(2) ouryu.foreign = true say('steal') run(3)
+    check(#lina.used == 0 and heard('no enemy targeted'), 'never guesses a foreign or unclaimed enemy')
+    incoming(20) say('steal') walk(2)
+    ouryu.foreign = true
+    walk(10)
+    check(#lina.used == 0, 'claim loss cancels the walk before any ability')
+    check(not lina.follows and not state[3].requestWalk, 'claim loss also stops the approach')
+    for _, change in ipairs({ 'claim', 'sleep', 'second', 'party', 'zone' }) do
+        incoming(20)
+        local oldMember = xi.bots.partyMember
+        say('Lina steal')
+        walk(1)
+        if change == 'claim' then
+            ouryu.foreign = true
+        elseif change == 'sleep' then
+            ouryu.effects[xi.effect.SLEEP_II] = true
+        elseif change == 'second' then
+            crab.fights = mira
+        elseif change == 'party' then
+            xi.bots.partyMember = function() return nil end
+        else
+            lina.zone = 2
+        end
+
+        walk(1)
+        check(not lina.follows and not state[3].requestWalk and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0,
+            change .. ': a cancelled guess stops walking and releases its rules immediately')
+        xi.bots.partyMember = oldMember
+        ouryu.foreign, ouryu.effects[xi.effect.SLEEP_II], crab.fights, lina.zone = nil, nil, nil, nil
+        walk(10)
+        check(#lina.used == 0, change .. ': an old order cannot revive after the target is eligible again')
+    end
+    incoming(20)
+    say('Lina steal')
+    run(1)
+    say('Lina steal Tiny Crab')
+    ouryu.foreign = true
+    run(1)
+    check(lina.follows and lina.follows[1] == 'Tiny_Crab' and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') > os.time(),
+        'a cancelled inference leaves a newer named order in control')
+    walk(8)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'only the newer named order goes through')
+    incoming(2) ouryu.untargetable = true say('steal') run(3)
+    check(#lina.used == 0, 'never guesses an untargetable enemy')
+    incoming(2) ouryu.zone = 2 say('steal') run(3)
+    check(#lina.used == 0, 'never searches a different zone')
+    incoming(2) you.dist = 55 say('steal') run(3)
+    check(#lina.used == 0, 'does not exceed request range')
+    incoming(20) say('steal') walk(2)
+    ouryu.fights, crab.fights = nil, mira
+    walk(10)
+    check(#lina.used == 0, 'does not transfer a pending Steal to another attacker')
+    incoming(20) state[3].mode = 'stay' say('steal') run(5)
+    check(#lina.used == 0 and lina.follows == nil, 'inferred target obeys Stay')
+    incoming(2) say('stone') run(3)
+    check(#asked() == 0, 'no automatic spell target')
+end
+
+-- A Steal walk has already picked its enemy. A change of the thief's
+-- normal combat target must not send the order to another monster.
+do
+    thief(20)
+    say('Lina steal')
+    walk(1)
+    lina.fights = crab
+    walk(7)
+    check(#lina.used == 1 and lina.used[1].on == 'Ouryu', 'a cursor Steal stays on the monster it walked to')
+    thief(2)
+    lina.fights = crab
+    say('Lina steal')
+    walk(3)
+    check(#lina.used == 1 and lina.used[1].on == 'Tiny_Crab', 'a thief already fighting still prefers its own target')
+
+    for _, change in ipairs({ 'party', 'zone', 'enemy zone', 'death', 'hidden' }) do
+        thief(20)
+        local oldMember = xi.bots.partyMember
+        say('Lina steal Ouryu')
+        walk(1)
+        if change == 'party' then
+            xi.bots.partyMember = function() return nil end
+        elseif change == 'zone' then
+            you.zone = 2
+        elseif change == 'enemy zone' then
+            ouryu.zone = 2
+        elseif change == 'death' then
+            ouryu.dead = true
+        else
+            ouryu.untargetable = true
+        end
+        walk(1)
+        check(not lina.follows and not state[3].requestWalk and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') == 0,
+            change .. ': a named Steal stops walking on cancellation')
+        xi.bots.partyMember, you.zone, ouryu.zone, ouryu.dead, ouryu.untargetable = oldMember, nil, nil, nil, nil
+        walk(8)
+        check(#lina.used == 0, change .. ': the named order is gone on return')
+    end
+end
+
 -- The master orders Poison Nails from 20 yalms. Its short hit range belongs to Carbuncle.
 thief(17) lina.job = 15 say('Lina poison nails') run(3)
 check(#lina.used == 1 and lina.used[1].on == 'Ouryu' and lina.follows == nil, 'the Summoner orders a pact from casting distance')
@@ -828,6 +953,409 @@ do
     check(#asked() == 1 and asked()[1].who == 'Lina', 'one silenced: the other one casts')
     EFF.SILENCE, EFF.MUTE = nil, nil
 end
+
+-- ---------------------------------------------------------------- "elemental seal then sleepga", "sleepga add" (2026-12-26, blitz)
+do
+    local JA = xi.jobAbility
+    JA.ELEMENTAL_SEAL, JA.DIVINE_SEAL, JA.CONVERT = 79, 74, 61
+    EFF.ELEMENTAL_SEAL, EFF.DIVINE_SEAL = 79, 78
+    IDS.SLEEPGA, IDS.CURE_IV = 273, 4
+    local GIVES = { [79] = 79, [74] = 78 } -- (ability -> effect)
+    local kindOf, useAbility = SquadSpellKind, BotAbility
+    SquadSpellKind = function(id) return id == 273 and 'enemy' or kindOf(id) end
+    local late, fails = 0.8, false -- (the effect comes this long after the ability)
+    BotAbility = function(id, ability, target)
+        local n = #all[id].used
+        local out = useAbility(id, ability, target)
+        if #all[id].used > n and GIVES[ability] and not fails then
+            timers[#timers + 1] = { at = now + late, who = all[id], fn = function(b) b.effects[GIVES[ability]] = true end }
+        end
+        return out
+    end
+
+    local addIds, asks = {}, {}
+    SquadRequestAdds = function(b, spellId)
+        asks[#asks + 1] = { b.name, spellId }
+        return addIds
+    end
+
+    local main, add, add2
+    local function fight()
+        world()
+        late, fails, addIds, asks = 0.8, false, {}, {}
+        lina.job, mira.job = 4, 3 -- (Lina a Black Mage, Mira a White Mage)
+        main, add, add2 = entity(9, 'Main_Crab', 3), entity(10, 'Small_Crab', 3), entity(11, 'Other_Crab', 3)
+        you.target, you.fights = main, main
+    end
+
+    -- the ability first, its effect on, then the spell; no song between them
+    fight() lina.song = true
+    say('Lina elemental seal then sleepga <t>') -- (<t> goes out as the name, below; as typed it is "t": unknown)
+    run(0.1)
+    fight() lina.song = true say('Lina elemental seal then sleepga Main Crab') run(12)
+    local c = asked()
+    check(#lina.used == 1 and lina.used[1].id == 79 and #c == 1 and c[1].id == 273 and c[1].target == 'Main_Crab', 'Seal, then Sleepga on the target')
+    check(c[1] and c[1].at >= lina.used[1].at + late, 'the cast begins only when the Seal is on it')
+    local between = false
+    for _, one in ipairs(casts) do between = between or (one.own and one.at > lina.used[1].at and one.at < c[1].at) end
+    check(not between and heard('elemental seal, then sleepga on Main Crab'), 'its own rules cast nothing between, and it says what it does')
+    run(15)
+    check(lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time() and state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'then its own rules go on')
+
+    fight() lina.song = true run(1)
+    local ends = lina.casting.done
+    say('Lina elemental seal then sleepga') run(14)
+    check(#lina.used == 1 and lina.used[1].at >= ends and asked()[1] and asked()[1].target == 'Main_Crab' and heard('right after this'), 'in the middle of a cast: that first; no target named: yours')
+
+    fight() say('elemental seal, then sleepga') run(8)
+    check(#lina.used == 1 and #mira.used == 0 and #asked() == 1 and asked()[1].who == 'Lina', 'nobody named: the one that can do both')
+    fight() you.hpp = 40 say('Mira divine seal then cure 2 me') run(8)
+    check(#mira.used == 1 and asked()[1] and asked()[1].id == 2 and asked()[1].target == 'Tester', 'Divine Seal, then that Cure on you')
+    fight() sten.hpp = 40 say('divine seal then cure Sten') run(8)
+    check(#mira.used == 1 and asked()[1] and asked()[1].id == 4 and asked()[1].target == 'Sten', '"cure": the best tier, as alone; on the one named')
+    fight() lina.job, you.hpp = 5, 40 say('Lina convert then cure me') run(8)
+    check(#lina.used == 1 and lina.used[1].id == 61 and #asked() == 1, 'an ability that leaves no effect: the cast after it')
+
+    fight() DUE.Sten, sten.dead = nil, true say('Mira divine seal then raise Sten') run(4)
+    check(asked()[1] and asked()[1].id == 12 and (DUE.Sten or 0) >= 12, 'a Raise after the ability: the fallen one is told to wait for it')
+
+    -- nothing is used when the spell cannot be cast
+    fight() you.hpp = 100 say('Mira divine seal then cure me') run(6)
+    check(#mira.used == 0 and #casts == 0 and heard("you don't need cure"), 'not hurt: no Seal')
+    fight() lina.mp = 3 say('Lina elemental seal then sleepga') run(6)
+    check(#lina.used == 0 and heard('not enough mp for sleepga'), 'no MP: no Seal')
+    fight() lina.recast['1:273'] = now + 100 say('Lina elemental seal then sleepga') run(30)
+    check(#lina.used == 0 and #casts == 0 and heard('i keep elemental seal') and lina:getLocalVar('GAMBIT_REQUEST_UNTIL') <= os.time(), 'the spell on a long recast: no Seal, says so, lets go')
+    fight() lina.recast['1:273'] = now + 5 say('Lina elemental seal then sleepga') run(16)
+    check(#lina.used == 1 and #asked() == 1 and lina.used[1].at >= now - 16 + 4.9, 'a short recast is waited out before the Seal')
+    fight() lina.recast['2:79'] = now + 100 say('Lina elemental seal then sleepga') run(5)
+    check(#casts == 0 and heard("elemental seal isn't ready yet"), 'the Seal on recast: no Sleepga without it')
+    fight() lina.recast['2:79'] = now + 100 lina.effects[79] = true say('Lina elemental seal then sleepga') run(5)
+    check(#lina.used == 0 and #asked() == 1, 'the Seal is on it already: the cast')
+    fight() lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina elemental seal then sleepga') run(1) main.dead = true run(8)
+    check(#lina.used == 0 and #asked() == 0 and heard('Main Crab is down, i keep elemental seal'), 'the target dies while it is busy: no Seal, says why')
+    fight() fails = true say('Lina elemental seal then sleepga') run(12)
+    check(#lina.used == 1 and #asked() == 0 and heard("elemental seal didn't take, no sleepga") and state[3].requestBusy == nil, 'the Seal never comes on: no cast, says so')
+    fight() lina.amnesia = true say('Lina elemental seal then sleepga') run(16)
+    check(#asked() == 0 and heard("can't use elemental seal right now") and state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'Amnesia: gives up and lets go')
+    fight() say('Lina elemental seal then sleepga') run(0.6) main.dead = true run(8)
+    check(#asked() == 0 and heard('Main Crab is down, no sleepga'), 'the target dies after the Seal: no cast on another')
+
+    -- in line with other requests; the same line twice; a change of area
+    fight() lina.spells[137], mira.spells = true, {} say('Lina sneak') say('Lina elemental seal then sleepga') say('Lina haste') run(22)
+    c = asked()
+    check(#c == 3 and c[1].id == 137 and c[2].id == 273 and c[3].id == 57 and lina.used[1].at > c[1].at and c[2].at > lina.used[1].at, 'the request before it and the one after it do not take the Seal')
+    fight() say('Lina elemental seal then sleepga') say('Lina elemental seal then sleepga') run(12)
+    check(#lina.used == 1 and #asked() == 1 and not heard("isn't ready"), 'typed twice: once')
+    fight() say('Lina elemental seal then sleepga') run(0.3) zone(lina) run(1)
+    check((Q.waiting[3] or 0) == 0 and xi.v2.chain.open[3] == nil, 'it changed area in the middle: nothing is left waiting')
+    fight() say('Lina elemental seal then sleepga') run(0.3) lina.dead = true run(3)
+    check(state[3].requestBusy == nil and (Q.waiting[3] or 0) == 0, 'it dies in the middle: nothing is left waiting')
+
+    -- what it does not do
+    for line, answerPart in pairs({
+        ['Lina elemental seal then sleepga then stone'] = 'two steps at most',
+        ['Lina elemental seal then Mira sleepga'] = 'one of us has to do both',
+        ['Lina provoke then sleepga'] = 'goes on an enemy',
+        ['Lina elemental seal then provoke'] = 'an ability, then a spell',
+        ['Mira divine seal then haste all'] = 'one spell on one target',
+        ['Lina elemental seal then slepgaa'] = "i don't know what to do after elemental seal",
+        ['Sten elemental seal then sleepga'] = "can't use elemental seal on this job",
+        ['Mira elemental seal then sleepga'] = "can't use elemental seal on this job",
+    }) do
+        fight() say(line) run(6)
+        check(#casts == 0 and #lina.used == 0 and #mira.used == 0 and heard(answerPart), '"' .. line .. '": nothing done, says "' .. answerPart .. '" - ' .. table.concat(said, ' / '))
+    end
+    for _, line in ipairs({ 'we kill it then sleep', 'then sleepga', 'ok then', 'first the crab then the boss', 'focus then fire' }) do
+        fight() say(line) run(4)
+        check(#casts == 0 and #lina.used == 0 and #mira.used == 0 and #said == 0, '"' .. line .. '": talk')
+    end
+
+    -- the add
+    fight() addIds = { 10, 11 } say('Lina sleepga add') run(6)
+    check(#asked() == 1 and asked()[1].target == 'Small_Crab' and asks[1][1] == 'Lina' and asks[1][2] == 273, '"sleepga add": the nearest add, not your target, chosen for that spell')
+    fight() addIds = { 10 } say('sleepga the add please') run(6)
+    check(#asked() == 1 and asked()[1].target == 'Small_Crab', '"sleepga the add please"')
+    fight() say('Lina sleepga add') run(6)
+    check(#casts == 0 and heard('no add to use sleepga on'), 'no add: says so, and nothing on the main target')
+    fight() addIds = { 10 } say('cure add') run(6)
+    check(#casts == 0 and heard("cure doesn't go on an enemy"), 'a cure goes on no add')
+    fight() addIds = { 10 } lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina sleepga add') run(1) addIds = { 11 } run(8)
+    check(#asked() == 0 and heard('Small Crab is no add to go on now'), 'it stopped being an add before the cast: skipped, no other one instead')
+    fight() addIds = { 10, 11 } say('Lina elemental seal then sleepga add') run(8)
+    check(#lina.used == 1 and #asked() == 1 and asked()[1].target == 'Small_Crab' and lina.used[1].at < asked()[1].at, 'the Seal, then Sleepga on the add')
+    fight() addIds = { 10, 11 } say('Lina elemental seal then sleepga add') run(0.6) addIds = { 11, 10 } run(8)
+    check(asked()[1] and asked()[1].target == 'Small_Crab', 'the add is the one chosen when you asked, also when another one is nearer now')
+    fight() say('Lina elemental seal then sleepga add') run(6)
+    check(#lina.used == 0 and heard('no add to use sleepga on'), 'no add: no Seal')
+    fight() addIds = { 10 } lina.casting = { id = 999, target = lina, done = now + 4 } say('Lina elemental seal then sleepga add') run(1) addIds = {} run(8)
+    check(#lina.used == 0 and #asked() == 0 and heard('is no add to go on now, i keep elemental seal'), 'no add any more: no Seal')
+    fight() SquadRequestAdds = nil say('Lina sleepga add') run(4)
+    check(#casts == 0, 'an older map server: "add" is no word')
+    SquadSpellKind, BotAbility = kindOf, useAbility
+end
+
+-- Run the real chat parser, bot dispatcher, Call Beast check and use hooks.
+-- Only the engine ability state and the characters below are simulated.
+do
+    xi.job.BST = 9
+    xi.jobAbility.CALL_BEAST = 85
+    xi.slot = { AMMO = 3 }
+    xi.zoneMisc = { PET = 128 }
+    xi.recastID.SIC = 102
+    xi.msg = { basic = { ALREADY_HAS_A_PET = 1, NO_JUG_PET_ITEM = 2, CANT_BE_USED_IN_AREA = 3 } }
+    xi.pet = { spawnPet = function(b, id)
+        b:spawnPet(id)
+    end }
+    package.path = string.format('%s/?.lua;%s', ROOT, package.path)
+    dofile(string.format('%s/scripts/enum/pet_id.codegen.lua', ROOT))
+    local jobs = require('modules/custom/lua/squad_ja_jobs_data')
+    jobs.abilities[xi.jobAbility.CALL_BEAST] = { xi.job.BST, 23 }
+    local recastID = 104
+    local getAbility = GetAbility
+    GetAbility = function(id)
+        if id == xi.jobAbility.CALL_BEAST then
+            return { getRecastID = function() return recastID end }
+        end
+
+        return getAbility(id)
+    end
+    local f = assert(io.open(string.format('%s/scripts/globals/job_utils/beastmaster.lua', ROOT), 'rb'))
+    local code = f:read('*a'):gsub('\r\n', '\n')
+    f:close()
+    xi.job_utils = { beastmaster = {} }
+    local bst = xi.job_utils.beastmaster
+    local chunks = {}
+    for _, marker in ipairs({ 'local getValidJugPetID =', 'xi.job_utils.beastmaster.checkCallBeast =', 'xi.job_utils.beastmaster.useCallBeast =' }) do
+        local start = assert(code:find(marker, 1, true))
+        chunks[#chunks + 1] = code:sub(start, select(2, code:find('\nend\n', start, true)))
+    end
+    assert(loadstring(table.concat(chunks, '\n')))()
+    for _, job in ipairs({ 'beastmaster', 'paladin', 'thief' }) do
+        package.loaded[string.format('scripts/globals/job_utils/%s', job)] = true
+    end
+
+    Module = {}
+    function Module:new()
+        return self
+    end
+
+    function Module:addOverride(name, fn)
+        local key = name:match('^xi%.job_utils%.beastmaster%.(%w+)$')
+        if key then
+            bst[key] = setfenv(fn, setmetatable({ super = bst[key] }, { __index = _G }))
+        end
+    end
+
+    load('late/squad_abilities.lua')
+    local function arena(id, area)
+        return {
+            getID = function() return id end,
+            getArea = function() return area end,
+        }
+    end
+
+    local function team(five)
+        world()
+        mira.job, lina.job = xi.job.BST, xi.job.BST
+        if five then
+            sten.job = xi.job.BST
+            for _, name in ipairs({ 'Four', 'Five' }) do
+                local member = entity(#you.party + 1, name, xi.objType.PC, xi.job.BST)
+                member.bot, member.party, state[member.id] = true, you.party, {}
+                table.insert(you.party, member)
+            end
+        end
+
+        for _, b in ipairs(you.party) do
+            b:setLocalVar('GAMBIT_LEADER', you:getID())
+            b:setLocalVar('SQUAD_FREE_SUPPLIES', 1)
+            b.level, b.pets, b.calls, b.usedAmmo, b.packets = 30, true, 0, 0, 0
+            b.battle = arena(1, 1)
+            b.getBattlefield = function(self) return self.battle end
+            b.getMainLvl = function(self) return self.level end
+            b.getPet = function(self) return self.pet end
+            b.getEquippedItem = function(self) return self.ammo end
+            b.getWeaponSkillType = function() return 0 end
+            b.getWeaponSubSkillType = function(self) return self.ammo and self.ammo.pet or 0 end
+            b.canUseMisc = function(self, flag) return self.pets and flag == xi.zoneMisc.PET end
+            b.removeAmmo = function(self, n) self.usedAmmo = self.usedAmmo + n end
+            b.addRecast = function(self, kind, id, duration)
+                self.recast[string.format('%d:%d', kind, id)] = now + duration
+            end
+            b.spawnPet = function(self, id)
+                self.calls = self.calls + 1
+                if not self.refuse then
+                    self.pet = id
+                end
+            end
+        end
+    end
+
+    BotAbility = function(id, ja, target)
+        local b = all[id]
+        assert(ja == xi.jobAbility.CALL_BEAST and target == b)
+        b.packets = b.packets + 1
+        if b:hasRecast(xi.recast.ABILITY, recastID) then
+            return false
+        end
+
+        b.ability = now + 0.4
+        b:timer(200, function(later)
+            if not later.amnesia and bst.checkCallBeast(later, later, nil) == 0 then
+                bst.useCallBeast(later, later, nil)
+                later:addRecast(xi.recast.ABILITY, recastID, 300)
+            end
+        end)
+        return true
+    end
+
+    team()
+    say('Call Beast')
+    run(10)
+    check(mira.pet == xi.petId.TIGER_FAMILIAR and not lina.pet, 'level 30 order chooses the first eligible Beastmaster and the 28 tier')
+    check(mira.calls == 1 and mira.usedAmmo == 0 and #said == 1, 'one successful order, one answer, no item creation or consumption')
+    say('Call Beast')
+    run(10)
+    check(lina.calls == 1 and mira.calls == 1, 'the second request reaches the next Beastmaster')
+    team()
+    mira.pet = xi.petId.CRAB_FAMILIAR
+    say('Call Beast')
+    run(2)
+    check(mira.calls == 0 and lina.calls == 1 and mira.pet == xi.petId.CRAB_FAMILIAR, 'skip the member that already has a pet')
+    team(true)
+    say('all call beast')
+    run(3)
+    for i = 2, 6 do
+        local b = you.party[i]
+        check(b.calls == 1 and b.pet == xi.petId.TIGER_FAMILIAR, string.format('all calls once for member %d', i - 1))
+        check(b.packets == 1, 'one packet per member')
+        check(b:getLocalVar('BOT_BEAST_ORDER') == 0 and b:hasRecast(xi.recast.ABILITY, recastID), 'order cleared and recast active')
+    end
+    team()
+    mira.pet, lina.pet = xi.petId.CRAB_FAMILIAR, xi.petId.HARE_FAMILIAR
+    say('Call Beast')
+    run(3)
+    check(mira.calls == 0 and lina.calls == 0 and heard('already out'), 'existing pets are left alone and reported')
+    team()
+    say('Lina call beast')
+    say('Lina call beast')
+    run(4)
+    check(lina.calls == 1 and lina.usedAmmo == 0 and lina.packets == 1, 'two pending requests cannot produce two pets')
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    say('Lina call beast')
+    run(1)
+    check(lina.packets == 0 and Q.waiting[lina:getID()] == 1, 'duplicate orders collapse while busy')
+    run(4)
+    check(lina.packets == 1 and lina:getLocalVar('BOT_BEAST_PENDING') == 0, 'one deferred dispatch clears the pending flag')
+    team()
+    lina:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and lina.calls == 0 and not heard(': ok'), 'no free jug when supplies are off or gear is level three')
+    team()
+    lina:setLocalVar('SQUAD_FREE_SUPPLIES', 0)
+    lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+    say('Lina call beast')
+    run(3)
+    check(lina.pet == xi.petId.HARE_FAMILIAR and lina.usedAmmo == 1 and mira.calls == 0, 'named order uses and consumes a real jug once')
+    team()
+    lina.ammo = { pet = xi.petId.AMIGO_SABOTENDER, getReqLvl = function() return 75 end }
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and lina.calls == 0 and lina.usedAmmo == 0 and not heard(': ok'), 'unusable equipped jug is left alone')
+    team()
+    lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+    lina.refuse = true
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 1 and lina.usedAmmo == 1 and not heard(': ok'), 'no second jug charge on refused native spawn')
+    for _, reason in ipairs({ 'outside', 'other', 'room', 'far' }) do
+        team()
+        lina.ammo = { pet = xi.petId.HARE_FAMILIAR, getReqLvl = function() return 23 end }
+        if reason == 'outside' then
+            lina.battle = nil
+        elseif reason == 'other' then
+            lina.battle = arena(2, 1)
+        elseif reason == 'room' then
+            lina.battle = arena(1, 2)
+        else
+            lina.dist = 240
+        end
+
+        say('Lina call beast')
+        run(3)
+        check(lina.packets == 0 and lina.usedAmmo == 0, string.format('member away at entry, %s', reason))
+    end
+
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    run(1)
+    lina.battle = nil
+    run(4)
+    check(lina.packets == 0 and lina:getLocalVar('BOT_BEAST_PENDING') == 0, 'member left the room during the wait')
+    team()
+    you.battle, lina.battle = nil, nil
+    say('Lina call beast')
+    run(3)
+    check(lina.calls == 1, 'same-zone order still works outside battlefields')
+    for _, block in ipairs({ 'pets', 'recast', 'level', 'amnesia', 'refuse' }) do
+        team()
+        if block == 'recast' then
+            lina:addRecast(xi.recast.ABILITY, recastID, 60)
+        elseif block == 'level' then
+            lina.level = 22
+        elseif block == 'pets' then
+            lina.pets = false
+        else
+            lina[block] = true
+        end
+
+        say('Lina call beast')
+        run(12)
+        check(not lina.pet and not heard(': ok') and #said == 1, string.format('%s blocks the call without false success', block))
+        check(lina.calls == (block == 'refuse' and 1 or 0), string.format('no retry through recast for %s', block))
+        check(lina.packets == ((block == 'refuse' or block == 'amnesia') and 1 or 0), string.format('bounded packet count for %s', block))
+    end
+
+    team()
+    startCast(lina, 1, lina, 3, true)
+    say('Lina call beast')
+    run(1)
+    lina:setLocalVar('GAMBIT_LEADER', 55)
+    run(12)
+    check(lina.calls == 0 and not heard(': ok'), 'a delayed request does not follow a member to another leader')
+    team()
+    local gate = now + 2.5
+    BotCanAct = function(id)
+        return id == lina:getID() and now > gate
+    end
+    say('Lina call beast')
+    say('Lina call beast')
+    run(2)
+    check(lina.packets == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'controller lock does not arm or send')
+    check(Q.waiting[lina:getID()] == 1, 'one pending order during lock')
+    run(3)
+    check(lina.packets == 1 and lina.calls == 1 and Q.waiting[lina:getID()] == 0, 'one packet after unlock')
+    team()
+    gate = now + 50
+    say('Lina call beast')
+    run(12)
+    check(lina.packets == 0 and Q.waiting[lina:getID()] == 0, 'unavailable controller eventually releases waiting')
+    check(lina:getLocalVar('BOT_BEAST_PENDING') == 0 and lina:getLocalVar('BOT_BEAST_ORDER') == 0, 'timeout clears both markers')
+    BotCanAct = nil
+    team()
+    you.job = xi.job.BST
+    you:setLocalVar('BOT_BEAST_ORDER', you:getID())
+    Q.waiting[you:getID()] = 1
+    check(bst.checkCallBeast(you, you, nil) == xi.msg.basic.NO_JUG_PET_ITEM, 'ordinary players still need a jug')
+    lina:setLocalVar('BOT_BEAST_ORDER', you:getID())
+    check(bst.checkCallBeast(lina, lina, nil) == xi.msg.basic.NO_JUG_PET_ITEM, 'an ordinary job ability outside the order still needs a jug')
+end
+
 
 print = realPrint
 print(string.format('test_v2_requests: %d passed, %d failed', passed, failed))

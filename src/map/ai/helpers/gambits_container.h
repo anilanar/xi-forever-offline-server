@@ -297,6 +297,11 @@ enum class G_CONDITION : uint16
     // MAIN_TANK means fights this member's enemy (as for ENEMY_FAMILY), or the member is the main tank itself. The Stock
     // Alliance sets' Provoke, Flash and Shield Bash rows carry it. False with no enemy.
     MAIN_TANK_NOT_ON = 162,
+    // XI: Forever Offline (2026-12-27, the optional jobs; from 180: clear of the alliance block and of upstream's own count)
+    // The subject's pet (a Geomancer's luopan) stands farther than N yalms from the enemy the subject fights; false without
+    // a pet or an enemy. The subject has no rune against the element its enemy last cast; false until it has cast one.
+    PET_FAR_FROM_ENEMY = 180,
+    NO_RUNE_FOR_CAST   = 181,
 };
 
 enum class G_REACTION : uint16
@@ -582,6 +587,8 @@ public:
 
     // the owner finished casting (CBattleEntity::OnCastFinished; not called for an interrupted cast): a rule's TIMER starts
     void CastFinished(xi::Spell spell);
+    // the area spell a rule walked in for has started: its wait and TIMER count from now
+    void SteppedCastStarted(timer::time_point tick);
     // XI: Forever Offline (2026-12-13): every rule's state now, in their order (the editor asks every few seconds)
     auto RuleReports() -> std::vector<RuleReport_t>;
     // XI: Forever Offline (alliances, 2026-12-13): could this member take a turn of that kind now (an "in turn" rule of the
@@ -590,6 +597,11 @@ public:
     // supportOnly (XI: Forever Offline, B3b): out of combat, only the support rules (gambits_support.h)
     // wakeOnly (F18): resting in a fight, only the rules marked "Wake to act" (G_CONDITION::WAKE); one that acts stands the mate up for that action only
     auto Tick(timer::time_point tick, bool supportOnly = false, bool wakeOnly = false) -> Task<void>;
+
+    // XI: Forever Offline (2026-12-26, Discord blitz: "sleepga add" in party chat): the adds a request may go on, nearest first, by the
+    // same choice as the target ENEMY_ADD. What the player asks for does not wait out this caster's resists, and an add another
+    // mate is busy with comes only when there is no other. PSpell: what is asked for, or nullptr (an ability, a weapon skill)
+    auto AddsForRequest(CSpell* PSpell, float reach) -> std::vector<CBattleEntity*>;
 
     // XI: Forever Offline (unified gambits): the host's start of a tick (a character reads its spells and weapon skills again)
     void BeginHostTick()
@@ -753,8 +765,13 @@ private:
     auto AreaWeaponSkillOk(const TrustSkill_t& skill, const CBattleEntity* target) const -> bool;
     auto OpeningWeaponSkill(const CBattleEntity* target) const -> Maybe<TrustSkill_t>; // the last allowed one, or none
     auto PartyHasHealer() -> bool;
+    // XI: Forever Offline (2026-12-26)
+    auto CombatEnemy() const -> CBattleEntity*; // the monster it fights, in the wake pass the fight's
+    timer::time_point m_areaBuffLeftAt{};       // since when Protectra / Shellra are left to a mate with a higher tier
+    std::string       m_steppedRule;            // the rule whose area spell the owner walks in for
     // XI: Forever Offline (2026-12-03): another squad mate of the party, alive and near, knows a higher Protectra / Shellra than spellId
     auto HigherAreaBuffElsewhere(xi::Spell spellId) const -> bool;
+    auto LeaveAreaBuff(xi::Spell spellId, timer::time_point tick) -> bool; // ... and it is given the time to cast it
     // XI: Forever Offline (2026-12-03): no camp, or PEntity is inside the camp's fight reach (IN_CAMP, the add targets)
     auto InCampOrRoaming(const CBattleEntity* PEntity) const -> bool;
     auto PartyHasTank() -> bool;
@@ -762,12 +779,15 @@ private:
     auto BestAoeAgainstWeakness(CBattleEntity* target) -> Maybe<xi::Spell>;             // XI: Forever Offline (2026-11-29): G_SELECT::BEST_AOE_WEAKNESS
     // XI: Forever Offline (F21, 2026-11-27): the add for an ENEMY_ADD rule (squad_add_target.h), or nullptr
     auto                                     PickFallen(const CSpell* PSpell, const std::vector<CBattleEntity*>& members) -> std::vector<CBattleEntity*>; // (2026-12-13) the fallen members this spell can go on now
-    auto                                     PickAdds(float reach, bool allowAsleep, bool ignoreHolds, bool sleepOnly) -> std::vector<CBattleEntity*>;    // eligible adds, nearest first
+    auto                                     PickAdds(float reach, bool allowAsleep, bool ignoreHolds, bool sleepOnly, bool ignoreTries = false) -> std::vector<CBattleEntity*>; // eligible adds, nearest first
     HashMap<uint32, squad::addtarget::Tries> m_AddTries;        // (F21) this caster's tries per add (the resist backoff)
     auto EstimatedCastTime(CSpell* PSpell) const -> timer::duration;
     // XI: Forever Offline (2026-12-09, Discord blitz): "Cure to fit" and "Remove ailment". Asks Lua (xi.squad.smartSpell,
     // squad_smart.lua) for the candidates in order and returns the first one this member can cast now, or nothing
     auto SquadPickSpell(CBattleEntity* target, uint32 arg) -> Maybe<xi::Spell>;
+    bool              m_pickNoDamage = false;     // (2026-12-26) a hold call or kiting stops damage: "Weaken enemy" leaves out Dia, Bio and Poison
+    bool              m_pickLeavesAreaBuff = false; // "Keep buffs up" out of combat leaves Protectra / Shellra to a mate with a higher tier
+    timer::time_point m_pickTick{};
     auto HoldWeaponSkill(CBattleEntity* target) -> bool; // XI: Forever Offline (job expansion): squad SA/TA before a WS
     // XI: Forever Offline (2026-11-23, final batch, gambits_sata.h)
     auto SataOpeningStart(const CBattleEntity* target) const -> std::optional<timer::time_point>; // a tier-0 opening's start

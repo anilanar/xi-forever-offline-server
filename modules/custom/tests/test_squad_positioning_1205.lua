@@ -44,7 +44,7 @@ check(has(trustC, 'ca::Reach(gambits::reach::SquadSpellRange(PSpell->getRange())
 -- D2 ------------------------------------------------------------------------------------------------------------------
 check(has(reachH, 'constexpr float SquadAreaRadius    = 20.0f;') and has(reachH, 'constexpr float SquadSongReach     = 26.0f;'), 'D2: 20 and 26')
 check(has(reachH, '(validTargets & TargetSelf) != 0 && (validTargets & TargetEnemy) == 0'), 'D2: only spells around oneself, never on an enemy')
-check(has(battle, 'aoeType == SPELLAOE_RADIAL && PActionTarget == this && battleutils::PlaysBySquadRules(this)'),
+check(has(battle, 'aoeType == xi::SpellAoe::Radial && PActionTarget == this && battleutils::PlaysBySquadRules(this)'),
     'D2: the cast covers the widened area, around the squad caster only')
 check(has(gambC, 'constexpr float kSquadSongReach = gambits::reach::SquadSongReach;') and has(gambC, 'gambits::reach::SquadAreaSpellRadius(squadMate'),
     'D2: the rules use the same radius')

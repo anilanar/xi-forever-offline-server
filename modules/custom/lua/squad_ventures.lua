@@ -106,6 +106,16 @@ end
 
 -- Every few seconds while you play: send home mates who just left on a venture, and take in ventures that are over.
 V.look = function(player, squad, dismiss, say)
+    local alliance = rawget(xi, 'alliance')
+    local members = alliance and alliance.memberSettings
+    if members and members.ventureJobs and squad then
+        -- A plan refresh must never hold up a Venture's rewards.
+        local ok, err = pcall(members.ventureJobs, player, squad)
+        if not ok then
+            print(string.format('[ventures] Could not sync alliance jobs: %s', tostring(err)))
+        end
+    end
+
     local away = readAway()
     local me = player:getName():lower()
     for _, mate in ipairs(squad or {}) do

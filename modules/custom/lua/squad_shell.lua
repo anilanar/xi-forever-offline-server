@@ -33,6 +33,7 @@ local kindByJob =
     [1] = 'fighter', [2] = 'fighter', [3] = 'healer', [4] = 'mage', [5] = 'mage', [6] = 'rogue', [7] = 'fighter', [8] = 'fighter',
     [9] = 'ranger', [10] = 'bard', [11] = 'ranger', [12] = 'fighter', [13] = 'rogue', [14] = 'fighter', [15] = 'mage',
     [16] = 'mage', [17] = 'rogue', [18] = 'ranger',
+    [19] = 'rogue', [20] = 'mage', [21] = 'mage', [22] = 'fighter', -- (2026-12-28) DNC, SCH, GEO, RUN
 }
 
 -- {town} = where it says it is, {master} = you. Edit freely.

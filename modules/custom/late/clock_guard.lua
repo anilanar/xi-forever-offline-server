@@ -62,7 +62,7 @@ local function guard(player)
 
         if okB and isBot then
             for _, var in ipairs({ timer.BOT_CALLED, timer.BOT_FELL, timer.BOT_BACK }) do
-                local ahead = var == timer.BOT_BACK and timer.MAX_MIN * 60 + 60 or 60
+                local ahead = var == timer.BOT_BACK and timer.maxTrip() + 60 or 60
                 if member:getCharVar(var) > now + ahead then
                     member:setCharVar(var, 0)
                     cleared  = cleared + 1

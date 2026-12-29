@@ -58,17 +58,11 @@ local HELM_TYPES = { 'MINING', 'LOGGING', 'HARVESTING', 'EXCAVATION' }
 local HELM_NPC = { MINING = 'Mining_Point', LOGGING = 'Logging_Point', HARVESTING = 'Harvesting_Point', EXCAVATION = 'Excavation_Point' }
 -- era gathering areas and the level a bot wants before going there (a first gate: each gathering point is then checked
 -- for the monsters around it, safePoints)
--- (2026-12-12, Anil: "that's why in real life, ppl often do gathering with higher lvl chars"; "what's the level diff
--- that avoids aggros"; "ignore corner counts") a zone's gathering level: the level at which its common aggressive
--- monsters within 50 yalms of its points (90th percentile; NMs and event spawns left out) check too weak, and a
--- monster that checks too weak does not aggro (zone_entities.cpp; resting is the exception). The 2010 exp table's
--- too-weak gap: 7 levels at Lv1-5, 9 at 6-10, 10 at 11-15, 11 at 16-20, one more each 5 levels.
--- Was 1/12/20/22/35/45/55, 1/8/15/18/30/35, 1/12/30/35, 8/15/25.
 local HELM_ZONES = {
-    MINING     = { { 172, 1 }, { 143, 38 }, { 142, 38 }, { 196, 52 }, { 11, 63 }, { 12, 97 }, { 205, 95 } },  -- Zeruhn, Palborough, Yughott, Gusgen, Oldton, Newton, Ifrit's
-    LOGGING    = { { 101, 18 }, { 140, 22 }, { 104, 40 }, { 118, 43 }, { 123, 68 }, { 124, 69 } },            -- East Ronfaure, Ghelsba, Jugner, Buburimu, Yuhtunga, Yhoator
-    HARVESTING = { { 115, 19 }, { 145, 32 }, { 123, 55 }, { 124, 70 } },                                       -- West Sarutabaruta, Giddeus, Yuhtunga, Yhoator (Pashhow has no points here)
-    EXCAVATION = { { 117, 29 }, { 198, 52 }, { 173, 55 } },                                                   -- Tahrongi, Maze of Shakhrami, Korroloka
+    MINING     = { { 172, 1 }, { 143, 12 }, { 142, 20 }, { 196, 22 }, { 11, 35 }, { 12, 45 }, { 205, 55 } },  -- Zeruhn, Palborough, Yughott, Gusgen, Oldton, Newton, Ifrit's
+    LOGGING    = { { 101, 1 }, { 140, 8 }, { 104, 15 }, { 118, 18 }, { 123, 30 }, { 124, 35 } },             -- East Ronfaure, Ghelsba, Jugner, Buburimu, Yuhtunga, Yhoator
+    HARVESTING = { { 115, 1 }, { 145, 12 }, { 123, 30 }, { 124, 35 } },                                       -- West Sarutabaruta, Giddeus, Yuhtunga, Yhoator (Pashhow has no points here)
+    EXCAVATION = { { 117, 8 }, { 198, 15 }, { 173, 25 } },                                                    -- Tahrongi, Maze of Shakhrami, Korroloka
 }
 local HOME = { [0] = { 230, 231, 232 }, [1] = { 234, 235, 236 }, [2] = { 238, 239, 240, 241 } }
 
@@ -79,9 +73,6 @@ local busyPoint = {}           -- [npc id] = bot id gathering there
 local function note(text)
     print('[bots] ' .. text)
 end
-
--- (2026-12-16, Anil) bot listings priced by supply and demand while the AH simulator is off (bots_pricing.lua)
-local okPricing, pricing = pcall(require, 'modules/custom/lua/bots_pricing')
 
 local function rnd(a, b)
     return math.random(a, b)
@@ -154,11 +145,9 @@ end
 -- copies of one item and QUIET_TOTAL bot listings in all are up, and the rest goes to a shop. A listing that came back
 -- unsold (BotCollectReturns) is not listed again for NO_BUYER_FOR: that item goes to a shop (a char var that expires,
 -- so a server restart does not forget it).
--- (2026-12-16, Anil: "I want bots to have no caps") simulator off: no cap per bot, per item or in total (the server's
--- map.AH_LIST_LIMIT is 0, no limit, too); was 1 / 2 / 100
-local QUIET_LISTINGS = math.huge
-local QUIET_PER_ITEM = math.huge
-local QUIET_TOTAL    = math.huge
+local QUIET_LISTINGS = 1
+local QUIET_PER_ITEM = 2
+local QUIET_TOTAL    = 100
 local NO_BUYER_FOR   = 7 * 86400
 local MARKET_LOOK    = 300 -- seconds between two looks at the setting and at what is up
 
@@ -193,14 +182,6 @@ local function marketNow()
         end
     end
 
-    -- (2026-12-16) which bot listings sold since the last look, which came back unsold (bots_pricing.lua)
-    if not market.sim and okPricing then
-        local okL, err = pcall(pricing.look)
-        if not okL then
-            print('[bots] market look failed: ' .. tostring(err))
-        end
-    end
-
     return market
 end
 
@@ -232,10 +213,7 @@ function C.collectSales(bot)
     if type(BotCollectReturns) == 'function' then
         local ok, back = pcall(BotCollectReturns, bot:getID(), math.max(0, bot:getFreeSlotsCount() - 2))
         for _, r in ipairs((ok and back) or {}) do
-            -- (2026-12-16) with supply and demand prices (simulator off) it lists it again, cheaper (bots_pricing.lua)
-            if not okPricing or marketNow().sim then
-                bot:setCharVar(string.format('[Bot]NoBuyer%d', r.id), 1, os.time() + NO_BUYER_FOR)
-            end
+            bot:setCharVar(string.format('[Bot]NoBuyer%d', r.id), 1, os.time() + NO_BUYER_FOR)
             note(string.format('%s takes back %d x item %d: its auction listing did not sell', bot:getName(), r.qty, r.id))
         end
     end
@@ -726,174 +704,8 @@ local function rankUp(bot, craft)
     return false
 end
 
------------------------------------
--- (2026-12-14, Anil: "makes sense" - crafting by profit, real materials) the market a crafter sees: what is up on the
--- auction house (real listings of players, bots and, with it on, the AH simulator), what NPCs sell (guilds and
--- vendors, bots_npc_prices.lua) and what its bag holds. It picks a recipe by its expected profit and buys materials
--- from real listings first, then from an NPC. Nothing is conjured at a "fair price" any more.
------------------------------------
-local FAIL_LOSS   = 0.35   -- share of the materials a failed synthesis loses (the crystal, some of the rest)
-local AH_BUYS_MAX = 12     -- auction purchases for one session's materials (each is a database write)
-local BUY_KEEP    = 300    -- gil it keeps back when it buys materials
-
--- the auction house right now (not its own listings): [item id] = { n = listings, single = cheapest single price,
--- stack = cheapest stack price }. BotAucListings is one cached read for every caller (bots.cpp).
-local function aucBook(bot)
-    local book = {}
-    if type(BotAucListings) ~= 'function' then
-        return book
-    end
-
-    local ok, rows = pcall(BotAucListings, bot:getID(), 500)
-    for _, l in ipairs((ok and rows) or {}) do
-        local b = book[l.id]
-        if not b then
-            b = { n = 0 }
-            book[l.id] = b
-        end
-
-        b.n = b.n + 1
-        local list = l.stack and 'stacks' or 'singles'
-        b[list] = b[list] or {}
-        table.insert(b[list], l.price)
-    end
-
-    for _, b in pairs(book) do
-        for _, list in ipairs({ 'singles', 'stacks' }) do
-            if b[list] then
-                table.sort(b[list])
-            end
-        end
-
-        b.single = b.singles and b.singles[1] or nil
-        b.stack = b.stacks and b.stacks[1] or nil
-    end
-
-    return book
-end
-
--- that cheapest listing was bought: the next one is the cheapest now
-local function aucTake(b, stack)
-    local list = stack and b.stacks or b.singles
-    if list then
-        table.remove(list, 1)
-    end
-
-    b.single = b.singles and b.singles[1] or nil
-    b.stack = b.stacks and b.stacks[1] or nil
-    b.n = math.max(0, b.n - 1)
-end
-
-local stackSizes = {}
-local function stackSize(id)
-    local s = stackSizes[id]
-    if s == nil then
-        s = select(3, priceOf(id)) or 1
-        if type(GetReadOnlyItem) == 'function' then
-            local ok, v = pcall(function()
-                local item = GetReadOnlyItem(id)
-                return item and item:getStackSize()
-            end)
-            if ok and tonumber(v) and tonumber(v) > 0 then
-                s = tonumber(v)
-            end
-        end
-
-        s = math.max(1, s)
-        stackSizes[id] = s
-    end
-
-    return s
-end
-
--- the auction house answers here: an Auction House zone, or map.AH_ANYWHERE (the server's bid packet checks the zone)
-local function auctionHere(bot)
-    if xi.settings and xi.settings.map and tonumber(xi.settings.map.AH_ANYWHERE) == 1 then
-        return true
-    end
-
-    local ok, yes = pcall(function()
-        return bot:canUseMisc(xi.zoneMisc.AUCTION_HOUSE)
-    end)
-    return ok and yes or false
-end
-
--- the cheapest way to get one more of an item: gil per piece, or nil when no listing (withAuction) and no NPC has it
-local function unitCost(id, book, withAuction)
-    local best
-    local b = withAuction and book[id]
-    if b then
-        best = b.single
-        if b.stack then
-            local per = b.stack / stackSize(id)
-            if not best or per < best then
-                best = per
-            end
-        end
-    end
-
-    local cap = npcCap(id)
-    if cap and cap > 0 and (not best or cap < best) then
-        best = cap
-    end
-
-    return best
-end
-
-local function recipeNeeds(r, n)
-    local need = { [r[3]] = n }
-    for _, ing in ipairs(r[4]) do
-        need[ing] = (need[ing] or 0) + n
-    end
-
-    return need
-end
-
--- the chance a synthesis of a recipe this many levels above its skill succeeds (a guess at the era's curve)
-local function synthChance(lvl, recipeLvl)
-    local over = recipeLvl - lvl
-    if over <= 0 then
-        return 0.95
-    end
-
-    return math.max(0.3, 0.9 - over * 0.07)
-end
-
--- what one synthesis is worth to it: the result's fair price, less when the auction house already has plenty of it
--- (it may not sell), never less than a shop pays
-local function resultValue(r, book)
-    local id, qty = r[5], math.max(1, r[6] or 1)
-    local stock = (book[id] and book[id].n) or 0
-    local ah = (priceOf(id) or 0) * qty * math.max(0.2, 1 - 0.25 * stock)
-    return math.max(shopPrice(id) * qty, ah), stock
-end
-
--- expected gil from one synthesis (value x success - materials lost), or nil when it can't get the materials.
--- What it already holds counts at what a shop would pay for it (it could sell it); the rest at the cheapest price.
-local function recipeProfit(r, lvl, count, book, withAuction)
-    local cost = 0
-    for item, qty in pairs(recipeNeeds(r, 1)) do
-        local have = math.min(qty, count[item] or 0)
-        cost = cost + shopPrice(item) * have
-        if have < qty then
-            local unit = unitCost(item, book, withAuction)
-            if not unit then
-                return nil
-            end
-
-            cost = cost + unit * (qty - have)
-        end
-    end
-
-    local p = synthChance(lvl, r[2])
-    local value = resultValue(r, book)
-    return value * p - cost * (p + (1 - p) * FAIL_LOSS), cost
-end
-
--- a recipe of its craft: one just above its skill (where skill-ups happen) whose materials it can get, the more
--- profitable ones first; a merchant (or a bot saving up gil) also takes a recipe at or a little under its skill when
--- that pays better (fewer skill-ups, more gil)
-local function chooseRecipe(bot, craft, lvl, p)
+-- a recipe of its craft just above its skill (where skill-ups happen), whose materials it can get
+local function chooseRecipe(bot, craft, lvl)
     local list, near = {}, {}
     for _, r in ipairs(craftData().recipes) do
         if r[1] == craft then
@@ -906,136 +718,101 @@ local function chooseRecipe(bot, craft, lvl, p)
     end
 
     local count = inventory(bot)
-    local book = aucBook(bot)
-    local withAuction = auctionHere(bot)
-    local trader = p and (p.style == 'merchant' or (p.goal and p.goal.name == 'gil'))
-
-    local function scored(pool)
-        local out = {}
-        for _, r in ipairs(pool) do
-            local profit = recipeProfit(r, lvl, count, book, withAuction)
-            if profit then
-                out[#out + 1] = { r = r, profit = profit }
+    local made = craftData().made
+    local function obtainable(r)
+        for _, ing in ipairs(r[4]) do
+            if made[ing] and (count[ing] or 0) == 0 then
+                return false -- a crafted part it does not have (it may still buy one on the auction house later)
             end
         end
 
-        table.sort(out, function(a, b)
-            return a.profit > b.profit
-        end)
-        return out
-    end
-
-    if trader then
-        local all = {}
-        for _, pool in ipairs({ list, near }) do
-            for _, r in ipairs(pool) do
-                if r[2] >= lvl - 3 and r[2] <= lvl + 6 then
-                    all[#all + 1] = r
-                end
-            end
-        end
-
-        local s = scored(all)
-        if #s > 0 then
-            -- (a skill-up recipe within 10 percent of the best's profit still wins: it does want its skill too)
-            local best = s[1]
-            for _, e in ipairs(s) do
-                if e.r[2] > lvl and e.profit >= best.profit - math.abs(best.profit) * 0.1 then
-                    return e.r, e.profit
-                end
-            end
-
-            return best.r, best.profit
-        end
+        return true
     end
 
     for _, pool in ipairs({ list, near }) do
-        local s = scored(pool)
-        if #s > 0 then
-            local e = s[rnd(1, math.min(3, #s))] -- (one of the 3 most profitable: not all bots make the same thing)
-            return e.r, e.profit
+        local ok = {}
+        for _, r in ipairs(pool) do
+            if obtainable(r) then
+                ok[#ok + 1] = r
+            end
+        end
+
+        if #ok > 0 then
+            return pick(ok)
         end
     end
 
     return nil
 end
 
--- buys what is missing for n syntheses: the cheapest real auction listings first (in a town with an auction house),
--- then from an NPC that sells it (guild or vendor) at its shop price. Every purchase keeps BUY_KEEP gil back and needs
--- bag room. Returns how many syntheses it now has the materials for (0 .. n) and the gil it spent.
+-- buys what is missing for n syntheses: auction listings at about the usual price first (bots_economy.lua), else from a
+-- guild or vendor (gil). With "Bots buy only what is for sale" on, only what an NPC shop sells comes from there.
 local function buyMaterials(bot, r, n)
     local id = bot:getID()
-    local need = recipeNeeds(r, n)
-    local count = inventory(bot)
-    local book, withAuction = nil, auctionHere(bot)
-    local spent, aucBuys = 0, 0
+    local need = {}
+    need[r[3]] = n
+    for _, ing in ipairs(r[4]) do
+        need[ing] = (need[ing] or 0) + n
+    end
 
+    local count = inventory(bot)
+    local cost, missing = 0, {}
     for item, qty in pairs(need) do
         local short = qty - (count[item] or 0)
-        local size = stackSize(item)
-        -- 1. auction listings, cheapest first (a stack when it needs most of one and it is the cheaper way)
-        if short > 0 and withAuction and type(BotAucBuy) == 'function' then
-            book = book or aucBook(bot)
-            while short > 0 and aucBuys < AH_BUYS_MAX and book[item] and (book[item].single or book[item].stack) do
-                local b = book[item]
-                local stack = b.stack and size > 1 and short * 2 >= size and (not b.single or b.stack / size <= b.single)
-                local price = stack and b.stack or b.single
-                local cap = npcCap(item)
-                if not price or bot:getGil() < price + BUY_KEEP or bot:getFreeSlotsCount() < 1
-                    or (cap and price > cap * (stack and size or 1)) then
-                    break
-                end
-
-                local before = bot:getGil()
-                pcall(BotAucBuy, id, item, price, stack and true or false)
-                aucBuys = aucBuys + 1
-                if before - bot:getGil() < price then
-                    break -- (the listing went meanwhile, or the auction house refused: an NPC then)
-                end
-
-                spent = spent + price
-                note(string.format('%s buys %s of item %d on the auction house for %d gil (to craft %s)', bot:getName(),
-                    stack and 'a stack' or 'one', item, price, r[7]))
-                short = short - (stack and size or 1)
-                aucTake(b, stack)
-            end
-        end
-
-        -- 2. an NPC that sells it
-        local cap = npcCap(item)
-        if short > 0 and cap and cap > 0 then
-            local afford = math.floor(math.max(0, bot:getGil() - BUY_KEEP) / cap)
-            local qtyBuy = math.min(short, afford)
-            local slots = math.ceil(qtyBuy / size)
-            if slots > bot:getFreeSlotsCount() - 1 then
-                qtyBuy = math.max(0, (bot:getFreeSlotsCount() - 1) * size)
-                qtyBuy = math.min(qtyBuy, short, afford)
-            end
-
-            if qtyBuy > 0 then
-                bot:delGil(cap * qtyBuy)
-                local left = qtyBuy
-                while left > 0 do
-                    local chunk = math.min(left, size)
-                    bot:addItem(item, chunk)
-                    left = left - chunk
-                end
-
-                spent = spent + cap * qtyBuy
-                short = short - qtyBuy
-            end
+        if short > 0 then
+            local single = priceOf(item) or 100
+            missing[item] = short
+            cost = cost + single * short
         end
     end
 
-    -- how many syntheses it can do now
-    count = inventory(bot)
-    local per = recipeNeeds(r, 1)
-    local can = n
-    for item, q in pairs(per) do
-        can = math.min(can, math.floor((count[item] or 0) / q))
+    if cost == 0 then
+        return true
     end
 
-    return math.max(0, can), spent
+    if bot:getGil() < cost + 300 then
+        return false
+    end
+
+    local slots = 0
+    for _ in pairs(missing) do
+        slots = slots + 1
+    end
+
+    if bot:getFreeSlotsCount() < slots + 1 then
+        return false
+    end
+
+    local spent, listings = ECO.buyListed(bot, missing, priceOf, npcCap, 300)
+    if listings > 0 then
+        note(string.format('%s buys materials at the auction house: %d listing%s for %d gil', bot:getName(), listings, listings > 1 and 's' or '', spent))
+    end
+
+    -- (what is still short is checked again: listings may have cost a little more than the usual price)
+    local rest = 0
+    for item, qty in pairs(missing) do
+        if qty > 0 then
+            if ECO.only() and not npcCap(item) then
+                return false -- (nobody sells it: it crafts something else, and keeps what it bought for another day)
+            end
+
+            rest = rest + (priceOf(item) or 100) * qty
+        end
+    end
+
+    if bot:getGil() < rest then
+        return false
+    end
+
+    for item, qty in pairs(missing) do
+        if qty > 0 then
+            local single = priceOf(item) or 100
+            bot:delGil(single * qty)
+            bot:addItem(item, qty)
+        end
+    end
+
+    return true
 end
 
 local function startCraft(bot, st, p)
@@ -1046,21 +823,22 @@ local function startCraft(bot, st, p)
 
     rankUp(bot, p.craft)
     local lvl = craftLevel(bot, p.craft)
-    local r, profit = chooseRecipe(bot, p.craft, lvl, p)
+    local r = chooseRecipe(bot, p.craft, lvl)
     if not r then
         return false
     end
 
-    -- (2026-12-14) real materials: what it holds, then real auction listings, then an NPC; as many syntheses as that
-    -- gave it materials for
-    local n = buyMaterials(bot, r, rnd(SYNTHS[1], SYNTHS[2]))
-    if n < 1 then
+    local n = rnd(SYNTHS[1], SYNTHS[2])
+    while n > 1 and not buyMaterials(bot, r, n) do
+        n = n - 2
+    end
+
+    if n < 1 or not buyMaterials(bot, r, math.max(1, n)) then
         return false
     end
 
-    st.task = { kind = 'craft', recipe = r, left = n, at = now() + rnd(4, 10), craft = p.craft, startLvl = lvl }
-    note(string.format('%s crafts %s x%d (%s %d, recipe level %d, about %d gil profit each)', bot:getName(), r[7], n,
-        CRAFT_NAMES[p.craft], lvl, r[2], math.floor(profit or 0)))
+    st.task = { kind = 'craft', recipe = r, left = math.max(1, n), at = now() + rnd(4, 10), craft = p.craft, startLvl = lvl }
+    note(string.format('%s crafts %s x%d (%s %d, recipe level %d)', bot:getName(), r[7], math.max(1, n), CRAFT_NAMES[p.craft], lvl, r[2]))
     BotHeal(bot:getID(), false)
     BotStop(bot:getID())
     return true
@@ -1235,8 +1013,6 @@ local function marketStep(bot, task)
     local listed = false
     if #ah > 0 and listRoom(bot) > 0 then
         local mood = (0.85 + math.random() * 0.3 + (task.thrift - 2) * 0.05) * ECO.askRate()
-        local dynamic = okPricing and not marketNow().sim
-        local book = nil
         for _, r in ipairs(ah) do
             local stack = r.stack > 1 and r.qty >= r.stack
             local price = math.max(MIN_AH, math.floor(r.price * mood))
@@ -1248,36 +1024,10 @@ local function marketStep(bot, task)
                 price = math.min(price, cap * (stack and r.stack or 1))
             end
 
-            -- (2026-12-16) simulator off: the price comes from supply and demand (bots_pricing.lua); when a shop pays
-            -- about as much, it goes to a shop
-            local why = nil
-            if dynamic then
-                book = book or aucBook(bot)
-                local n = stack and r.stack or 1
-                local okP, p, w = pcall(pricing.price, r.id, stack, r.price, shopPrice(r.id) * n,
-                    (cap and cap * n) or nil, book)
-                if okP then
-                    price, why = p, w
-                    if price and price < MIN_AH then
-                        price, why = nil, (w or '') .. ': under ' .. MIN_AH .. ' gil'
-                    end
-                end
-            end
-
-            if not price then
-                if r.shopOk and sold < NPC_PER_STEP and shopSale(bot, r, task) then
-                    sold = sold + 1
-                    note(string.format('%s sells item %d to a shop instead of listing it (%s)', bot:getName(), r.id, why or '?'))
-                end
-            elseif BotAucSell(id, r.id, price, stack) then
+            if BotAucSell(id, r.id, price, stack) then
                 market.total = market.total + 1 -- (counted until the next look)
                 market.perItem[r.id] = (market.perItem[r.id] or 0) + 1
-                if dynamic then
-                    pcall(pricing.listed, id, r.id, stack, price)
-                end
-
-                note(string.format('%s puts %s %d on the auction house for %d gil%s', bot:getName(), stack and 'a stack of item' or 'item', r.id, price,
-                    why and (' (' .. why .. ')') or ''))
+                note(string.format('%s puts %s %d on the auction house for %d gil', bot:getName(), stack and 'a stack of item' or 'item', r.id, price))
                 task.sold = task.sold + 1
                 listed = true
                 break
@@ -1991,440 +1741,6 @@ local function thinkFish(bot, st)
     elseif math.random() < 0.5 then
         useBait(bot) -- it got away with the bait
     end
-end
-
------------------------------------
--- (2026-12-14, Anil: "I don't want free gil appearing from nowhere") the time it was away, played with real items
--- (for bots_growth.lua's catch-up at log in). Before, gathering, fishing and the market just added gil and crafting
--- took gil and gave skill. Now:
---   gathering: tries at the server's own HELM table of a gathering area of its level (bots_craft HELM_ZONES, the same
---     choice as online): obtain rate, weights, tool breaks and the items' daily caps; tools bought from a vendor
---   fishing: bites at a port's own fish (bots_craft_data fishing, the same rules as online); rod and bait bought
---   crafting: the recipe it would pick online (by profit), materials from its bag, real auction listings (when it
---     logs in where the auction house answers) and NPCs; real results, failures lose materials; skill as before
---   market: no gil; junk goes to a shop
--- What it got goes in its bag. Junk is sold to a shop at once (as a market visit would); what is worth listing waits
--- for its next market visit online, which lists it on the auction house with the online rules. What does not fit in
--- its bag is sold to a shop at the shop's price; what no shop buys is left behind. Gil only comes from those sales.
------------------------------------
-local OFF_GATHER_TRIES = 60   -- gathering tries an hour (walking between the points included)
-local OFF_BITES        = 70   -- bites an hour at the water
-local OFF_SYNTHS       = 30   -- syntheses an hour
-local OFF_KEEP_FREE    = 2    -- bag places it keeps free
-
--- a tally { [id] = qty } into its bag, whole stacks at a time, while it has room; returns what did not fit
-local function stow(bot, got)
-    local left = {}
-    for id, qty in pairs(got) do
-        local size = stackSize(id)
-        while qty > 0 and bot:getFreeSlotsCount() > OFF_KEEP_FREE do
-            local chunk = math.min(qty, size)
-            local ok = pcall(function()
-                bot:addItem(id, chunk)
-            end)
-            if not ok then
-                break
-            end
-
-            qty = qty - chunk
-        end
-
-        if qty > 0 then
-            left[id] = qty
-        end
-    end
-
-    return left
-end
-
--- junk out of its bag to a shop (what its next market visit would sell to a shop; anything worth a listing stays)
-local function offlineShop(bot, out)
-    local _, shop = sellPlan(bot, wanted(bot, craftOfBot(bot)), 'bazaar')
-    local task = {}
-    for _, r in ipairs(shop) do
-        shopSale(bot, r, task)
-    end
-
-    out.shopGil = (out.shopGil or 0) + (task.shopGil or 0)
-    out.shopped = (out.shopped or 0) + (task.shopped or 0)
-end
-
--- what it got into its bag; junk sold first when room runs out; what still does not fit goes to a shop
-local function bank(bot, got, out)
-    local left = stow(bot, got)
-    if next(left) then
-        offlineShop(bot, out)
-        left = stow(bot, left)
-    end
-
-    for id, qty in pairs(left) do
-        local gil = shopPrice(id) * qty
-        if gil > 0 then
-            bot:addGil(gil)
-            out.shopGil = (out.shopGil or 0) + gil
-            out.shopped = (out.shopped or 0) + 1
-        else
-            out.leftBehind = (out.leftBehind or 0) + qty
-        end
-    end
-end
-
-local function tallyCount(t)
-    local n = 0
-    for _, q in pairs(t) do
-        n = n + q
-    end
-
-    return n
-end
-
--- hours of gathering; days: real days away (the items' daily caps). Returns { items, shopGil, ... } or nil
-function C.offlineGather(bot, hours, days, out)
-    local p = C.personality(bot)
-    local kind = p.helm
-    local zoneId = gatherZone(bot, kind)
-    if not zoneId then
-        kind = 'LOGGING'
-        zoneId = gatherZone(bot, kind)
-    end
-
-    local info = helmInfo(kind)
-    local zi = info and zoneId and info.zone and info.zone[zoneId]
-    if not zi or type(zi.drops) ~= 'table' or #zi.drops == 0 then
-        return nil
-    end
-
-    local weights = {}
-    for i, d in ipairs(zi.drops) do
-        if d[2] then
-            weights[i] = d[1]
-        end
-    end
-
-    if next(weights) == nil then
-        return nil
-    end
-
-    out = out or {}
-    local tool = info.tool
-    local price = TOOL_PRICE[tool] or 300
-    local fromBag = inventory(bot)[tool] or 0
-    local usedBag, bought, inHand = 0, 0, false
-    local gilFree = bot:getGil() - 200
-    local tries = math.floor(hours * OFF_GATHER_TRIES * (0.8 + math.random() * 0.4))
-    local capDays = math.max(1, math.ceil(days or 1))
-    local got, taken = {}, {}
-    local obtain, breakRate = tonumber(zi.obtainRate) or 90, tonumber(zi.breakRate) or 10
-    local done = 0
-    for _ = 1, tries do
-        -- a tool in hand: one from its bag, else one bought from a vendor
-        if not inHand then
-            if usedBag < fromBag then
-                usedBag = usedBag + 1
-            elseif (bought + 1) * price <= gilFree then
-                bought = bought + 1
-            else
-                break -- (out of tools and gil)
-            end
-
-            inHand = true
-        end
-
-        done = done + 1
-        if math.random() * 100 < obtain then
-            local item = zi.drops[weighted(weights)][2]
-            local limit = zi.dailyCap and zi.dailyCap[item]
-            if not limit or (taken[item] or 0) < limit * capDays then
-                taken[item] = (taken[item] or 0) + 1
-                got[item] = (got[item] or 0) + 1
-            end
-        end
-
-        if math.random() * 100 < breakRate then
-            inHand = false
-        end
-    end
-
-    if done == 0 then
-        return nil
-    end
-
-    -- the tools: the bag's ones that broke go, the bought ones are paid for, the one still in hand stays
-    local broken = usedBag + bought - (inHand and 1 or 0)
-    local bagBroken = math.min(usedBag, broken)
-    if bagBroken > 0 then
-        pcall(function()
-            bot:delItem(tool, bagBroken)
-        end)
-    end
-
-    if bought > 0 then
-        bot:delGil(bought * price)
-        out.toolGil = (out.toolGil or 0) + bought * price
-        if inHand and usedBag <= bagBroken then
-            got[tool] = (got[tool] or 0) + 1 -- (a bought tool still whole: it keeps it)
-        end
-    end
-
-    local items = tallyCount(got) - ((got[tool] and inHand and bought > 0) and 1 or 0)
-    bank(bot, got, out)
-    out.gathered = (out.gathered or 0) + items
-    out.gatherKind = string.lower(kind)
-    return out
-end
-
--- hours of fishing at a port of its nation (Selbina and Mhaura from level 15). Returns out or nil
-function C.offlineFish(bot, hours, out)
-    local ok, nation = pcall(function()
-        return bot:getNation()
-    end)
-    local zones = {}
-    for _, z in ipairs(FISH_HOME[(ok and nation) or 0] or FISH_HOME[0]) do
-        zones[#zones + 1] = z
-    end
-
-    if bot:getMainLvl() >= 15 then
-        zones[#zones + 1] = 248
-        zones[#zones + 1] = 249
-    end
-
-    local usable = {}
-    for _, z in ipairs(zones) do
-        if (craftData().fishing or {})[z] then
-            usable[#usable + 1] = z
-        end
-    end
-
-    if #usable == 0 then
-        return nil
-    end
-
-    out = out or {}
-    local zoneId = pick(usable)
-    local fish = craftData().fishing[zoneId]
-    local count = inventory(bot)
-    local gilFree = bot:getGil() - 200
-    local spent = 0
-    if (count[ROD] or 0) == 0 then
-        if gilFree < ROD_PRICE + BAIT_PRICE * 12 or bot:getFreeSlotsCount() <= OFF_KEEP_FREE then
-            return nil
-        end
-
-        bot:delGil(ROD_PRICE)
-        bot:addItem(ROD, 1)
-        spent = spent + ROD_PRICE
-    end
-
-    local baitBag, baitBagUsed, baitBought = count[BAIT] or 0, 0, 0
-    local function takeBait()
-        if baitBagUsed < baitBag then
-            baitBagUsed = baitBagUsed + 1
-            return true
-        end
-
-        if spent + (baitBought + 1) * BAIT_PRICE <= gilFree then
-            baitBought = baitBought + 1
-            return true
-        end
-
-        return false
-    end
-
-    local real = 0
-    pcall(function()
-        real = bot:getCharSkillLevel(FISH_SKILL) or 0
-    end)
-    local real0 = real
-    local got = {}
-    local bites = math.floor(hours * OFF_BITES * (0.8 + math.random() * 0.4))
-    for _ = 1, bites do
-        local skill = math.floor(real / 10)
-        local w = {}
-        for i, f in ipairs(fish) do
-            if f[2] <= skill + 15 then
-                w[i] = math.max(1, f[3])
-            end
-        end
-
-        if next(w) == nil then
-            break
-        end
-
-        local f = fish[weighted(w)]
-        local landChance = math.max(0.1, math.min(0.9, 0.85 - (f[2] - skill) * 0.04))
-        if math.random() < landChance then
-            if not takeBait() then
-                break
-            end
-
-            got[f[1]] = (got[f[1]] or 0) + 1
-            if f[2] > skill and real < 1000 and math.random() < 0.35 then
-                real = math.min(1000, real + rnd(1, 3))
-            end
-        elseif math.random() < 0.5 then
-            if not takeBait() then
-                break
-            end
-        end
-    end
-
-    -- the bait: what it used from its bag goes, what it bought is paid for (a bought pack's rest goes in its bag:
-    -- bait is sold in 12s)
-    if baitBagUsed > 0 then
-        pcall(function()
-            if bot:getEquipID(3) == BAIT then
-                bot:unequipItem(3)
-            end
-
-            bot:delItem(BAIT, baitBagUsed)
-        end)
-    end
-
-    if baitBought > 0 then
-        local packs = math.ceil(baitBought / 12)
-        spent = spent + packs * 12 * BAIT_PRICE
-        bot:delGil(packs * 12 * BAIT_PRICE)
-        local rest = packs * 12 - baitBought
-        if rest > 0 then
-            got[BAIT] = (got[BAIT] or 0) + rest
-        end
-    end
-
-    if real > real0 then
-        pcall(function()
-            bot:setSkillLevel(FISH_SKILL, real)
-        end)
-    end
-
-    local caught = tallyCount(got) - (got[BAIT] or 0)
-    bank(bot, got, out)
-    out.fished = (out.fished or 0) + caught
-    out.fishGil = (out.fishGil or 0) + spent
-    out.fishSkill = math.floor(real / 10) > math.floor(real0 / 10) and math.floor(real / 10) or nil
-    return out
-end
-
--- hours of crafting: the recipes it would choose online, real materials, real results. Skill at about the old
--- offline pace while it has materials (10 tenths an hour at level 0, slower the higher it gets). Returns out or nil
-function C.offlineCraft(bot, hours, out)
-    local p = C.personality(bot)
-    rankUp(bot, p.craft)
-    local lvl0, skill = craftLevel(bot, p.craft)
-    local real = 0
-    pcall(function()
-        real = bot:getCharSkillLevel(skill) or 0
-    end)
-    local rank = 0
-    pcall(function()
-        rank = bot:getSkillRank(skill) or 0
-    end)
-
-    out = out or {}
-    local planned = math.floor(hours * OFF_SYNTHS * (0.8 + math.random() * 0.4))
-    local done, ok, failed, spent = 0, 0, 0, 0
-    local madeNames = {}
-    for _ = 1, 12 do -- (sessions: a recipe each)
-        if done >= planned then
-            break
-        end
-
-        if bot:getFreeSlotsCount() <= OFF_KEEP_FREE + 1 then
-            offlineShop(bot, out)
-            if bot:getFreeSlotsCount() <= OFF_KEEP_FREE + 1 then
-                break
-            end
-        end
-
-        local lvl = math.floor(real / 10)
-        local r = chooseRecipe(bot, p.craft, lvl, p)
-        if not r then
-            break
-        end
-
-        local n, s = buyMaterials(bot, r, math.min(planned - done, rnd(SYNTHS[1], SYNTHS[2]) * 2))
-        spent = spent + (s or 0)
-        if n < 1 then
-            break
-        end
-
-        local per = recipeNeeds(r, 1)
-        local used, got = {}, {}
-        local made = 0
-        for _ = 1, n do
-            local level = math.floor(real / 10)
-            if math.random() < synthChance(level, r[2]) then
-                made = made + math.max(1, r[6] or 1)
-                ok = ok + 1
-                for item, q in pairs(per) do
-                    used[item] = (used[item] or 0) + q
-                end
-            else
-                failed = failed + 1
-                used[r[3]] = (used[r[3]] or 0) + 1 -- (the crystal always goes)
-                for _, ing in ipairs(r[4]) do
-                    if math.random() < FAIL_LOSS then
-                        used[ing] = (used[ing] or 0) + 1
-                    end
-                end
-            end
-
-            -- a skill-up: only from a recipe above its skill, at the old offline pace
-            local cap = (rank + 1) * 100
-            if r[2] > level and real < cap and math.random() < (10 / (1 + level / 15)) / OFF_SYNTHS then
-                real = real + 1
-            end
-
-            if real >= cap and rank < 9 and math.floor(real / 10) >= (rank + 1) * 10 then
-                rank = rank + 1 -- (the guild's test item: as online, rankUp below)
-            end
-
-            done = done + 1
-        end
-
-        for item, q in pairs(used) do
-            pcall(function()
-                bot:delItem(item, q)
-            end)
-        end
-
-        if made > 0 then
-            got[r[5]] = made
-            bank(bot, got, out)
-            madeNames[#madeNames + 1] = string.format('%d %s', made, r[7])
-        end
-    end
-
-    if real > 0 then
-        pcall(function()
-            bot:setSkillLevel(skill, real)
-        end)
-        for _ = 1, 3 do
-            if not rankUp(bot, p.craft) then
-                break
-            end
-        end
-    end
-
-    if done == 0 then
-        return nil
-    end
-
-    out.synths = (out.synths or 0) + done
-    out.synthOk = (out.synthOk or 0) + ok
-    out.craftGil = (out.craftGil or 0) + spent
-    out.made = madeNames
-    out.craftLvl0, out.craftLvl, out.craftName = lvl0, math.floor(real / 10), CRAFT_NAMES[p.craft]
-    return out
-end
-
--- (bots_growth.lua: the crystals its kills dropped) items into its bag the same way
-C.offlineBank = bank
-
--- market hours away: no gil from nowhere; its junk goes to a shop (its listings wait for its next visit online)
-function C.offlineMarket(bot, out)
-    out = out or {}
-    offlineShop(bot, out)
-    return out
 end
 
 -----------------------------------

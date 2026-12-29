@@ -283,3 +283,7 @@ xi_data_schema
 # Id maps for console clients (res/compatibility/<version>/*.bin, built by the FFXI-PS2 tools). Keep them tracked even if
 # a broad *.bin rule is ever added above.
 !/res/compatibility/**/*.bin
+# Personal snapshots and requests for the XIFO stable
+/modules/custom/lua/app_stable_sheet.txt
+/modules/custom/lua/app_stable_wishes.txt
+/modules/custom/lua/app_stable_wishes.txt.part

@@ -23,7 +23,7 @@ xi.jobAbility = { CALL_WYVERN = 61, FIGHT = 69, HEEL = 70, LEAVE = 71, REWARD = 
 local ammo, animator = nil, true
 local function needsPet(p) return p:getPet() and 0 or 215, 0 end
 xi.job_utils = {
-    beastmaster = { checkCallBeast = function() return ammo == 'jug' and 0 or 1, 0 end, checkReward = function() return ammo == 'food' and 0 or 1, 0 end },
+    beastmaster = { checkFight = function(p) return p.refuseFight and 1 or 0 end, checkCallBeast = function() return ammo == 'jug' and 0 or 1, 0 end, checkReward = function() return ammo == 'food' and 0 or 1, 0 end },
     dragoon = { abilityCheckCallWyvern = function() return 0, 0 end },
     puppetmaster = { onAbilityCheckActivate = function() return 0, 0 end, onAbilityCheckRepair = function() return ammo == 'oil' and 0 or 1, 0 end },
 }
@@ -40,7 +40,14 @@ local C = R.COMMANDS
 local GM = dofile(SERVER .. '/modules/custom/lua/gambits_member.lua')
 local ids = 0
 local function foe(id) return { getID = function() return id end, isAlive = function() return true end } end
-local function pet(hpp, target) return { getHPP = function() return hpp end, getTarget = function() return target end } end
+local function pet(hpp, target, other)
+    return
+    {
+        getHPP = function() return hpp end,
+        getTarget = function() return target end,
+        isAutomaton = function() return not other end,
+    }
+end
 local function you(job, lvl, hasPet, target)
     ids = ids + 1
     local p = { id = ids, pet = hasPet, target = target, vars = {}, recasts = {}, used = {}, said = {}, listeners = {}, dist = 3, mp = 100, over = 0, area = true }
@@ -104,6 +111,14 @@ check(ask(q, C.HEEL) == 140 and ask(q, C.RELEASE) == 139, 'Retrieve, Deactivate'
 check(ask(q, C.REPAIR) == nil and ask(q, C.REPAIR) == nil and #q.said == 1, 'Repair without oil: said once')
 ammo = 'oil'
 check(ask(q, C.REPAIR) == 137, 'Repair with oil')
+
+-- PUP/SMN with an avatar out. None of the automaton rules can act on it, even with oil equipped.
+local other = you(PUP, 75, pet(40, foe(8), true), foe(7))
+for _, command in ipairs({ C.FIGHT, C.HEEL, C.RELEASE, C.REPAIR, C.MANEUVER }) do
+    check(ask(other, command) == nil, 'refuses automaton command ' .. command .. ' on a different pet')
+end
+check(#other.used == 0 and #other.said == 0 and other:getLocalVar('GAMBIT_PET_NEXT') == 0, 'no side effects on a different pet')
+
 q.pet = pet(100)
 check(ask(q, C.REPAIR) == nil, 'nothing to repair')
 check(ask(q, C.MANEUVER) == 145 and ask(q, C.MANEUVER + R.WHICH_STEP * 7) == 147, 'maneuvers: the next one, the named one')
@@ -119,6 +134,34 @@ ammo = 'jug'
 check(ask(b, C.CALL) == 85, 'with one: Call Beast')
 b.pet, b.target, ammo = pet(40), foe(7), 'food'
 check(ask(b, C.FIGHT) == 69 and ask(b, C.REWARD) == 78 and ask(b, C.RELEASE) == 71, 'Fight, Reward, Leave')
+-- The real useJobAbility has no return value. The engine can refuse to enter the ability state.
+dofile(SERVER .. '/scripts/enum/action.lua')
+local bst = you(BST, 50, pet(40), foe(7))
+bst.action = xi.action.category.BASIC_ATTACK
+function bst:getCurrentAction() return self.action end
+function bst:useJobAbility(id, target)
+    if self.accept then
+        self.action = xi.action.category.JOBABILITY_FINISH
+        self.used[#self.used + 1] = { id, target }
+    end
+end
+
+ammo = nil
+check(ask(bst, C.REWARD) == nil and bst.said[1]:find('Equip Pet Food in Ammo', 1, true), 'a player gets the equipped food requirement')
+ammo = 'food'
+check(ask(bst, C.REWARD) == nil and bst:getLocalVar('GAMBIT_PET_NEXT') == 0, 'a refused Reward leaves the pet timer open')
+bst.accept, bst.refuseFight = true, true
+check(ask(bst, C.FIGHT) == nil, 'Fight waits for a legal target')
+bst.refuseFight = false
+function bst:checkDistance(other) return other == self.pet and self.petDistance or 3 end
+bst.petDistance = 25.1
+check(ask(bst, C.FIGHT) == nil and bst:getLocalVar('GAMBIT_PET_NEXT') == 0,
+    'an in-range enemy with a pet beyond the command radius does not consume Fight')
+bst.action, bst.petDistance = xi.action.category.BASIC_ATTACK, 25
+check(ask(bst, C.FIGHT) == 69, 'Fight enters a new ability state at the exact pet range boundary')
+check(ask(bst, C.REWARD) == nil, 'a previous ability state is not a new success')
+bst.action = xi.action.category.BASIC_ATTACK
+check(ask(bst, C.REWARD) == 78, 'Reward retries when the player is free')
 local d = you(DRG, 50, nil)
 check(ask(d, C.CALL) == 61, 'Call Wyvern')
 d.pet, d.target = pet(100), foe(7)

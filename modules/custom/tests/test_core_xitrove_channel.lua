@@ -53,7 +53,7 @@ xi.addonChannel = { packet = 0x1F0, version = 1 }
 check(ask('2 abcd1 chan 1') == 'XT1|abcd1|1|err|badreq|-\nXT1|abcd1|end|1', 'a word too many: ' .. ask('2 abcd1 chan 1'))
 check(ask('1 abcd1 chan') == 'XT1|abcd1|1|err|version|2\nXT1|abcd1|end|1', 'protocol 1: ' .. ask('1 abcd1 chan'))
 check(ask('2 abcd1 nosuch') == 'XT1|abcd1|1|err|badreq|-\nXT1|abcd1|end|1', 'an unknown request still badreq')
-check(string.find(ask('chan'), 'use the XITrove addon', 1, true) ~= nil, 'typed by hand: the plain line')
+check(string.find(ask('chan'), 'use the Trove addon', 1, true) ~= nil, 'typed by hand: the plain line')
 
 io.write(string.format('\ncore_xitrove_channel: %d passed, %d failed\n', passed, failed))
 if rawget(_G, 'CORE_TEST_HARNESS') then return failed end

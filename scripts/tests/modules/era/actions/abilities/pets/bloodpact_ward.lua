@@ -75,7 +75,11 @@ describe('Era Blood Pact: Ward', function()
         assert(effectId == xi.effect.HASTE, string.format('expected Haste, got %s', effectId))
         assert(effect.duration == 120, string.format('expected 120 seconds, got %s', effect.duration))
         assert(effect.power == 1494, string.format('expected power 1494, got %s', effect.power))
-        assert(effect.tier == 1, string.format('expected tier 1, got %s', effect.tier))
+        if xi.pre(xi.expansion.WOTG) then
+            assert(effect.tier == 1, string.format('expected tier 1, got %s', tostring(effect.tier)))
+        else
+            assert(effect.tier == nil, 'WotG Hastega should use the default Haste tier')
+        end
     end)
 
     describe('every Ward blood pact #exhaustive', function()

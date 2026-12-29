@@ -85,6 +85,27 @@ local function world(hp, mp, row, engine, pets)
 end
 local function sitting(W) return W.bot.anim == 33 and W.st.resting == true end
 
+-- A Super Ether takes ten seconds. At 5% MP the 20% rest row must wait
+-- until the action ends, both in the field and in camp.
+xi.action = { category = { ITEM_USING = 28 } }
+for _, atCamp in ipairs({ false, true }) do
+    local patient = world(100, 5, 20)
+    local camp = atCamp and {} or nil
+    local label = atCamp and 'camp' or 'follow'
+    patient.bot.vars.GAMBIT_ITEM_AT = now
+    patient.bot.action = xi.action.category.ITEM_USING
+    function patient.bot:getCurrentAction()
+        return self.action
+    end
+
+    patient.run(10, nil, camp)
+    check(patient.sits == 0, string.format('%s: no rest during the ten second item', label))
+    check(patient.meals == 0, string.format('%s: no food attempted during the item', label))
+    patient.bot.action = 0
+    patient.run(2, nil, camp)
+    check(sitting(patient) and patient.sits == 1, string.format('%s: rests once if still low afterwards', label))
+end
+
 -- 1. the line is the row's own, for HP and MP; down until both are full
 local W = world(100, 99, 100)
 W.run(7)
@@ -186,6 +207,21 @@ end
 
 W = world(100, 95, 100) W.run(2, nil, camp)
 check(sitting(W), 'camp, rest 100: 95 % sits')
+CAMP_REST = false
+W.run(1, nil, camp)
+check(not sitting(W), 'switching camp rest off stands a seated member up before full MP')
+CAMP_REST = true
+local height = 30
+function W.bot:getPos() return { x = 0, y = height, z = 0 } end
+W.run(6, nil, camp)
+check(not sitting(W), 'the same map coordinates on another floor are outside the camp')
+height = 0
+W.run(1, nil, camp)
+check(sitting(W), 'the member rests after reaching the right floor')
+W = world(100, 95, 100)
+function W.bot:getPos() return { x = 0, y = 3.5, z = 0 } end
+W.run(2, nil, camp)
+check(sitting(W), 'a camp on a slope: a member a few yalms higher than the spot sits at once')
 W = world(100, 70, 50) W.run(5, nil, camp)
 check(W.sits == 0, 'camp, rest 50: 70 % stands (the row, not the 75 % of before)')
 W = world(60, 60, 0) W.run(5, nil, camp)

@@ -37,6 +37,8 @@ local JOB =
     PLD = xi.job.PLD, DRK = xi.job.DRK, BST = xi.job.BST, BRD = xi.job.BRD, RNG = xi.job.RNG,
     SAM = xi.job.SAM, NIN = xi.job.NIN, DRG = xi.job.DRG, SMN = xi.job.SMN, BLU = xi.job.BLU, COR = xi.job.COR,
     PUP = xi.job.PUP,
+    -- (2026-12-27) the optional jobs: asked for and listed only while their switch is on (jobOpen)
+    DNC = 19, SCH = 20, GEO = 21, RUN = 22,
 }
 local ALIAS = { PAL = 'PLD' }
 local NAMES = {}
@@ -50,6 +52,15 @@ local V = { holder = '[BotJob]Holder', untilAt = '[BotJob]Until', main = '[BotJo
 local okJobs, jobs = pcall(require, 'modules/custom/lua/bots_jobs')
 if not okJobs or type(jobs) ~= 'table' then
     jobs = nil
+end
+
+-- the era's 18 jobs always; an optional job with its switch (bots_jobs.lua J.open)
+local function jobOpen(job)
+    if job == nil or job <= 18 then
+        return job ~= nil
+    end
+
+    return jobs ~= nil and type(jobs.open) == 'function' and jobs.open(job) == true
 end
 
 local okGear, gear = pcall(require, 'modules/custom/lua/bots_gear')
@@ -102,7 +113,8 @@ local function parseJob(text)
 
     local key = string.upper(text)
     key = ALIAS[key] or key
-    return JOB[key]
+    local job = JOB[key]
+    return jobOpen(job) and job or nil
 end
 
 local function jobText(bot)
@@ -119,8 +131,8 @@ local function levelledList(bot)
     local list = {}
     -- (2026-12-02 test) jobs it has played: past level 1 (every basic job starts there), and the one it is on now
     local main = bot:getMainJob()
-    for job = 1, 18 do
-        if hasJob(bot, job) and (jobLevel(bot, job) > 1 or job == main) then
+    for job = 1, 22 do
+        if jobOpen(job) and hasJob(bot, job) and (jobLevel(bot, job) > 1 or job == main) then
             list[#list + 1] = { job = job, lvl = jobLevel(bot, job) }
         end
     end
@@ -903,6 +915,8 @@ local function sweep()
             local player = GetPlayerByID and GetPlayerByID(r.playerId) or nil
             if not bot or not player or t - r.since > RETURN_FOR or not inParty(bot, r.playerId) or bot:getZoneID() == player:getZoneID() then
                 returning[id] = nil
+            elseif xi.callTimer and select(2, xi.callTimer.left(player, id)) == 'fight' then
+                r.since = t -- (2026-12-22, review: travel time) never into a fight, as the zone follow: it waits (bounded there)
             elseif t >= (bot:getCharVar('[Bot]BackAt') or 0) + RETURN_GRACE then
                 returning[id] = nil
                 local pos = player:getPos()
@@ -995,8 +1009,8 @@ end
 -- { { job = id, name = 'WHM', level = n }, ... } highest first, and the current main/sub text
 function api.describe(bot)
     local out = {}
-    for id = 1, 18 do
-        if hasJob(bot, id) then
+    for id = 1, 22 do
+        if jobOpen(id) and hasJob(bot, id) then
             out[#out + 1] = { job = id, name = NAMES[id], level = jobLevel(bot, id) }
         end
     end

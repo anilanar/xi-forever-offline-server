@@ -125,13 +125,18 @@ local SPELL_MAX_LV = 75    -- spells offered in the catalog: learnable at this l
 -- (Gambits-only plan, cap ws1) w = ws: a weapon skill on the mate's enemy, NAME = BEST or the weapon skill (xi.weaponskill)
 -- (2026-12-09, cap smart1) h = curefit: the Cure tier that fits the target's missing HP, without a NAME; a = cleanse: the
 -- spell that removes one of the ailments ticked in NAME (a number 1-511, squad_smart.lua S.AILMENTS)
+-- (2026-12-26, cap smart3) u = keepbuffs: NAME = the ticked buffs (1-65535, squad_smart.lua S.BUFFS); d = weaken: NAME = the ticked
+-- enfeebles + 128 x what to do about resists (S.WEAKEN, S.RESIST)
+-- (2026-12-26, cap smart4) l = regenfit: the Regen tier that fits the target's missing HP, without a NAME; q = curagafit: the Curaga
+-- tier that NAME hurt members (2-6) need
 local ACTIONS      = { f = 'family', j = 'ja', s = 'spell', r = 'ranged', n = 'nuke', b = 'burst', c = 'burstcap', g = 'gaweak', p = 'pact', e = 'enweak', i = 'item',
-                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
+                       t = 'pet', w = 'ws', h = 'curefit', a = 'cleanse', z = 'erase', u = 'keepbuffs', d = 'weaken', l = 'regenfit', q = 'curagafit', -- (2026-12-12, cap shot1) x = shot: a ranged attack with the ammunition NAME (custom/v2/ammo.lua)
                        k = 'sata', -- (2026-12-12, cap sata1) k = sata: Sneak + Trick Attack, then the weapon skill NAME (BEST or one by name)
+                       y = 'rune', -- (2026-12-27, cap rune1) y = rune: Rune to fit, without a NAME (squad_rulesets.lua)
                        x = 'shot' } -- (2026-12-10, cap smart2) z = erase: NAME = the ticked erasable effects (1-32767)
 local ACTION_CODE  = { family = 'f', ja = 'j', spell = 's', ranged = 'r', nuke = 'n', burst = 'b', burstcap = 'c', gaweak = 'g', pact = 'p', enweak = 'e', item = 'i',
-                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', shot = 'x', sata = 'k' }
-local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
+                       pet = 't', ws = 'w', curefit = 'h', cleanse = 'a', erase = 'z', keepbuffs = 'u', weaken = 'd', regenfit = 'l', curagafit = 'q', shot = 'x', sata = 'k', rune = 'y' }
+local NAMED        = { family = true, ja = true, spell = true, burstcap = true, pact = true, item = true, pet = true, ws = true, cleanse = true, erase = true, shot = true, sata = true, keepbuffs = true, weaken = true, curagafit = true }  -- the kinds with a NAME (squad_rulesets.lua ACTION_KINDS)
 -- the targets the editor offers (ai.t names; the engine's job groups: TANK = PLD/RUN, CASTER = WHM BLM RDM BRD SMN BLU
 -- SCH GEO RUN, MELEE = the melee jobs, RANGED = RNG/COR; PARTY takes the first member in party order that matches;
 -- PARTY_LOWEST_HPP the member with the lowest HP% that matches - only with the batch's map server)
@@ -188,6 +193,20 @@ local function abilityLoaded(id)
 end
 
 local G = {}  -- exported for the tests only (returned below)
+-- (2026-12-25) Scholar, Dancer, Geomancer, Rune Fencer: which are open here, and their data overlay
+-- (2026-12-26) asked for by name, and done without where the file cannot be found (the kit's Gambits tests load this
+-- file by itself): then the optional jobs are simply closed
+local okOptionalJobs, optionalJobs = pcall(require, 'modules/custom/lua/squad_optional_jobs')
+if not okOptionalJobs or type(optionalJobs) ~= 'table' then
+    optionalJobs =
+    {
+        LAST           = 22,
+        open           = function() return false end,
+        openNames      = function() return '' end,
+        patchAbilities = function(data) return data end,
+        patchSpells    = function(data) return data end,
+    }
+end
 G.contentEnabled, G.abilityLoaded = contentEnabled, abilityLoaded
 local unpackList = unpack or table.unpack -- (LuaJIT / Lua 5.4)
 
@@ -456,7 +475,8 @@ local function replyCatalog(player, id, lists, kinds)
 end
 
 local JOBS = { WAR = 1, MNK = 2, WHM = 3, BLM = 4, RDM = 5, THF = 6, PLD = 7, DRK = 8, BST = 9, BRD = 10, RNG = 11, SAM = 12,
-               NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18 }
+               NIN = 13, DRG = 14, SMN = 15, BLU = 16, COR = 17, PUP = 18,
+               DNC = 19, SCH = 20, GEO = 21, RUN = 22 } -- (2026-12-25) optional jobs (squad_optional_jobs.lua)
 local function jobName(id)
     for name, value in pairs(JOBS) do
         if value == id then
@@ -612,7 +632,7 @@ function G.decodeRule(text, index)
 
     local kind = ACTIONS[f[7]]
     if kind == nil then
-        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x or k'
+        return nil, 'rule ' .. index .. ': the action must be f, s, j, r, n, b, c, g, p, e, i, t, w, h, a, z, x, k, u, d, l or q'
     end
 
     if f[1] ~= '1' and f[1] ~= '0' then
@@ -649,6 +669,16 @@ function G.decodeRule(text, index)
         action = { kind, tonumber(f[8]) }
         if action[2] == nil then
             return nil, 'rule ' .. index .. ': Erase needs its effects as a number'
+        end
+    elseif kind == 'curagafit' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': Curaga to fit needs how many members must be hurt'
+        end
+    elseif kind == 'keepbuffs' or kind == 'weaken' then
+        action = { kind, tonumber(f[8]) }
+        if action[2] == nil then
+            return nil, 'rule ' .. index .. ': ' .. (kind == 'weaken' and 'Weaken enemy' or 'Keep buffs up') .. ' needs its spells as a number'
         end
     end
 
@@ -1032,6 +1062,16 @@ function G.encodeRule(rule, index)
         end
     elseif rule.action[1] == 'erase' then
         name = whole(name) and name >= 1 and name <= 32767 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'curagafit' then
+        name = whole(name) and name >= 2 and name <= 6 and string.format('%d', name) or nil
+        if name == nil then
+            return nil
+        end
+    elseif rule.action[1] == 'keepbuffs' or rule.action[1] == 'weaken' then
+        name = whole(name) and name >= 1 and name <= (rule.action[1] == 'weaken' and 383 or 65535) and string.format('%d', name) or nil
         if name == nil then
             return nil
         end
@@ -1958,6 +1998,16 @@ function G.capsMore2()
         words[#words + 1] = 'sata1'
     end
 
+    -- (2026-12-26) smart3: the actions "keepbuffs" (kind u) and "weaken" (kind d)
+    if R ~= nil and type(R.smartKeepReady) == 'function' and R.smartKeepReady() then
+        words[#words + 1] = 'smart3'
+    end
+
+    -- (2026-12-26) smart4: the actions "regenfit" (kind l) and "curagafit" (kind q)
+    if R ~= nil and type(R.smartFitReady) == 'function' and R.smartFitReady() then
+        words[#words + 1] = 'smart4'
+    end
+
     -- (2026-12-13) fallen1: the target PARTY_FALLEN (a knocked out member, for a Raise). Not in the target list of "cat" / "catm":
     -- an older editor would offer it without knowing it; the one that knows this word adds it itself
     if R and type(R.fallenReady) == 'function' and R.fallenReady() then
@@ -2072,6 +2122,20 @@ function G.capsMore2()
         if okW and type(smnW) == 'table' and type(smnW.AVATARS) == 'table' and smnW.AVATARS[11] ~= nil then
             words[#words + 1] = 'smn5'
         end
+    end
+
+    -- (2026-12-27, the optional jobs; here since 2026-12-28: the first caps line is full) rune1: the action "rune" (kind y, Rune to fit); optjobs1: the conditions
+    -- PET_FAR_FROM_ENEMY (r:5:30) and NO_RUNE_FOR_CAST, with the map server that has them
+    -- (2026-12-28) both only while Geomancer and Rune Fencer are switched on: the editor of an era world shows nothing of them
+    if
+        G.optionalJobOpen(22) and
+        ai ~= nil and ai.s ~= nil and ai.s.RUNE_DAY ~= nil and R ~= nil and R.ACTION_KINDS ~= nil and R.ACTION_KINDS.rune ~= nil
+    then
+        words[#words + 1] = 'rune1'
+    end
+
+    if G.optionalJobOpen(21) and R ~= nil and type(R.optJobsReady) == 'function' and R.optJobsReady() then
+        words[#words + 1] = 'optjobs1'
     end
 
     return #words > 0 and table.concat(words, ',') or '-'
@@ -2585,6 +2649,11 @@ local function baseLists(R, withJa, withMod, withCount, withV12, withEco, withHe
             or (name == 'SC_PARTNER_READY' and not (withGo and R.wsReady ~= nil and R.wsReady()))
             -- (2026-12-16) "Ability ready": with an editor of the name conditions (0.4.40+) and this map server
             or (name == 'JA_READY' and not (withName and R.jaReadyReady ~= nil and R.jaReadyReady()))
+            -- (2026-12-27) the luopan and rune conditions of the optional jobs: with this map server
+            or (R.OPT_JOB_NAMES ~= nil and R.OPT_JOB_NAMES[name] and not (R.optJobsReady ~= nil and R.optJobsReady()))
+            -- (2026-12-28) a condition only an optional job can meet is listed only while that job's switch is on: with
+            -- it off the editor of an era world offers nothing of these jobs
+            or (G.OPTIONAL_JOB_CONDS[name] ~= nil and not G.optionalJobOpen(G.OPTIONAL_JOB_CONDS[name]))
             or (R.REACH_NAMES ~= nil and R.REACH_NAMES[name] and not (withGo and R.wsOnlyReady ~= nil and R.wsOnlyReady()))
             -- (2026-12-10) the 2-hour and weakness conditions: with an editor of the immunity conditions and this map server
             or (R.SUGGEST_NAMES ~= nil and R.SUGGEST_NAMES[name] and not (healerOk and R.suggestReady ~= nil and R.suggestReady())) then
@@ -2656,6 +2725,7 @@ requests.cat = function(player, w)
     -- checks each one when the mate is called (level, sub job, merits)
     lists.j = {}
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
+    optionalJobs.patchAbilities(okData and data or nil) -- (2026-12-25) this world's levels for the optional jobs
     local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if okData and type(data) == 'table' and type(data.abilities) == 'table' and type(ids) == 'table' then
         local names = {}
@@ -2692,6 +2762,7 @@ requests.cat = function(player, w)
     -- for the main job.
     lists.s = {}
     local okSp, spells = pcall(require, 'modules/custom/lua/squad_spell_jobs_data')
+    optionalJobs.patchSpells(okSp and spells or nil) -- (2026-12-25) this world's tags and levels for the optional jobs
     local spellIds = xi and xi.magic and xi.magic.spell
     if okSp and type(spells) == 'table' and type(spells.spells) == 'table' then
         local rows = {}
@@ -2757,9 +2828,33 @@ G.SQUAD_SPELL_KEY = 60000 -- squad_unlock rows of learned spells (squad.lua SQUA
 -- jobs and levels allow that cannot be confirmed here. Returns s, u (lists of "NAME:level" / "NAME:levels")
 -- (unified gambits, 2026-12-09 test: Mage's Ballad showed "not confirmed" for a Bard bot that knew it) character: a bot of
 -- the party or the player. A character learns its own spells, so it is asked (hasSpell) instead of the squad's scroll list.
+-- (2026-12-28) the conditions only one optional job can meet -> that job; G.optionalJobOpen: is its switch on
+G.OPTIONAL_JOB_CONDS = { NO_SAMBA = 19, NO_MAX_RUNE = 22, HAS_RUNES = 22, NO_RUNE_FOR_CAST = 22, PET_FAR_FROM_ENEMY = 21 }
+function G.optionalJobOpen(job)
+    return okOptionalJobs and type(optionalJobs) == 'table' and optionalJobs.open(job) == true
+end
+
+-- (2026-12-28, optional jobs) the spells only the optional jobs learn (optional_jobs_spells_data.lua): taught at their
+-- level, never from a scroll
+G.optionalOwnSpells = nil
+function G.optionalOwnSpell(id)
+    if G.optionalOwnSpells == nil then
+        G.optionalOwnSpells = {}
+        local okO, own = pcall(require, 'modules/custom/lua/optional_jobs_spells_data')
+        for _, list in pairs(okO and type(own) == 'table' and own or {}) do
+            for _, row in ipairs(list) do
+                G.optionalOwnSpells[row[2]] = true
+            end
+        end
+    end
+
+    return G.optionalOwnSpells[id] == true
+end
+
 function G.mateSpells(player, mjob, main, sub, subLevel, character)
     local s, u = {}, {}
     local okSp, data = pcall(require, 'modules/custom/lua/squad_spell_jobs_data')
+    optionalJobs.patchSpells(okSp and data or nil) -- (2026-12-25) this world's tags and levels for the optional jobs
     if not okSp or type(data) ~= 'table' or type(data.spells) ~= 'table' then
         return s, u
     end
@@ -2798,12 +2893,14 @@ function G.mateSpells(player, mjob, main, sub, subLevel, character)
                 local kind
                 if not flags then
                     kind = 'u'
-                elseif group == GROUP_TRUST or group == GROUP_SUMMONING or group == GROUP_GEOMANCY then
-                    kind = nil -- never in a squad mate's spell list
+                elseif group == GROUP_TRUST or group == GROUP_SUMMONING or (group == GROUP_GEOMANCY and mjob ~= 21) then
+                    kind = nil -- never in a squad mate's spell list (Geomancy: only a main Geomancer's, 2026-12-25)
                 elseif group == GROUP_BLUE then
                     -- blue magic only for a Blue Mage, and which of it is SET is decided when it is called (slots, points)
                     kind = (mjob == 16 or sub == 16) and 'u' or nil
-                elseif row.sc ~= true then
+                elseif character == nil and G.optionalOwnSpell(id) then
+                    kind = 's' -- (2026-12-28) an optional job's own spell: known by level, no scroll (trustutils.cpp optionalOwn)
+                elseif row.sc ~= true and not G.optionalOwnSpell(id) then
                     kind = nil -- no scroll: a monster's version that only shares the job levels
                 elseif character ~= nil then
                     local okH, has = pcall(function()
@@ -2841,6 +2938,7 @@ function G.mateAbilities(player, mjob, main, sub, subLevel, outMate)
     local out = {}
     local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
     local okData, data = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
+    optionalJobs.patchAbilities(okData and data or nil) -- (2026-12-25) this world's levels for the optional jobs
     local ids = xi and (rawget(xi, 'jobAbility') or rawget(xi, 'ja'))
     if not okA or type(A) ~= 'table' or type(A.reason) ~= 'function' or not okData or type(data) ~= 'table'
         or type(data.abilities) ~= 'table' or type(ids) ~= 'table' then
@@ -2959,8 +3057,16 @@ requests.chk = function(player, w)
         return
     end
 
+    -- (2026-12-26) whose merits count, as the build of its rules asks (squad_rulesets.lua R.forMob)
+    local okA, A = pcall(require, 'modules/custom/lua/squad_ability_rules')
+    local holder = player
+    if okA and type(A) == 'table' and type(A.meritHolder) == 'function' then
+        local okH, who = pcall(A.meritHolder, player, mob)
+        holder = (okH and who ~= nil) and who or player
+    end
+
     local m = { job = mob:getMainJob(), level = mob:getMainLvl(), subJob = mob:getSubJob() or 0, subLevel = mob:getSubLvl() or 0,
-                owner = player }
+                owner = holder }
     local _, dropped = R.usableRules(set, m)
     for _, d in ipairs(dropped) do
         -- the reason is text for the player: shortened to fit one line (data is never shortened)

@@ -8,6 +8,7 @@
 -- Your own visit to a town is enough for what a character gets in one: the time of it is kept (SQUAD_TOWN_AT), and
 -- squad_recruit_kit.lua K.townVisit gives it its free Rare items again. (A job change waiting for a town is made when it
 -- comes back anyway.)
+-- With realistic travel nobody waits: they come in (xi.squad.alwaysAlong).
 -- Trust mates: squad.lua has their own town wait; nothing here touches them.
 -----------------------------------
 require('modules/module_utils')
@@ -29,7 +30,7 @@ end
 
 -- does this player want the characters to wait outside the town it is in?
 xi.squad.townKeepsOut = function(player)
-    return player:getCharVar('SQUAD_TOWN_WAIT') == 1 and inTown(player)
+    return player:getCharVar('SQUAD_TOWN_WAIT') == 1 and not xi.squad.alwaysAlong() and inTown(player)
 end
 
 -- this mate waits outside until the player has left town

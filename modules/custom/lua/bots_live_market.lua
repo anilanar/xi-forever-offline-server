@@ -212,6 +212,7 @@ end
 -- gear check: first it wears the best weapon it carries that its job can use now (bag or Wardrobes 1-7, the game's own
 -- canEquipItem); with none, in town, it may spend its 500 gil reserve on one: the best its job can wear now that an NPC
 -- sells, at the shop price, with its own gil. One purchase attempt per bot per hour.
+pcall(require, 'modules/custom/lua/bots_gear_more') -- (2026-12-27) the optional jobs' lists and scores, laid over the tables
 local okD, DATA = pcall(require, 'modules/custom/lua/bots_gear_data')
 local WEAPON_GAP = 3600
 local weaponTried = {} -- [botId] = os.time()

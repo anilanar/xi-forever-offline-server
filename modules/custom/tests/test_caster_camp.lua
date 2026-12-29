@@ -323,6 +323,42 @@ do -- a pillar between the caster and the monster (the server's casterSpot looks
     check(blm.p.x == -5 and W.orders == 0, 'no place sees it: it stays, as released')
 end
 
+do -- the one the monster is on is out of the White Mage's cure reach (casterSpot's last argument since server v0.5.10)
+    -- the tank, 14 yalms behind the monster: from the far side of it the White Mage is 29 yalms away
+    for _, camp in ipairs({ true, false }) do
+        local how      = camp and 'at a camp' or 'without a camp'
+        local you, mob = world(0)
+        mob.still      = true
+        you.p          = { x = 14, z = 0 }
+        you.camp       = camp and { x = -14, y = 0, z = 0, fight = 20 } or nil
+        local whm      = mate(2, 3, -15, 0)
+        run(12)
+        check(far(whm.p, you.p) <= 17 and far(whm.p, mob.p) >= 8, string.format('%s: to a place where its cures reach, %.1f yalms from him, %.1f from the monster', how, far(whm.p, you.p), far(whm.p, mob.p)))
+        W.orders = 0
+        run(60)
+        check(W.orders == 0, how .. ': and there it stands, orders: ' .. W.orders)
+    end
+    -- at its range and in reach, but outside the circle: it does not come in to a place out of reach
+    local you, mob = world(0)
+    mob.still      = true
+    you.p          = { x = 9, z = 0 }
+    you.camp       = { x = -20, y = 0, z = 0, fight = 13 }
+    local whm      = mate(2, 3, 2, 15)
+    run(12)
+    check(far(whm.p, you.p) <= 17, string.format('not into the circle when its cures do not reach from there: %.1f yalms from him', far(whm.p, you.p)))
+    W.orders = 0
+    run(60)
+    check(W.orders == 0, 'no walking to and fro, orders: ' .. W.orders)
+    -- a Black Mage has no cures: into the circle
+    you, mob  = world(0)
+    mob.still = true
+    you.p     = { x = 9, z = 0 }
+    you.camp  = { x = -20, y = 0, z = 0, fight = 13 }
+    local blm = mate(2, 4, 2, 15)
+    run(12)
+    check(far(blm.p, you.camp) <= 13, string.format('a Black Mage does come in: %.1f yalms from the camp', far(blm.p, you.camp)))
+end
+
 do -- the fight does not wander off: the hate goes round for ten minutes
     math.randomseed(3)
     local most, sum, n = 0, 0, 0

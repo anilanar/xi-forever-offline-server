@@ -958,7 +958,6 @@ void LoadFishingMessages();
 void LoadFishingAreas();
 void LoadFishItems();
 void LoadFishMobs();
-void LoadChests();
 void LoadFishingRods();
 void LoadFishingBaits();
 void LoadFishingBaitAffinities();

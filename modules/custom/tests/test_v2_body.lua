@@ -205,7 +205,7 @@ check(M.perk(body, 'flying') == false and M.control(body, 'pets') == 'self', 'a 
 check(#logs == nLogs + 2 and M.perk(body, 'flying') == false and #logs == nLogs + 2, 'a name not on a list is told once in the log')
 local count = 0
 for _ in pairs(M.PERKS) do count = count + 1 end
-check(count == 14, 'the perk list is the design\'s 3.3 table (13 rows, without "takes no place in a battlefield": the owner, 2026-12-12) and "Monsters don\'t notice it" (2026-12-11), the Curse in Beadeaux (2026-12-14)')
+check(count == 13 and M.PERKS.callBack == nil, 'the perk list is the design\'s 3.3 table (13 rows, without "takes no place in a battlefield": the owner, 2026-12-12, and without "Call back after a fall": the owner, 2026-12-20) and "Monsters don\'t notice it" (2026-12-11), the Curse in Beadeaux (2026-12-14)')
 
 -- ------------------------------------------------------------ 2. settings: read from the card, leftovers go home once
 owner.vars['SQUAD_RANGE_7'] = 2
@@ -257,6 +257,57 @@ check(jobs[7][5].level == 31 and jobs[7][5].exp == 150 and body.jobs[5].level ==
 check(body.hp == 400 and body.mp == 150, 'the level up fills its HP and MP')
 body.engaged = false
 check(R.rebuild(body) == false, 'built already: nothing to do')
+owner:setCharVar('SQUAD_LOOK_7', 1)
+check(not R.rebuild(body) and body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3,
+    'a chosen look reaches an existing body even when jobs and levels are unchanged')
+mates[7].race, mates[7].face = 8, 15
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 8 * 256 + 15, 'the current card wins over its original appearance')
+mates[7].face = 16
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'a bad face cannot replace the character model')
+mates[7].race, mates[7].face = 6, 3
+owner:setCharVar('SQUAD_LOOK_7', 0)
+R.rebuild(body)
+check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'a card without a chosen look keeps the original character')
+do
+    -- An existing V2 character can predate the roll or the one-time race choice.
+    local race, face = 7, 14
+    xi.hardcore = { randomSquadLook = function(player, mate)
+        assert(player == owner and mate.id == 7)
+        return race, face
+    end }
+    check(not R.rebuild(body) and body:getLocalVar('SQUAD_CARD_MODEL') == 7 * 256 + 14,
+        'a rolled look reaches an existing body without a manual look flag')
+    race, face = 8, 0
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 8 * 256, 'a later race pick keeps face zero')
+    check(mates[7].race == 6 and mates[7].face == 3 and owner:getCharVar('SQUAD_LOOK_7') == 0,
+        'a display refresh never edits the card or spends the manual pick')
+    face = 16
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'an invalid roll clears the previous model')
+    owner:setCharVar('SQUAD_LOOK_7', 1)
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3, 'an invalid roll falls back to a confirmed look')
+    race, face = 5, 0
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 5 * 256, 'a valid roll takes priority over a confirmed look')
+    race, face = 5.5, 4
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3, 'a fractional race cannot suppress the confirmed look')
+    race, face = nil, nil
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3, 'a normal confirmed look still applies without a roll')
+    xi.hardcore.randomSquadLook = function() error('unavailable') end
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 6 * 256 + 3 and owner:getCharVar('SQUAD_LOOK_7') == 1 and
+        mates[7].race == 6 and mates[7].face == 3, 'a failed roll lookup leaves the confirmed choice intact')
+    owner:setCharVar('SQUAD_LOOK_7', 0)
+    R.rebuild(body)
+    check(body:getLocalVar('SQUAD_CARD_MODEL') == 0, 'a failed roll lookup keeps an unconfirmed body unchanged')
+    xi.hardcore = nil
+end
 body.hp = 50
 jobs[7][3] = { level = 16, exp = 0 }
 jobs[7][5] = { level = 32, exp = 0 }
@@ -569,6 +620,64 @@ local underBody = false
 for k in pairs(owner.vars) do if k:find('16000020', 1, true) then underBody = true end end
 check(not underBody, 'nothing was copied under the character id')
 check(dbWrites.levelCap == 1, 'no level cap written during the rounds (the one write was the older-server case)')
+
+-- Exercise the appearance handoff for 5 + 6 + 6 characters. The controller
+-- has only the first five in its party. Other members are in the alliance.
+do
+    local controller = newOwner(31, 'Tester')
+    local parties, alliance, sent = { { controller }, {}, {} }, { controller }, {}
+    local state = R.loadState()
+    local party = load('modules/custom/lua/bots_party.lua')
+    function controller:getParty()
+        return parties[1]
+    end
+    function controller:getAlliance()
+        return alliance
+    end
+    for slot = 1, 17 do
+        local card, id = 200 + slot, 16000200 + slot
+        local group = math.floor(slot / 6) + 1
+        local mate = newBody(id, 'Ally', 1, 0, { [1] = 30 })
+        function mate:getParty()
+            return parties[group]
+        end
+        parties[group][#parties[group] + 1] = mate
+        alliance[#alliance + 1] = mate
+        mates[card] = { charid = 31, slot = slot, name = 'Ally', mjob = 1, sjob = 0, race = 1, face = 0 }
+        jobs[card] = { [1] = { level = 30, exp = 0 } }
+        state[id] = { owner = 31, mate = card, out = 1, built = 1, off = 0 }
+    end
+    xi.hardcore = { randomSquadLook = function(player, card)
+        assert(player == controller)
+        return 2 + card.slot % 7, card.slot % 16
+    end }
+    xi.squad.lookOf = function(player, member, card)
+        assert(player == controller and card == member:getID() - 16000000)
+        return card % 2 == 0 and { [5] = 12345 } or {}
+    end
+    SquadBodyLook = function(member, looks)
+        sent[member:getID()] = { model = member:getLocalVar('SQUAD_CARD_MODEL'), looks = looks }
+    end
+    for _, mode in ipairs({ 'rolled', 'manual' }) do
+        if mode == 'manual' then
+            xi.hardcore = nil
+        end
+        sent = {}
+        for slot = 1, 17 do
+            local member, card = alliance[slot + 1], 200 + slot
+            if mode == 'manual' then
+                controller:setCharVar('SQUAD_LOOK_' .. card, 1)
+                mates[card].race, mates[card].face = 2 + slot % 7, slot % 16
+                member:setLocalVar('SQUAD_CARD_MODEL', 0)
+            end
+            R.rebuild(member)
+            party.setLook(member, {})
+            local call = sent[member:getID()]
+            check(call and call.model == (2 + slot % 7) * 256 + slot % 16 and call.looks and
+                call.looks[5] == (slot % 2 == 0 and 12345 or nil), mode .. ' appearance for alliance slot ' .. slot)
+        end
+    end
+end
 
 for _, p in ipairs({ STATE, STATE .. '.bak', STATE .. '.tmp' }) do os.remove(p) end
 io.write(string.format('test_v2_body: %d passed, %d failed\n', passed, failed))

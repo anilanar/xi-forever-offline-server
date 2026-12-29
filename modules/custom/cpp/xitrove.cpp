@@ -60,7 +60,10 @@
 #include "common/xi.h"
 
 #include "map/ai/ai_container.h"
+#include "map/ai/controllers/player_controller.h"
 #include "map/ai/states/item_state.h"
+#include "map/conflict_entry.h"
+#include "map/conflict_instance.h"
 #include "map/entities/char_entity.h"
 #include "map/enums/chat_message_type.h"
 #include "map/item_container.h"
@@ -72,6 +75,7 @@
 #include "map/items/transaction.h"
 #include "map/items/transactions/item_claim.h"
 #include "map/lua/lua_base_entity.h"
+#include "map/lua/lua_item.h"
 #include "map/lua/luautils.h"
 #include "map/notoriety_container.h"
 #include "map/packets/c2s/validation.h"
@@ -993,8 +997,8 @@ auto checkFence(uint32 accid) -> std::optional<FenceIssue>
     return std::nullopt;
 }
 
-// The player's own state, for transfers only (reading is allowed in combat). "" = a transfer may run now.
-auto transferBlock(CCharEntity* PChar) -> std::string
+// Is the player in a fight: its own engagement, or a monster that goes for it now.
+auto inCombat(CCharEntity* PChar) -> bool
 {
     // Combat: the player's own engagement, or monsters that hold enmity on the player (its notoriety list). A squad
     // mate's or trust's fight is not the player's.
@@ -1002,15 +1006,27 @@ auto transferBlock(CCharEntity* PChar) -> std::string
     // only stood near a fight; it is combat for the player when one of them is going for the player now.
     if (PChar->PAI->IsEngaged())
     {
-        return "combat";
+        return true;
     }
 
     for (auto* PEnemy : *PChar->PNotorietyContainer)
     {
         if (PEnemy != nullptr && PEnemy->isAlive() && PEnemy->GetBattleTarget() == PChar)
         {
-            return "combat";
+            return true;
         }
+    }
+
+    return false;
+}
+
+// The player's own state, for transfers only (reading is allowed in combat). "" = a transfer may run now.
+// toUse (2026-12-28): an item is used straight from the trove, which a fight does not stop.
+auto transferBlock(CCharEntity* PChar, bool toUse = false) -> std::string
+{
+    if (!toUse && inCombat(PChar))
+    {
+        return "combat";
     }
 
     // The native packet guards: jailed, dead, crafting, fishing, sitting, mounted, charmed,
@@ -1026,12 +1042,19 @@ auto transferBlock(CCharEntity* PChar) -> std::string
                                                           BlockedState::Charmed,
                                                           BlockedState::PreventAction,
                                                           BlockedState::InEvent,
-                                                          BlockedState::Engaged,
                                                           BlockedState::AbnormalStatus,
                                                           BlockedState::Monstrosity });
     if (!result.valid())
     {
         return "state";
+    }
+    if (!toUse)
+    {
+        PacketValidator engaged(PChar);
+        if (const PacketValidationResult free = engaged.blockedBy({ BlockedState::Engaged }); !free.valid())
+        {
+            return "state";
+        }
     }
 
     if (PChar->loc.zone == nullptr)
@@ -1041,7 +1064,8 @@ auto transferBlock(CCharEntity* PChar) -> std::string
 
     // Any action in progress (casting, using an item, a weapon skill...), an open item transaction of any kind
     // (trade, synthesis, item use, bazaar purchase...) or a pending trade request.
-    if (!PChar->PAI->IsStateStackEmpty() || PChar->activeTransaction<Transaction>() != nullptr || PChar->TradePending.entity.isSet())
+    // (toUse: fighting is a state too; it may be left for the item exactly when the game itself would allow that)
+    if ((toUse ? !PChar->PAI->CanChangeState() : !PChar->PAI->IsStateStackEmpty()) || PChar->activeTransaction<Transaction>() != nullptr || PChar->TradePending.entity.isSet())
     {
         return "busy";
     }
@@ -2817,11 +2841,111 @@ auto apiPut(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, 
 // Withdrawal
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---- Rare items in a fight (2026-12-28, owner: "as long as you cannot do anything in a fight you could not have done
+// otherwise"). A character can carry one of a Rare item, so a fight has room for one: the trove gives no second one while
+// the fight lasts, whether the first came from the trove or from the bags. Everything else is free: it could have been
+// carried. The fight is over when nothing has gone for the character for FightEnds (leaving a fight for a moment does not
+// make a new one), or when it changes area.
+constexpr auto FightEnds = 10s;
+
+struct Fight
+{
+    std::unordered_set<uint16> rares;
+    timer::time_point          last;
+};
+
+std::map<uint32, Fight> fights; // by character; only those that used a Rare item in one
+
+auto fightOf(CCharEntity* PChar) -> Fight*
+{
+    const auto found = fights.find(PChar->id);
+    if (found == fights.end())
+    {
+        return nullptr;
+    }
+    if (inCombat(PChar))
+    {
+        found->second.last = timer::now();
+    }
+    else if (timer::now() - found->second.last > FightEnds)
+    {
+        fights.erase(found);
+        return nullptr;
+    }
+    return &found->second;
+}
+
+void noteRareUse(CCharEntity* PChar, const CItem* PItem)
+{
+    if (PChar == nullptr || PItem == nullptr || PItem->isType(ITEM_EQUIPMENT) || !PItem->hasFlag(xi::ItemFlag::Rare))
+    {
+        return;
+    }
+    if (auto* fight = fightOf(PChar); fight != nullptr)
+    {
+        fight->rares.insert(PItem->getID());
+    }
+    else if (inCombat(PChar))
+    {
+        fights[PChar->id] = Fight{ { PItem->getID() }, timer::now() };
+    }
+}
+
+enum class TakeFor : uint8
+{
+    Inventory, // an ordinary withdrawal
+    Use,       // (2026-12-28) one of it into the inventory, and used at once: "use" in params, op 'take'
+    Discard,   // (2026-12-28) thrown away: nothing reaches the inventory, op 'toss'
+};
+
+// May this character use the item on itself now? "" = yes. The game's own checks, before anything leaves the trove (and
+// again by the game when the use begins).
+auto useBlock(CCharEntity* PChar, CItem* PItem) -> std::string
+{
+    auto* PUsable = dynamic_cast<CItemUsable*>(PItem);
+    if (PUsable == nullptr || !PItem->isType(ITEM_USABLE) || PItem->isType(ITEM_EQUIPMENT) || (PUsable->getValidTarget() & xi::TargetType::Self) != xi::TargetType::Self)
+    {
+        return "nouse";
+    }
+    if (PChar->inMogHouse() || PChar->PAI->IsUntargetable())
+    {
+        return "state";
+    }
+    // a match may bar a player's own items (as the game's item use packet, 0x037, does)
+    if (PChar->conflictEntry != nullptr)
+    {
+        const auto* instance = PChar->conflictEntry->GetInstance();
+        if (instance->GetSettings().restrictNormalItems && instance->IsActive())
+        {
+            return "noeffect";
+        }
+    }
+    auto* PController = dynamic_cast<CPlayerController*>(PChar->PAI->GetController());
+    if (PController == nullptr || !PController->canAct())
+    {
+        return "busy";
+    }
+    if (PItem->hasFlag(xi::ItemFlag::Rare))
+    {
+        if (const auto* fight = fightOf(PChar); fight != nullptr && fight->rares.contains(PItem->getID()))
+        {
+            return "rareused";
+        }
+    }
+    if (std::get<0>(luautils::OnItemCheck(PChar, PItem, PChar)) != 0)
+    {
+        return "noeffect"; // (full HP, medicated, ...)
+    }
+    return "";
+}
+
 // (squad bags) mateArg as in apiPut: nil / 0 = the trove; a squad mate's id = out of that mate's bag ("btake").
 auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg, sol::object rowIdArg, sol::object itemIdArg, sol::object qtyArg,
-             sol::object mateArg = sol::lua_nil) -> sol::table
+             sol::object mateArg = sol::lua_nil, TakeFor purpose = TakeFor::Inventory) -> sol::table
 {
-    auto* PChar = toChar(player);
+    auto*      PChar   = toChar(player);
+    const bool toUse   = purpose == TakeFor::Use;
+    const bool discard = purpose == TakeFor::Discard;
 
     if (const auto code = eligibility(PChar); !code.empty())
     {
@@ -2833,7 +2957,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     const auto rowId  = toUInt(rowIdArg, 1, 0xFFFFFFFF);
     const auto itemId = toUInt(itemIdArg, 1, 0xFFFE);
     const auto qty    = toUInt(qtyArg, 1, 0xFFFFFFFF);
-    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty)
+    if (!reqid || !validReqId(*reqid) || !rowId || !itemId || !qty || (toUse && *qty != 1))
     {
         return refuse("badreq");
     }
@@ -2849,9 +2973,15 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse(code);
     }
-    const std::string op = store.mate != 0 || store.craft ? "btake" : "take";
+    if (purpose != TakeFor::Inventory && (store.mate != 0 || (toUse && store.craft)))
+    {
+        return refuse("badreq"); // (a mate's bag is the mate's; materials are not used)
+    }
+    const std::string op = discard ? "toss" : store.mate != 0 || store.craft ? "btake" : "take";
 
-    const auto params = store.craft
+    const auto params = purpose != TakeFor::Inventory
+                            ? fmt::format("{}|actor={}|bag={}|row={}|item={}|qty={}", toUse ? "use" : "toss", PChar->id, store.craft ? "craft" : "0", *rowId, *itemId, *qty)
+                        : store.craft
                             ? fmt::format("btake|actor={}|bag=craft|row={}|item={}|qty={}", PChar->id, *rowId, *itemId, *qty)
                         : store.mate != 0
                             ? fmt::format("btake|actor={}|bag={}|row={}|item={}|qty={}", PChar->id, store.mate, *rowId, *itemId, *qty)
@@ -2877,7 +3007,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse(view.lockState);
     }
-    if (const auto code = transferBlock(PChar); !code.empty())
+    if (const auto code = transferBlock(PChar, toUse); !code.empty())
     {
         return refuse(code);
     }
@@ -2929,18 +3059,25 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     {
         return refuse(code); // refused now (a server update changed the item?): the row stays as it is
     }
-    if (*qty > PItem->getStackSize())
+    if (!discard && *qty > PItem->getStackSize())
     {
         return refuse("stack"); // never a stack above the current template's size (stack switch)
     }
-    if (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, storedItem))
+    if (!discard && PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, storedItem))
     {
         return refuse("rare");
+    }
+    if (toUse)
+    {
+        if (const auto code = useBlock(PChar, PItem.get()); !code.empty())
+        {
+            return refuse(code);
+        }
     }
 
     auto* PInventory = PChar->getStorage(xi::Container::Inventory);
     uint8 target     = 0;
-    for (uint8 i = 1; i <= PInventory->GetSize(); ++i)
+    for (uint8 i = 1; i <= PInventory->GetSize() && !discard; ++i)
     {
         if (PInventory->GetItem(i) == nullptr)
         {
@@ -2948,7 +3085,7 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
             break;
         }
     }
-    if (target == 0)
+    if (target == 0 && !discard)
     {
         return refuse("invfull");
     }
@@ -3026,20 +3163,23 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
 
                 // a row already in that slot means the database and memory disagree: duplicate key, nothing happens
                 XITROVE_FAULT(4, "inventory");
-                const auto inserted = db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, ?, ?)",
-                                                       PChar->id,
-                                                       target,
-                                                       storedItem,
-                                                       *qty,
-                                                       signature,
-                                                       extra);
-                if (!inserted || inserted->rowsAffected() != 1)
+                if (!discard) // (thrown away: no inventory changes, so no token either, as for an auction listing)
                 {
-                    throw Refusal("sync");
-                }
+                    const auto inserted = db::preparedStmt("INSERT INTO char_inventory (charid, location, slot, itemId, quantity, signature, extra) VALUES (?, 0, ?, ?, ?, ?, ?)",
+                                                           PChar->id,
+                                                           target,
+                                                           storedItem,
+                                                           *qty,
+                                                           signature,
+                                                           extra);
+                    if (!inserted || inserted->rowsAffected() != 1)
+                    {
+                        throw Refusal("sync");
+                    }
 
-                XITROVE_FAULT(5, "generation");
-                gen = bumpGeneration(view.accid, PChar->id);
+                    XITROVE_FAULT(5, "generation");
+                    gen = bumpGeneration(view.accid, PChar->id);
+                }
 
                 XITROVE_FAULT(6, "revision");
                 mustAffect(db::preparedStmt("UPDATE warehouse_account SET rev = rev + 1 WHERE accid = ?", view.accid), 1, "revision");
@@ -3134,6 +3274,18 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     }
 #endif
 
+    if (discard)
+    {
+        forgetStock(store.mate);
+        ShowInfoFmt("[XITrove] {} discarded {} x item {} from the {}", PChar->getName(), *qty, storedItem, store.craft ? "craft storage" : "trove");
+        sol::table out = resultTable(result);
+        out["ok"]      = true;
+        out["code"]    = "ok";
+        out["op"]      = op;
+        out["replay"]  = false;
+        return out;
+    }
+
     // known committed: the item goes into the slot its row was written to
     if (PInventory->GetItem(target) != nullptr || PInventory->InsertItem(std::move(PItem), target) != target)
     {
@@ -3154,6 +3306,12 @@ auto apiTake(CLuaBaseEntity* player, sol::object scopeArg, sol::object reqidArg,
     out["code"]    = "ok";
     out["op"]      = op;
     out["replay"]  = false;
+    if (toUse)
+    {
+        // the game's own use, as if the player had picked it in the inventory: its cast time, its interruption, its
+        // checks. Should it not begin, the item simply stays in the inventory.
+        out["started"] = PChar->PAI->UseItem(EntityId(PChar), std::to_underlying(xi::Container::Inventory), target);
+    }
     return out;
 }
 
@@ -7325,10 +7483,14 @@ auto dropWants(CCharEntity* PChar, uint16 itemId) -> bool
     }
 }
 
-// One drop into the craft storage or the trove, as the server's own operation ('badd': no inventory, no generation).
-// Allowed in combat: nothing of the character changes. "" = stored; anything else = not stored.
-auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
+// A drop (qty: how many of it) into the craft storage or the trove, as the server's own operation ('badd': no inventory,
+// no generation). Allowed in combat: nothing of the character changes. "" = all of it stored; anything else = none of it.
+auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place, uint32 qty = 1) -> std::string
 {
+    if (qty == 0)
+    {
+        return "badreq";
+    }
     if (const auto code = eligibility(PChar); !code.empty())
     {
         return code;
@@ -7345,10 +7507,15 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
 
     const Extra noExtra{};
     const auto  PItem  = hydrate(itemId, 1, "", noExtra);
+    if (PItem == nullptr)
+    {
+        return "badreq";
+    }
+    const uint32 stack = std::max<uint32>(1, PItem->getStackSize());
     const bool  craft  = place != DropOther;
     const auto  reqid  = serverReqId("d");
     const auto  scope  = scopeFor(PChar->id);
-    const auto  params = fmt::format("badd|actor={}|bag={}|item={}|qty=1|why=drop", PChar->id, craft ? "craft" : "0", itemId);
+    const auto  params = fmt::format("badd|actor={}|bag={}|item={}|qty={}|why=drop", PChar->id, craft ? "craft" : "0", itemId, qty);
 
     std::optional<FenceIssue> fenceIssue;
     TxOutcome                 outcome = TxOutcome::NotCommitted;
@@ -7364,44 +7531,55 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                 uint32 rowId = itemId;
                 if (craft)
                 {
-                    addCraft(view, itemId, 1);
+                    addCraft(view, itemId, qty);
                 }
                 else
                 {
-                    // onto a plain stack of the same item that has room, else a stack of its own
-                    rowId = 0;
+                    // onto plain stacks of the same item that have room, the rest in stacks of its own
+                    rowId       = 0;
+                    uint32 left = qty;
                     if (mergeableItem(PItem.get()))
                     {
-                        const auto part = must(db::preparedStmt("SELECT id, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity < ? ORDER BY id FOR UPDATE",
-                                                                view.accid,
-                                                                view.owner,
-                                                                itemId,
-                                                                PItem->getStackSize()),
-                                               "drop stack");
-                        while (rowId == 0 && part->next())
+                        std::vector<std::pair<uint32, uint32>> room; // row id, how many more it holds
+                        const auto                             part = must(db::preparedStmt("SELECT id, quantity, signature, extra FROM warehouse_item WHERE accid = ? AND owner = ? AND itemid = ? AND quantity < ? ORDER BY id FOR UPDATE",
+                                                                                            view.accid,
+                                                                                            view.owner,
+                                                                                            itemId,
+                                                                                            stack),
+                                                                           "drop stack");
+                        while (part->next())
                         {
                             const auto bytes = blobToExtra(rawExtraOf(part));
                             if (part->get<std::string>("signature").empty() && bytes && plainBytes(bytes->data()))
                             {
-                                rowId = part->get<uint32>("id");
+                                room.emplace_back(part->get<uint32>("id"), stack - part->get<uint32>("quantity"));
                             }
                         }
+                        for (const auto& [id, more] : room)
+                        {
+                            if (left == 0)
+                            {
+                                break;
+                            }
+                            const auto add = std::min(left, more);
+                            mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + ? WHERE id = ? AND accid = ?", add, id, view.accid), 1, "drop add");
+                            left -= add;
+                            rowId = id;
+                        }
                     }
-                    if (rowId != 0)
+                    while (left > 0)
                     {
-                        mustAffect(db::preparedStmt("UPDATE warehouse_item SET quantity = quantity + 1 WHERE id = ? AND accid = ?", rowId, view.accid), 1, "drop add");
-                    }
-                    else
-                    {
+                        const auto add  = std::min(left, stack);
                         const auto used = must(db::preparedStmt("SELECT COUNT(*) AS n FROM warehouse_item WHERE accid = ? AND owner = ?", view.accid, view.owner), "capacity");
                         if (!used->next() || used->get<uint32>("n") >= view.capacity)
                         {
                             throw Refusal("full");
                         }
-                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, 1, '', ?, ?)",
+                        mustAffect(db::preparedStmt("INSERT INTO warehouse_item (accid, owner, itemid, quantity, signature, extra, from_charid) VALUES (?, ?, ?, ?, '', ?, ?)",
                                                     view.accid,
                                                     view.owner,
                                                     itemId,
+                                                    add,
                                                     noExtra,
                                                     PChar->id),
                                    1,
@@ -7412,16 +7590,17 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                             throw StatementFailed("no item id");
                         }
                         rowId = id->get<uint32>("id");
+                        left -= add;
                     }
                 }
 
                 XITROVE_FAULT(6, "revision");
                 const auto rev    = bumpRevision(view.accid);
-                const auto result = fmt::format("row={}|slot=0|qty=1|left=0|rev={}", rowId, rev);
+                const auto result = fmt::format("row={}|slot=0|qty={}|left=0|rev={}", rowId, qty, rev);
 
                 XITROVE_FAULT(7, "witness");
                 mustAffect(db::preparedStmt("INSERT INTO warehouse_log (accid, actor_charid, reqid, op, params, result, item_row, inv_slot, itemid, quantity, signature, extra, gen, rev) "
-                                            "VALUES (?, ?, ?, 'badd', ?, ?, ?, 0, ?, 1, '', ?, 0, ?)",
+                                            "VALUES (?, ?, ?, 'badd', ?, ?, ?, 0, ?, ?, '', ?, 0, ?)",
                                             view.accid,
                                             PChar->id,
                                             reqid,
@@ -7429,6 +7608,7 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
                                             result,
                                             rowId,
                                             itemId,
+                                            qty,
                                             noExtra,
                                             rev),
                            1,
@@ -7460,7 +7640,7 @@ auto storeDrop(CCharEntity* PChar, uint16 itemId, uint32 place) -> std::string
     return settleStored(PChar, outcome, view.accid, reqid, params, "drop");
 }
 
-auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
+auto takeDrops(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
 {
     try
     {
@@ -7469,7 +7649,7 @@ auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
         {
             return false;
         }
-        const auto code = storeDrop(PChar, itemId, place);
+        const auto code = storeDrop(PChar, itemId, place, qty);
         if (code == "halted")
         {
             return true; // (what the database did is not known, and the server stops: never a second one in the inventory)
@@ -7485,6 +7665,28 @@ auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
         ShowErrorFmt("[XITrove] drop {} failed: {}", itemId, e.what());
         return false;
     }
+}
+
+auto dropTake(CCharEntity* PChar, uint16 itemId) -> bool
+{
+    return takeDrops(PChar, itemId, 1);
+}
+
+// (2026-12-26, Nyssara Veylith) XiTroveLoot(player, itemId, qty) -> true = stored: what a treasure casket hands out goes
+// where the same drop from a monster would, by the same choices. false = nothing was stored, and it is the inventory's.
+// A Rare item the character already holds is refused here as the treasure pool refuses it.
+auto apiLoot(CCharEntity* PChar, uint16 itemId, uint32 qty) -> bool
+{
+    if (PChar == nullptr || qty == 0 || qty > 99 || dropPlace(PChar, itemId) == 0)
+    {
+        return false;
+    }
+    const auto PItem = xi::items::spawn(itemId);
+    if (PItem == nullptr || (PItem->hasFlag(xi::ItemFlag::Rare) && charutils::HasItem(PChar, itemId)))
+    {
+        return false;
+    }
+    return takeDrops(PChar, itemId, qty);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -8459,6 +8661,10 @@ void registerTestApi()
         recruitsAvailable = bagsAvailable && checkEngines(RecruitTables, problem);
         craftAvailable    = moduleEnabled && ensureCraftTable() && checkEngines({ "warehouse_craft" }, problem);
         loadCraftItems();
+        if (craftAvailable && synthTable.empty()) // (a world that started with the setting off has not read the recipes)
+        {
+            loadSynthTable();
+        }
         stockCache.clear();
         dropFull.clear();
     };
@@ -9422,6 +9628,10 @@ class XiTroveModule : public CPPModule
         }
 
         dropstore::Set(&dropWants, &dropTake);
+        ::lua.set_function("XiTroveNoteUse", [](CLuaBaseEntity* player, CLuaItem* item)
+                           { noteRareUse(toChar(player), item != nullptr ? item->GetItem() : nullptr); });
+        ::lua.set_function("XiTroveLoot", [](CLuaBaseEntity* player, uint16 itemId, sol::optional<uint32> qty) -> bool
+                           { return apiLoot(toChar(player), itemId, qty.value_or(1)); });
 
         // (2026-12-18) the craft storage (its rows through XiTroveBag*, with 4294967295 as the mate's id)
         ::lua.set_function("XiTroveCraft", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -9451,6 +9661,10 @@ class XiTroveModule : public CPPModule
                            { return guarded([&] { return apiPut(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), sol::lua_nil, arg(va, 6)); }); });
         ::lua.set_function("XiTroveTake", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4)); }); });
+        ::lua.set_function("XiTroveUse", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), sol::lua_nil, TakeFor::Use); }); });
+        ::lua.set_function("XiTroveDiscard", [](CLuaBaseEntity* player, sol::variadic_args va)
+                           { return guarded([&] { return apiTake(player, arg(va, 0), arg(va, 1), arg(va, 2), arg(va, 3), arg(va, 4), arg(va, 5), TakeFor::Discard); }); });
         ::lua.set_function("XiTroveStatus", [](CLuaBaseEntity* player, sol::variadic_args va)
                            { return guarded([&] { return apiStatus(player, arg(va, 0), arg(va, 1)); }); });
         ::lua.set_function("XiTroveVoid", [](CLuaBaseEntity* player, sol::variadic_args va)
@@ -9515,6 +9729,37 @@ class XiTroveModule : public CPPModule
         registerTestApi();
         ShowInfo("[XITrove] test hooks compiled in (xi_test only)");
 #endif
+    }
+
+    // (2026-12-28) a Rare item used out of the bags in a fight counts as well (see "Rare items in a fight")
+    void OnCharZoneIn(CCharEntity* PChar) override
+    {
+        fights.erase(PChar->id);
+        if (!moduleEnabled || PChar->PAI == nullptr)
+        {
+            return;
+        }
+        PChar->PAI->EventHandler.removeListener("XITROVE_RARE");
+        PChar->PAI->EventHandler.addListener("ITEM_USE", ::lua["XiTroveNoteUse"], "XITROVE_RARE");
+    }
+
+    void OnCharZoneOut(CCharEntity* PChar) override
+    {
+        fights.erase(PChar->id);
+    }
+
+    // a tracked fight is looked at now and then, so that its end is known when nobody asks
+    void OnTimeServerTick() override
+    {
+        for (auto it = fights.begin(); it != fights.end();)
+        {
+            auto* PChar = zoneutils::GetChar(it->first);
+            ++it; // (fightOf may remove the one it looked at)
+            if (PChar != nullptr)
+            {
+                fightOf(PChar);
+            }
+        }
     }
 };
 

@@ -156,8 +156,6 @@ do
 end
 
 -- 7. H.leaderFight (the 13:40 session: a leader that stays back to cast pulled, and its melee never joined in)
-check(hunt:find('or (leader:isEngaged() and leader:getTarget()) or H.leaderFight(lh) or partyFoe or nil', 1, true) ~= nil,
-    "a member takes the leader's fight target, engaged or not")
 do
     local la = assert(hunt:find('\nfunction H%.leaderFight%(', 1), 'H.leaderFight not found')
     local _, lb = hunt:find('\nend\n', la)
@@ -180,6 +178,33 @@ do
     check(H2.leaderFight({ phase = 'fight', target = 903 }) == nil, 'gone: nothing to fight')
     check(H2.leaderFight({ phase = 'rest', target = 900 }) == nil, 'the leader is not fighting: nothing')
     check(H2.leaderFight(nil) == nil and H2.leaderFight({ phase = 'fight' }) == nil, 'no leader state, no target: nothing')
+    -- Use the actual member selection, including any validation before the camp check.
+    local a = assert(hunt:find('        local target = mob or ', 1, true))
+    local b = assert(hunt:find('        local camp = (lh and lh.camp)', a, true))
+    local selectTarget = assert(loadstring(string.format([[
+        local H, mob, leader, lh, partyFoe = ...
+        %s
+        return target
+    ]], hunt:sub(a, b - 1))))
+    local leader = { engaged = true, target = mobs[902] }
+    function leader:isEngaged()
+        return self.engaged
+    end
+
+    function leader:getTarget()
+        return self.target
+    end
+
+    local fighting = { phase = 'fight', target = 900 }
+    check(selectTarget(H2, nil, leader, fighting, nil) == mobs[900], 'dead prior target does not hide the landed pull')
+    check(selectTarget(H2, nil, leader, nil, mobs[900]) == mobs[900], 'dead prior target does not hide the party attacker')
+    check(selectTarget(H2, nil, leader, nil, nil) == nil, 'no live target')
+    leader.target = mobs[901]
+    check(selectTarget(H2, nil, leader, fighting, nil) == mobs[901], 'active target takes priority')
+    check(selectTarget(H2, mobs[900], leader, nil, nil) == mobs[900], 'member defends itself first')
+    leader.engaged = false
+    check(selectTarget(H2, nil, leader, fighting, nil) == mobs[900], 'casting leader with a landed pull')
+
 end
 
 -- 8. H.pullWandered (the 15:22 session: 45 of 57 pull give-ups were a monster that walked off, counted as "no way")

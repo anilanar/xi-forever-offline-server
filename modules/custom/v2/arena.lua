@@ -19,6 +19,7 @@ xi.v2.arena = xi.v2.arena or {}
 local AR = xi.v2.arena
 
 AR.BESIDE = 10 -- yalms: just in or just out and further away than this, it is put beside you (your client was moved, it was not)
+AR.WAS_IN = '[Squad]In' -- the instance's local variable, with the bot's id: this one was inside
 AR.LOST   = 45 -- yalms: inside the same fight but this far away (a later phase in another room): put beside you
 
 local function isBot(id)
@@ -41,11 +42,13 @@ function AR.room(leader, battlefield)
     return battlefield:getMaxParticipants() - battlefield:getPlayerCount() - waiting
 end
 
--- why a bot cannot come to its leader now: 'begun', 'full', or nil (it can)
-function AR.closed(leader)
+-- why a bot cannot come to its leader now: 'begun', 'full', 'instance' (only who was at the entrance when it was made may enter;
+-- id: this one was in it, so the game lets it back in), or nil (it can)
+function AR.closed(leader, id)
     local battlefield = leader and leader:getBattlefield() or nil
     if not battlefield then
-        return nil
+        local instance = leader and leader:getInstance() or nil
+        return instance and (id == nil or instance:getLocalVar(AR.WAS_IN .. id) == 0) and 'instance' or nil
     elseif battlefield:getStatus() ~= xi.battlefield.status.OPEN then
         return 'begun'
     end
@@ -55,8 +58,9 @@ end
 
 AR.WHY =
 {
-    begun = 'the fight has begun, nobody can enter any more',
-    full  = 'there is no room for more in this battlefield',
+    begun    = 'the fight has begun, nobody can enter any more',
+    full     = 'there is no room for more in this battlefield',
+    instance = 'nobody can enter this area after its party did',
 }
 
 -- the calls the circle's own menu makes. -> true when it is inside
@@ -111,6 +115,25 @@ local function beside(bot, leader)
     bot:setPos(x, y, z, pos.rot)
 end
 
+-- Move only mobile, persistent player pets. A charmed enemy, a Luopan
+-- or a one-action summon must not be carried between rooms.
+local function followsOwner(pet)
+    if pet:getObjType() ~= xi.objType.PET then
+        return false
+    end
+
+    if pet:isJugPet() or pet:isAutomaton() then
+        return true
+    end
+
+    local id = pet:getPetID()
+    if id == xi.petId.WYVERN or (id >= xi.petId.FIRE_SPIRIT and id <= xi.petId.DARK_SPIRIT) then
+        return true
+    end
+
+    return pet:isAvatar() and id ~= xi.petId.ALEXANDER and id ~= xi.petId.ODIN and id ~= xi.petId.ATOMOS
+end
+
 local function still(bot)
     if bot:isEngaged() then
         BotAttackOff(bot:getID())
@@ -130,8 +153,23 @@ function AR.tick(bot, st, leader)
         return false -- (its own run: bots_bcnm.lua)
     end
 
+    local instance = bot:getInstance()
+    if instance then
+        instance:setLocalVar(AR.WAS_IN .. bot:getID(), 1)
+    end
+
     local mine   = bot:getBattlefield()
     local yours  = leader and leader:getZoneID() == bot:getZoneID() and leader:getBattlefield() or nil
+    -- The member may already be inside when its brain starts. Remember this before
+    -- either the engine or the exit below removes it, so it can rejoin at the circle.
+    if mine then
+        if not st.inArena then
+            st.arenaPetCheck = true
+        end
+
+        st.inArena, st.arenaZone = true, bot:getZoneID()
+    end
+
     if mine and (not yours or not same(mine, yours)) then
         bot:leaveBattlefield(1)
         mine = nil
@@ -141,11 +179,13 @@ function AR.tick(bot, st, leader)
     end
 
     if st.inArena and not mine then
-        st.inArena, st.arenaPlace = nil, true -- (out: you were moved to the circle, it was not)
+        -- (out: you were moved to the circle, it was not. Realistic travel: one that fell and rose at its Home Point walks from there)
+        local real = xi.callTimer ~= nil and xi.callTimer.realistic() ~= nil
+        st.inArena, st.arenaPlace = nil, not real or (st.arenaZone or bot:getZoneID()) == bot:getZoneID() or nil
     end
 
     if not leader or leader:getZoneID() ~= bot:getZoneID() then
-        st.arenaPlace, st.arenaTold = nil, nil
+        st.arenaPlace, st.arenaTold, st.arenaPetCheck = nil, nil, nil
         return false
     end
 
@@ -178,11 +218,32 @@ function AR.tick(bot, st, leader)
         local far = bot:checkDistance(leader)
         -- (alliances) one that holds a mark, kites or brings a monster is where you sent it (alliance_marks.lua st.markHold);
         -- it is still put beside you when you have just entered or left
-        if far > (st.arenaPlace and AR.BESIDE or AR.LOST) and (st.arenaPlace or not st.markHold) then
+        local move = far > (st.arenaPlace and AR.BESIDE or AR.LOST) and (st.arenaPlace or not st.markHold)
+        if move then
             beside(bot, leader)
         end
 
-        st.arenaPlace = nil
+        -- A client moves its pet in 0x05C. A bot has no client and setPos only moves the bot.
+        if move or st.arenaPlace or (st.arenaPetCheck and not st.markHold) then
+            local pet = bot:getPet()
+            if
+                pet and followsOwner(pet) and pet:isAlive() and not pet:isEngaged() and
+                pet:getZoneID() == bot:getZoneID() and pet:checkDistance(bot) > AR.BESIDE
+            then
+                local master = pet:getMaster()
+                local field = pet:getBattlefield()
+                if
+                    master and master:getID() == bot:getID() and
+                    ((mine and field and same(mine, field)) or (not mine and not field))
+                then
+                    local pos = bot:getPos()
+                    pet:clearPath()
+                    pet:setPos(pos.x, pos.y, pos.z, pos.rot)
+                end
+            end
+        end
+
+        st.arenaPlace, st.arenaPetCheck = nil, nil
     end
 
     return false

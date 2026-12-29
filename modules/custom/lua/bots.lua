@@ -38,7 +38,8 @@ require('modules/custom/v2/arena') -- (Squadmates V2, 2026-12-12) xi.v2.arena: i
 require('modules/custom/v2/pace') -- (Squadmates V2, 2026-12-13) xi.v2.pace: keeps up with you
 require('modules/custom/v2/words') -- (Squadmates V2, 2026-12-12) xi.v2.words: one reading of a party chat line
 require('modules/custom/v2/requests') -- (Squadmates V2) xi.v2.requests: what you ask for in party chat
-require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer, one wait for calling and falling
+require('modules/custom/v2/chain') -- (Squadmates V2, 2026-12-26) xi.v2.chain: "elemental seal then sleepga"
+require('modules/custom/lua/call_timer') -- (2026-12-19) xi.callTimer: the call/death timer, the time a member travels to you
 pcall(require, 'modules/custom/lua/nav_guard') -- (xi.navguard: keeps units out of walls, nav_guard.lua)
 -----------------------------------
 local m = Module:new('bot_players') -- (module names need 5+ letters)
@@ -149,16 +150,51 @@ end
 -- when it moved the bot itself (the caller then skips its BotFollow).
 local thiefSpots = {}
 
--- where a thief stands: 1 = right behind the target (Sneak Attack), 2 = behind the one the target fights (Trick Attack:
+-- Physical Trick Attack only. Prefer an assigned tank in the thief's party
+-- when one is in position. Keep the original anchor if no such tank exists.
+xi.bots.trickAnchor = function(bot, target, current)
+    if not current or current:getID() == bot:getID() or not bot.getPartyWithTrusts then
+        return current
+    end
+
+    local best, nearest
+    for _, member in pairs(bot:getPartyWithTrusts() or {}) do
+        if member:getID() ~= bot:getID() and member:isAlive() and member:getZoneID() == bot:getZoneID() then
+            if xi.bots.campTank(member) then
+                local d = target:checkDistance(member)
+                if d >= 0.5 and d <= 3.5 then
+                    if member:getID() == current:getID() then
+                        return current
+                    end
+
+                    if not best or d < nearest or (d == nearest and member:getID() < best:getID()) then
+                        best, nearest = member, d
+                    end
+                end
+            end
+        end
+    end
+
+    return best or current
+end
+
+-- battleutils::getAvailableTrickAttackChar checks both bearings from the
+-- monster. A tank can still be nearby after stepping out of that line.
+local function trickLine(bot, target, receiver)
+    local delta = math.abs(target:getWorldAngle(bot) - target:getWorldAngle(receiver))
+    return math.min(delta, 256 - delta) <= 8
+end
+
+-- where a thief stands: 1 = right behind the target (Sneak Attack), 2 = behind the designated tank or the current target (Trick Attack:
 -- that one between it and the target), 3 = your Trick Attack partner (between the target and you). nil when there is none.
-local function thiefSpot(bot, target, kind, leader)
+local function thiefSpot(bot, target, kind, leader, receiver)
     local tp = target:getPos()
     if kind == 1 then
         local rad = (tp.rot / 256) * 2 * math.pi + math.pi
         return { x = tp.x + math.cos(2 * math.pi - rad) * 1.2, y = tp.y, z = tp.z + math.sin(2 * math.pi - rad) * 1.2 }
     end
 
-    local anchor = kind == 2 and target:getTarget() or leader
+    local anchor = kind == 2 and (receiver or target:getTarget()) or leader
     if
         anchor == nil or not anchor:isAlive() or anchor:getID() == bot:getID() or anchor:getZoneID() ~= bot:getZoneID()
     then
@@ -176,7 +212,10 @@ local function thiefSpot(bot, target, kind, leader)
             return nil -- (the tank is not next to it)
         end
 
-        return { x = kp.x + (kp.x - tp.x) * 0.7 / apart, y = kp.y, z = kp.z + (kp.z - tp.z) * 0.7 / apart }
+        -- The movement engine can stop 0.15 short of the requested spot.
+        local gap = math.min(0.7, 3.8 - apart)
+        local step = gap / apart
+        return { x = kp.x + (kp.x - tp.x) * step, y = kp.y, z = kp.z + (kp.z - tp.z) * step, trick = math.min(0.5, gap - 0.05) }
     end
 
     -- (!squad position <bot> ta) your partner: 1.2 yalms from the target towards you, so you stand behind it
@@ -187,10 +226,16 @@ end
 local function thiefMove(bot, spot, partner)
     local id = bot:getID()
     local last = thiefSpots[id]
-    local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > 1
+    local moved = not last or not last.x or (last.x - spot.x) ^ 2 + (last.z - spot.z) ^ 2 > (spot.trick and 0.15 ^ 2 or 1)
     if moved or not BotIsMoving(id) then
         thiefSpots[id] = { x = spot.x, z = spot.z, ja = last and last.ja }
         if type(BotCombatMoveTo) == 'function' then
+            -- Normal melee spacing (1.25) can push this spot sideways.
+            -- Try the line with the smaller combat gap before searching nearby.
+            if spot.trick and BotCombatMoveTo(id, spot.x, spot.y, spot.z, false, spot.trick) then
+                return
+            end
+
             BotCombatMoveTo(id, spot.x, spot.y, spot.z, partner == true)
         else
             BotMoveTo(id, spot.x, spot.y, spot.z)
@@ -305,12 +350,14 @@ xi.bots.behindTurn = function(bot, target, leader, radius)
         return false
     end
 
+    local reach
     if melee then
         -- (inside its swing's reach, and not inside a large monster)
-        local ok, reach = pcall(function() return bot:getMeleeRange(target) end)
+        local ok, range = pcall(function() return bot:getMeleeRange(target) end)
+        reach = ok and type(range) == 'number' and range or 3
         local okSize, size = pcall(function() return target:getHitboxSize() end)
         radius = math.max(B.melee, (okSize and type(size) == 'number' and size or 0) + 0.8)
-        radius = math.max(B.least, math.min(radius, (ok and type(reach) == 'number' and reach or 3) - B.margin))
+        radius = math.max(B.least, math.min(radius, reach - B.margin))
     end
 
     local back = (tp.rot / 256) * 2 * math.pi + math.pi
@@ -333,7 +380,8 @@ xi.bots.behindTurn = function(bot, target, leader, radius)
 
     local k = math.min(s.k or index, #arc)
     local mine, moving = spot(k), BotIsMoving(id)
-    if farApart(me, mine) <= (melee and B.slack or B.slackBack) then
+    -- Slot tolerance can extend past the edge of melee range.
+    if farApart(me, mine) <= (melee and B.slack or B.slackBack) and (not melee or bot:checkDistance(target) <= reach) then
         s.fails = 0
         return true
     elseif now - s.at < B.every then
@@ -395,7 +443,7 @@ xi.bots.thiefTurn = function(bot, target, leader)
             return J.inSwingReach(bot, target)
         end
 
-        return bot:checkDistance(target) < 4
+        return bot:checkDistance(target) <= 4
     end
 
     -- (2026-12-06, parity audit gap 2) a Rule Set that uses Sneak / Trick Attack: the squad's managed thief (squad_jobs.lua
@@ -403,24 +451,25 @@ xi.bots.thiefTurn = function(bot, target, leader)
     -- right (SQUAD_SATA_READY), and the weapon skill waits for it (the engine's HoldWeaponSkill). The bot module uses no
     -- Sneak / Trick Attack of its own then.
     if bot:getLocalVar('SQUAD_SATA_MANAGED') ~= 0 and bot:getGambitsEnabled() then
+        -- Let thiefManaged clear both the request and its target on recast.
+        -- The next rule supplies only the ability and timestamp.
         local req = bot:getLocalVar('SQUAD_SATA_REQ')
-        if req ~= 0 then
-            -- (a character's recasts are kept by recast id, a trust's by ability id: an ability on recast ends the request)
-            local okR, onRecast = pcall(function()
-                return bot:hasRecast(xi.recast.ABILITY, GetAbility(req):getRecastID())
-            end)
-
-            if okR and onRecast then
-                bot:setLocalVar('SQUAD_SATA_REQ', 0)
-            end
+        local receiver
+        if not free and (req == xi.jobAbility.TRICK_ATTACK or bot:hasStatusEffect(xi.effect.TRICK_ATTACK)) then
+            receiver = xi.bots.trickAnchor(bot, target, tank)
         end
 
         local okF, flank = false, 0
         if okJ and type(J) == 'table' and type(J.thiefManaged) == 'function' then
-            okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time())
+            okF, flank = pcall(J.thiefManaged, bot, lvl, target, os.time(), receiver)
         end
 
-        local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader) or nil
+        local spot = okF and flank ~= 0 and thiefSpot(bot, target, flank, leader, receiver) or nil
+        if flank == 2 and bot:getLocalVar('SQUAD_SATA_READY') == xi.jobAbility.TRICK_ATTACK and
+            (not spot or not trickLine(bot, target, receiver)) then
+            bot:setLocalVar('SQUAD_SATA_READY', 0)
+        end
+
         -- (2026-12-17, plans) nothing is being prepared: it stands where its Position says: your Trick Attack partner here, a direction
         -- by alliance_stand.lua (below in its turn). A Position was never read with such a rule in the set
         local pos = bot:getLocalVar('SQUAD_POSITION')
@@ -484,13 +533,15 @@ xi.bots.thiefTurn = function(bot, target, leader)
             spot = thiefSpot(bot, target, 1, leader)
         end
     elseif other and (bot:hasStatusEffect(xi.effect.TRICK_ATTACK) or taReady) then
-        local want = (not free) and thiefSpot(bot, target, 2, leader) or nil
+        local receiver = not free and xi.bots.trickAnchor(bot, target, tank) or nil
+        local want = receiver and thiefSpot(bot, target, 2, leader, receiver) or nil
         local bp   = bot:getPos()
         if want == nil and not free then
             return placed() -- (the tank is not next to it: just fight)
         end
 
-        if want and (bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 then
+        if want and ((bp.x - want.x) ^ 2 + (bp.z - want.z) ^ 2 > 0.6 * 0.6 or not near() or
+            target:checkDistance(receiver) >= target:checkDistance(bot) or not trickLine(bot, target, receiver)) then
             spot = want
         elseif
             taReady and not bot:hasStatusEffect(xi.effect.TRICK_ATTACK) and near()
@@ -762,13 +813,24 @@ end
 -- v2/items.lua, bots_party.lua). A /heal sent in these seconds stopped the drink, which never landed and was tried again every 5 s
 xi.bots.ITEM_BUSY = 3
 xi.bots.usingItem = function(bot)
-    return os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY
+    -- Cover the packet delay first. Long medicines such as Super Ether
+    -- can still be in CItemState when that delay has elapsed.
+    if os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < xi.bots.ITEM_BUSY then
+        return true
+    end
+
+    local synthUntil = xi.bots.synthUntil and xi.bots.synthUntil[bot:getID()]
+    if synthUntil and os.time() < synthUntil then
+        return false
+    end
+
+    return bot.getCurrentAction ~= nil and bot:getCurrentAction() == xi.action.category.ITEM_USING
 end
 
 -- A requested spell can outlast the request timer. Logout and shutdown also look like /heal,
 -- but should never start a rest or its meal. A normal /heal still brings the party down.
 xi.bots.idleRestBusy = function(bot, leader, st, rulesFirst)
-    if xi.bots.isCasting(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
+    if xi.bots.isCasting(bot) or xi.bots.usingItem(bot) or leader:hasStatusEffect(xi.effect.LEAVEGAME) then
         return true
     end
 
@@ -884,6 +946,7 @@ xi.bots.fightPause = function(bot, st, leader, target)
         mpp >= (magicHeld and 100 or threshold) or
         now < (st.restFightNext or 0) or
         xi.bots.isCasting(bot) or
+        xi.bots.usingItem(bot) or
         bot:checkDistance(leader) > RF.reach or
         (type(BotFoesOn) == 'function' and BotFoesOn(id) > 0)
     then
@@ -964,11 +1027,22 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
     local dist = math.sqrt((me.x - fp.x) ^ 2 + (me.z - fp.z) ^ 2) - edge
 
     -- a White Mage in cure reach of the one the monster is on
+    local cureTarget
     if job == 3 and not stands then
         local tgt = target:getTarget()
-        if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id and sp.want > sp.low then
+        if tgt ~= nil and tgt:isAlive() and tgt:getID() ~= id then
             local tp = tgt:getPos()
-            if math.sqrt((me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2) > C.cure then
+            local apart = (me.x - tp.x) ^ 2 + (me.z - tp.z) ^ 2
+            -- Far is a radius, so try a new angle before shortening it. A squad
+            -- healer has 26 yalms of spell reach and can often stay where it is.
+            local farChoice = keep == 20 and not place
+            local squad = farChoice and type(bot.playsBySquadRules) == 'function' and bot:playsBySquadRules()
+            local comfort = squad and 23 or C.cure
+            if not place and (not keep or farChoice) and apart > (squad and 26 or 20.4) ^ 2 then
+                cureTarget = { x = tp.x, z = tp.z, limit = comfort }
+            end
+
+            if sp.want > sp.low and apart > comfort ^ 2 and not (farChoice and cureTarget) then
                 sp.want, sp.at, sp.got = math.max(sp.low, sp.want - 2), now, nil
             end
         end
@@ -1014,7 +1088,11 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
     end
 
-    if (outside or far or blockedZone) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
+    -- The monster can be in range while its target is too far away.
+    -- Leave plans, formations, sight recovery and boss boundaries in control.
+    local onFarRing = keep == 20 and math.abs(dist - keep) <= C.tolerance
+    local cure = not center and (not far or onFarRing) and not blockedZone and cureTarget or nil
+    if (outside or far or blockedZone or cure) and now >= (st.casterMoveAt or 0) and not xi.bots.isCasting(bot) then
         st.casterMoveAt = now + C.every
         -- the spot it walked to last time: got nowhere, though it is still out of place -> skipped from now on
         local last = sp.order
@@ -1024,8 +1102,14 @@ xi.bots.casterTurn = function(bot, st, target, keep, stands, place)
         end
 
         sp.order = nil
-        if xi.bots.casterSpot(bot, sp, target, fp, me, center, blockedZone) then
+        if xi.bots.casterSpot(bot, sp, target, fp, me, center, blockedZone, cure) then
             sp.walking = true
+        elseif cure and keep == 20 then
+            -- No safe arc at this radius. Try the existing two-yalm step
+            -- on the next movement turn, never below the Far minimum.
+            if sp.want > sp.low then
+                sp.want, sp.at, sp.got = math.max(sp.low, sp.want - 2), now, nil
+            end
         elseif far then
             sp.got = nil
             xi.bots.goNearer(bot, st, target, 0, true)
@@ -1037,7 +1121,7 @@ end
 
 -- (casterTurn) walks to the free spot nearest to its distance (CASTER, above). No answer from the navmesh (an area without
 -- one, a monster off it): its own line, as before. -> true when it walks (or stands there)
-xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
+xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone, cure)
     local C, id = xi.bots.CASTER, bot:getID()
     local move = BotCombatMoveTo or BotMoveTo
     local dx, dz = me.x - fp.x, me.z - fp.z
@@ -1063,6 +1147,10 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
                 local key = string.format('%d', (math.floor(math.deg(math.atan2(pz, px)) / 30 + 0.5) * 30) % 360)
                 -- A blocked ray may stop at Wreaker's feet. Keep the caster back.
                 local safe = not center or (reach >= sp.low and (p.x - center.x) ^ 2 + (p.z - center.z) ^ 2 <= 18.8 ^ 2)
+                if cure then
+                    safe = safe and reach >= sp.low and (p.x - cure.x) ^ 2 + (p.z - cure.z) ^ 2 <= (cure.limit or C.cure) ^ 2
+                end
+
                 if safe and not sp.skip[key] and (not blockedZone or (reach >= sp.low and blockedZone:lineOfSight(p, fp))) then
                     local off = math.abs((math.atan2(pz, px) - (sp.dir or own) + math.pi) % (2 * math.pi) - math.pi)
                     spots[#spots + 1] = { x = p.x, y = p.y or me.y, z = p.z, reach = reach, off = off, key = key }
@@ -1073,7 +1161,7 @@ xi.bots.casterSpot = function(bot, sp, target, fp, me, center, blockedZone)
 
     -- (no navmesh in this area, or the monster stands off it: the query has no answer)
     if #spots == 0 then
-        if center or blockedZone then
+        if center or blockedZone or cure then
             return false -- The original line is unsafe or blocked.
         end
 
@@ -1276,96 +1364,98 @@ xi.bots.reraiseHold = function(bot, st, offered, fellNow, leader)
     return holding
 end -- (end of the Reraise hold)
 
+-- (2026-12-19, review 2) a living monster within xi.bots.ATTACKER_RANGE yalms that has this member as its target, or nil
+-- (one held where it is on its way to you fights back: bots.lua's same-area hold)
+xi.bots.ATTACKER_RANGE = 15
+xi.bots.attackerOf = function(bot)
+    -- (review 3) no area scan unless something has it on its hate list (as T.fighting asks the player)
+    local okE, hated = pcall(bot.hasEnmity, bot)
+    if okE and hated == false then
+        return nil
+    end
+
+    for _, mob in pairs(bot:getZone():getMobs()) do
+        local target = mob:isAlive() and mob:isEngaged() and mob:getTarget() or nil
+        if target ~= nil and target:getID() == bot:getID() and bot:checkDistance(mob) <= xi.bots.ATTACKER_RANGE then
+            return mob
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-19, review) how a member that was asked to come is on its way, in a few words: 'about 2 min', 'once the fight is
+-- over' (its trip is due, or it is in your area, and you fight), or nil when it comes now. how: call_timer.lua T.arrive's answer
+xi.bots.wayWords = function(player, id, how)
+    if how == nil then
+        return nil
+    end
+
+    return xi.callTimer.onWayAbout(player, id)
+end
+
 -- `leader`: the player its zone follow goes after (co-op: not always the first player of its party)
+-- (2026-12-19, the owner's travel-time decisions) a member on its way (its trip, [Bot]BackAt: a call or an invite in the
+-- field, its Home Point after a fall, a job change) comes once its trip is over, and never into a fight (but for realistic
+-- travel, which no fight holds: T.fightHolds): not while its keeper, the player it follows, their party or their alliance
+-- fight (call_timer.lua T.fighting), called or fallen, at timer 0 too. A trip due more than T.FIGHT_HOLD_S ago no longer waits for a fight. One with no trip (it was with you and
+-- follows you over a zone line) comes as before. The player it follows in a town: its trip ends there (the zone-in's town
+-- clear cannot see the bots of the party yet), apart from its keeper's Hardcore floor after a fall and a job-change trip
 xi.bots.backReady = function(bot, leader)
-    -- (2026-12-19, the owner's call/death timer decisions, Q3) a fallen member never comes back while its player, the party
-    -- or the alliance fight (call_timer.lua T.left: 'fight')
     local T = xi.callTimer
-    -- (soak, co-op) the player it follows (`leader`; without one, the first player of its party) answers the town rule and
-    -- holds a fallen member while that player fights (it would arrive in that fight). (review) Its keeper answers its fall,
-    -- its fall wait and the Hardcore floor: a squadmate's or a recruit's owner when online (its fall is kept on its squad row
-    -- there), else the player it follows - in co-op an Iron player's member that follows another player keeps Iron's wait
-    local follows = leader
-    if follows == nil then
-        local okP, first = pcall(T.playerOf, bot)
-        follows = okP and first or nil
-    end
-
-    local keeper = follows
-    local v2 = rawget(xi, 'v2')
-    if type(v2) == 'table' and type(v2.member) == 'table' and type(v2.member.heldBy) == 'function' then
-        local okH, ownerId = pcall(v2.member.heldBy, bot)
-        local owner = okH and ownerId and GetPlayerByID(ownerId) or nil
-        if owner ~= nil then
-            keeper = owner
-        end
-    end
-
-    local fell = 0
-    for _, asked in ipairs({ keeper, follows ~= keeper and follows or nil }) do -- (the body's own stamp, written through its leader)
-        local okF, at = pcall(T.fell, asked, bot)
-        if okF and type(at) == 'number' and at > fell then
-            fell = at
-        end
-    end
-
-    local okT, town = false, false
-    if follows ~= nil then
-        okT, town = pcall(T.inTown, follows)
-    end
-
-    if keeper ~= nil and fell > 0 then -- (no fall: no fight rule to ask about)
-        local okL, _, why = pcall(T.left, keeper, bot)
-        if okL and why == 'fight' then
-            return false
-        end
-
-        local okW, fights = false, false
-        if follows ~= nil and follows ~= keeper and os.time() - fell < T.FIGHT_HOLD_S then -- (review: as T.left's fight rule)
-            okW, fights = pcall(T.fighting, follows)
-        end
-
-        if okW and fights == true then
-            return false
-        end
-
-        -- (final soak) its fall wait, from the fall itself: a Home Point taken while it had no leader (its player relogging)
-        -- wrote no [Bot]BackAt, and it came back early. Following a player in a town: only the keeper's Hardcore floor
-        local now = os.time()
-        local okS, secs = pcall(T.fallSeconds, keeper)
-        if okT and town == true and follows ~= keeper then
-            -- following a player in a town: only the keeper's Hardcore floor holds. (review) The keeper's own town ends the
-            -- keeper's timers as everywhere else (T.left, T.clearAll, squad_recruits' wait): one rule for every part
-            local okH, hard = pcall(T.hardcore, keeper)
-            okS, secs = true, (okH and hard == true) and T.HC_FALL_S or 0
-        end
-
-        if okS and type(secs) == 'number' and fell <= now and fell + secs > now then
-            return false
-        end
-    end
-
-    local ok, at = pcall(function() return bot:getCharVar('[Bot]BackAt') end)
+    local ok, at = pcall(function() return bot:getCharVar(T.BOT_BACK) end)
     if not ok or type(at) ~= 'number' or at <= 0 then
         return true
     end
 
-    -- (final soak) its player is in a town: its wait ends there, as T.clearAll does at the zone-in, which cannot see the bots
-    -- of the party yet (the game puts the party back once the area has loaded). Iron, Steel and Silver keep a fall's wait
-    -- (held above), a job-change trip goes on
-    -- (review) the player it follows (worked out above): in co-op the first player of its party can be in a town while it
-    -- goes after another
+    local now = os.time()
+    if at - now > T.maxTrip() then -- (a clock that went back: never stuck)
+        pcall(function() bot:setCharVar(T.BOT_BACK, 0) end)
+        return true
+    end
+
+    local okK, keeper, follows = pcall(T.keeperOf, bot, leader)
+    if not okK then
+        keeper, follows = nil, leader
+    end
+
+    local okT, town = false, false
+    if follows ~= nil then
+        okT, town = pcall(T.atOnce, follows)
+    end
+
     if okT and town == true and bot:getCharVar(T.BOT_TRIP) ~= at then
-        pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
-        return true
+        local okF, floor = false, 0
+        if keeper ~= nil then
+            okF, floor = pcall(T.floor, keeper, bot)
+        end
+
+        local target = math.min(at, (okF and type(floor) == 'number') and floor or 0)
+        if target <= now then
+            pcall(function() bot:setCharVar(T.BOT_BACK, 0) end)
+            return true
+        end
+
+        if target ~= at then
+            pcall(function() bot:setCharVar(T.BOT_BACK, target) end)
+        end
+
+        return false
     end
 
-    if os.time() >= at or at - os.time() > 1800 then -- (done, or a clock that went back: never stuck)
-        pcall(function() bot:setCharVar('[Bot]BackAt', 0) end)
-        return true
+    if now < at then
+        return false
     end
 
-    return false
+    for _, asked in pairs({ keeper = keeper, follows = follows }) do
+        local okW, holds = pcall(T.fightHolds, asked, at)
+        if okW and holds == true then
+            return false
+        end
+    end
+
+    pcall(function() bot:setCharVar(T.BOT_BACK, 0) end)
+    return true
 end
 
 -- (bots.cpp registers BotList & co. AFTER the Lua modules load, so this is checked when a command is used)
@@ -1389,13 +1479,6 @@ local huntOk, hunt = pcall(require, 'modules/custom/lua/bots_hunt')
 if not huntOk or type(hunt) ~= 'table' then
     print('[bots] hunting is off: bots_hunt.lua could not be loaded: ' .. tostring(hunt))
     hunt = nil
-end
-
--- (2026-12-13) the exp camps of this world (bots_camp_list.lua): what a bot knows about camps when it chats and shouts
-local campsOk, camps = pcall(require, 'modules/custom/lua/bots_camp_list')
-if not campsOk or type(camps) ~= 'table' then
-    print('[bots] camp list is off: bots_camp_list.lua could not be loaded: ' .. tostring(camps))
-    camps = nil
 end
 
 local craftOk, craft = pcall(require, 'modules/custom/lua/bots_craft')
@@ -1549,6 +1632,42 @@ end
 
 local function tell(player, text)
     player:printToPlayer('[Bots] ' .. text, (xi.msg and xi.msg.channel and xi.msg.channel.SYSTEM_3) or 29)
+end
+
+-- (2026-12-20, the owner: the perk "Call back after a fall" retired, its effect for every member) the player calls or
+-- invites a bot player that lies fallen in the player's party or alliance (!bots come, the Friends tab's Invite): it is
+-- released now and its trip back starts, as a New squadmate called (call_timer.lua T.releaseOnCall). (!bots invite with
+-- the plans switch off stays the release's: tests/test_bots_friends_panel.lua.) -> nil when it does not lie fallen with
+-- the player; else T.releaseOnCall's answer ('sent', 'held', 'rising', 'stays') and the line that tells the player
+-- (T.releaseWords)
+xi.bots.callFallen = function(player, bot)
+    local id = bot:getID()
+    if not xi.callTimer.withPlayer(player, id) then
+        return nil
+    end
+
+    -- (review) in co-op, one that plays with the other player of the alliance is that player's to call
+    local alliance = rawget(xi, 'alliance')
+    local okW, other = false, nil
+    if type(alliance) == 'table' and type(alliance.playsWith) == 'function' then
+        okW, other = pcall(alliance.playsWith, player, bot)
+    end
+
+    if okW and other ~= nil then
+        return nil
+    end
+
+    local how = xi.callTimer.releaseOnCall(bot, player)
+    if how == nil then
+        return nil
+    end
+
+    -- (2026-12-20) sent home: it says in your party that it is on its way (the caller prints the words)
+    if how == 'sent' then
+        xi.callTimer.sayOnWay(player, id)
+    end
+
+    return how, xi.callTimer.releaseWords(player, id, bot:getName(), how)
 end
 
 -- (2026-12-16) the plans menu's path: the switch "Alliances and plans" on and this player's squadmates New
@@ -1775,9 +1894,15 @@ local function campOf(leader)
     return ok and c or nil
 end
 
+-- Use the same floor limit as the camp's pull picker. A plan without a
+-- camp uses the leader's position and keeps its usual range checks.
+local function campFloor(c, p)
+    return c.zone == nil or c.y == nil or p.y == nil or math.abs(p.y - c.y) <= (CAMP_MAX_DY or 14)
+end
+
 local function nearCamp(c, ent, range)
     local p = ent:getPos()
-    return (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 <= range * range
+    return campFloor(c, p) and (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 <= range * range
 end
 
 -- (2026-12-18, Discord Tetsu "Mates disengaging combat" / "Puller disengages BLM mobs") your own target, the camp's focus and the
@@ -2019,10 +2144,11 @@ xi.bots.planTarget = function(bot, leader, camp)
 
     local place, far = xi.bots.placeOf(bot, leader, camp), xi.bots.engageDistance(bot, leader)
     local yours = leader:isAlive() and leader:isEngaged() and leader:getTarget() or nil
-    local pulled = camp ~= nil and camp.state == 'pulling' and camp.targetEnt or nil
+    local anchor = camp and (camp.pullCamp or camp)
+    local pulled = anchor ~= nil and anchor.state == 'pulling' and anchor.targetEnt or nil
     local function fits(mob, reach)
         return mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB and nearCamp(place, mob, reach) and
-            not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(camp, mob, CAMP_PULL_NEAR))
+            not (pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR))
     end
 
     local isYours = function(mob)
@@ -2061,8 +2187,13 @@ xi.bots.planTarget = function(bot, leader, camp)
         return brought, false
     end
 
+    -- (2026-12-26, Discord Dragus) the pulled monster has come in and its puller is not quite back: it goes before its links
+    if pulled ~= nil and pulled:isEngaged() and fits(pulled, far) then
+        return pulled, false
+    end
+
     local group = xi.bots.groupFoe(bot, leader, function(mob)
-        return fits(mob, far)
+        return fits(mob, far) and not xi.bots.linkWaits(camp, mob)
     end)
 
     if group ~= nil then
@@ -2076,6 +2207,10 @@ xi.bots.planTarget = function(bot, leader, camp)
     end
 
     local nearest = okF and n > 0 and targid > 0 and xi.bots.mobByTargid(leader, targid) or nil
+    if xi.bots.linkWaits(camp, nearest) then
+        nearest = nil -- (the loop below looks for another one)
+    end
+
     if fits(nearest, far) then
         return nearest, false
     end
@@ -2085,7 +2220,7 @@ xi.bots.planTarget = function(bot, leader, camp)
         local here = member:isAlive() and member:getZoneID() == bot:getZoneID() and nearCamp(place, member, far)
         for _, mob in pairs(here and member:getNotorietyList() or {}) do
             local on = mob:getTarget()
-            if on ~= nil and on:getID() == member:getID() and fits(mob, xi.bots.ORDER_LEASH) then
+            if on ~= nil and on:getID() == member:getID() and fits(mob, xi.bots.ORDER_LEASH) and not xi.bots.linkWaits(camp, mob) then
                 return mob, isYours(mob)
             end
         end
@@ -2143,7 +2278,7 @@ end
 -- by itself keeps to it for some seconds, as long as it is awake and on the party. Not asked for your own target, an attack order or
 -- the kill order
 xi.bots.CHOICE = 5
-xi.bots.keepChoice = function(bot, st, leader, target)
+xi.bots.keepChoice = function(bot, st, leader, target, camp)
     local pick = st.pick
     if pick ~= nil and pick.id == target:getID() then
         return target
@@ -2156,7 +2291,8 @@ xi.bots.keepChoice = function(bot, st, leader, target)
         mob:getZoneID() == bot:getZoneID() and
         mob:getTarget() ~= nil and
         leader:checkDistance(mob) <= xi.bots.ORDER_LEASH and
-        xi.bots.awakeFoe(bot, leader, mob):getID() == pick.id
+        (not camp or not xi.bots.linkWaits(camp, mob)) and
+        xi.bots.awakeFoe(bot, leader, mob, true, camp, true, target):getID() == pick.id
     then
         return mob
     end
@@ -2171,14 +2307,20 @@ end
 -- group with a sleeper, ALLY_PARTY / ALLY_SLEEP) for an awake one another member fights. When every monster
 -- on the group sleeps it keeps the one it was given: somebody has to wake the next. Not asked for your own target, an
 -- attack order or the kill order: those say which monster, asleep or not.
-xi.bots.awakeFoe = function(bot, leader, target)
+xi.bots.awakeFoe = function(bot, leader, target, guard, camp, planned, selected)
     local function sleeps(mob)
-        return mob:getLocalVar('ALLY_SLEPT') ~= 0 and
-            (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
+        return mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY)
     end
 
-    if not sleeps(target) then
+    -- Manually cast Sleep and Lullaby do not always have a duty mark.
+    if (not guard and target:getLocalVar('ALLY_SLEPT') == 0) or not target.hasStatusEffect or not sleeps(target) then
         return target
+    end
+
+    -- A fresh plan choice already passed target selection. An older lock
+    -- cannot hide that choice just because nobody has engaged it yet.
+    if selected and not sleeps(selected) then
+        return selected
     end
 
     for _, member in pairs(leader:getAlliance() or {}) do
@@ -2188,10 +2330,19 @@ xi.bots.awakeFoe = function(bot, leader, target)
             other:getObjType() == xi.objType.MOB and
             other:isAlive() and
             not sleeps(other) and
-            leader:checkDistance(other) <= xi.bots.ORDER_LEASH
+            leader:checkDistance(other) <= xi.bots.ORDER_LEASH and
+            (not camp or not xi.bots.linkWaits(camp, other))
         then
             return other
         end
+    end
+
+    -- A plan or camp can retain a sleeper after a kill. Find an awake
+    -- attacker within the same leash even before the party has engaged it.
+    if camp or planned then
+        local place = xi.bots.placeOf(bot, leader, camp)
+        local reach = planned and xi.bots.engageDistance(bot, leader) or camp.fight or CAMP_FIGHT
+        return xi.bots.awakeDefense(bot, leader, target, place, reach, camp)
     end
 
     return target
@@ -2264,6 +2415,8 @@ end
 -- (alliances, 2026-12-14) Auto-assist on at a mark: the nearest monster you or a member of your party or alliance fights, within
 -- the leash (xi.bots.ORDER_LEASH, 60 yalms, the reach of an attack order) of the mark; nil when there is none
 xi.bots.allyFight = function(leader, place)
+    local anchor = place.pullCamp
+    local pulled = anchor and anchor.state == 'pulling' and anchor.targetEnt or nil
     local okA, members = pcall(function()
         return leader:getAlliance() or leader:getParty() or {}
     end)
@@ -2271,7 +2424,11 @@ xi.bots.allyFight = function(leader, place)
     local best, bestD = nil, nil
     for _, member in pairs(okA and members or {}) do
         local mob = member:isEngaged() and member:getTarget() or nil
-        if mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB then
+        if
+            mob ~= nil and mob:isAlive() and mob:getObjType() == xi.objType.MOB and
+            not (pulled and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR)) and
+            not (pulled and xi.bots.linkWaits(anchor, mob))
+        then
             local p = mob:getPos()
             local d = math.sqrt((p.x - place.x) ^ 2 + (p.z - place.z) ^ 2)
             if d <= xi.bots.ORDER_LEASH and (bestD == nil or d < bestD) then
@@ -2331,6 +2488,46 @@ xi.bots.groupFoe = function(bot, leader, fits)
     return best
 end
 
+xi.bots.awakeDefense = function(bot, leader, mob, pos, radius, camp)
+    -- After a kill nobody may have drawn on the other attacker yet. The
+    -- nearest foe can be a sleeping add. Stay inside the same fight radius.
+    if
+        mob and mob:isAlive() and mob.hasStatusEffect and
+        (mob:hasStatusEffect(xi.effect.SLEEP_I) or mob:hasStatusEffect(xi.effect.SLEEP_II) or mob:hasStatusEffect(xi.effect.LULLABY))
+    then
+        local best, distance
+        for _, member in pairs(leader:getPartyWithTrusts() or {}) do
+            if member:isAlive() and member:getZoneID() == leader:getZoneID() then
+                for _, other in pairs(member:getNotorietyList() or {}) do
+                    local victim = other:getTarget()
+                    if
+                        victim and victim:getID() == member:getID() and other:getObjType() == xi.objType.MOB and
+                        other:isAlive() and leader:hasClaim(other) and other:getZoneID() == leader:getZoneID() and not other:getUntargetable() and
+                        not other:hasStatusEffect(xi.effect.SLEEP_I) and not other:hasStatusEffect(xi.effect.SLEEP_II) and
+                        not other:hasStatusEffect(xi.effect.LULLABY) and xi.bots.foeIsFree(bot, leader, other) and
+                        (not camp or not xi.bots.linkWaits(camp, other))
+                    then
+                        local p = other:getPos()
+                        local d = (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2
+                        if
+                            d <= radius * radius and math.abs(p.y - (pos.y or leader:getYPos())) <= 5 and
+                            (not best or d < distance or (d == distance and other:getID() < best:getID()))
+                        then
+                            best, distance = other, d
+                        end
+                    end
+                end
+            end
+        end
+
+        if best then
+            return best
+        end
+    end
+
+    return mob
+end
+
 xi.bots.fightOnTarget = function(bot, leader, place, back)
     local f = rawget(_G, 'SquadPartyFoes')
     local fallen = not leader:isAlive()
@@ -2358,26 +2555,47 @@ xi.bots.fightOnTarget = function(bot, leader, place, back)
         return nil
     end
 
+    local mob
     if
         now and
         now:isAlive() and
         now:getObjType() == xi.objType.MOB and
         (place ~= nil or from:checkDistance(now) <= radius)
     then
-        return now
+        mob = now
+    else
+        -- Prefer a party target to the nearest attacker.
+        mob = xi.bots.groupFoe(bot, leader, function(candidate)
+            local p = candidate:getPos()
+            return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
+        end)
+        if not mob and type(targ) == 'number' and targ > 0 then
+            mob = xi.bots.mobByTargid(leader, targ)
+        end
     end
 
-    -- (2026-12-22) what its party fights already, before the nearest
-    local group = xi.bots.groupFoe(bot, leader, function(mob)
-        local p = mob:getPos()
-        return (p.x - pos.x) ^ 2 + (p.z - pos.z) ^ 2 <= radius * radius
-    end)
-
-    if group ~= nil then
-        return group
+    -- Manual Sleep can land after the party has picked an add. Check
+    -- retained targets and party votes as well as the nearest attacker.
+    local anchor = place and (place.pullCamp or place)
+    local pulling = anchor and anchor.state == 'pulling' and anchor or nil
+    if n > 1 then
+        mob = xi.bots.awakeDefense(bot, leader, mob, pos, radius, pulling)
     end
 
-    local mob = type(targ) == 'number' and targ > 0 and xi.bots.mobByTargid(leader, targ) or nil
+    -- With Auto-assist off, do not turn a nearby link into an early
+    -- handoff. A separate attacker on someone at camp still needs help.
+    if pulling and pulling.targetEnt and mob and (not now or mob:getID() ~= now:getID()) then
+        local incoming = pulling.targetEnt
+        local function ready(candidate)
+            return candidate:isAlive() and nearCamp(place, candidate, radius) and
+                (candidate:getID() ~= incoming:getID() or nearCamp(pulling, candidate, CAMP_PULL_NEAR))
+        end
+
+        if not ready(mob) or xi.bots.linkWaits(pulling, mob) then
+            mob = xi.bots.foeNotWaiting(leader, pulling, ready)
+        end
+    end
+
     return (mob and mob:isAlive()) and mob or nil
 end
 
@@ -2410,7 +2628,7 @@ xi.bots.switchFoe = function(bot, st, leader, camp, target, held, assist)
     end
 
     -- Leave a slept add alone while the party fights an awake foe. Let the normal turn choose its replacement.
-    if xi.bots.awakeFoe(bot, leader, foe):getID() ~= foe:getID() then
+    if xi.bots.awakeFoe(bot, leader, foe, true):getID() ~= foe:getID() then
         return false
     end
 
@@ -2772,7 +2990,8 @@ local function campTarget(leader, c, st, bot)
     local reach = c.fight or CAMP_FIGHT -- (2026-12-12, Discord blitz) your Fight radius, as the mates
     -- (2026-12-12) the monster being pulled is nobody's yet until it is at camp (10 yalms: SQUAD_DRAG.near), as campTick holds
     -- the mates: they ran out to it, and it stopped there
-    local pulled = c.state == 'pulling' and c.targetEnt or nil
+    local anchor = c.pullCamp or c
+    local pulled = anchor.state == 'pulling' and anchor.targetEnt or nil
     -- (2026-12-16, Discord Jaymz "squad resets on tank death": the healer ran, the monster followed it out of the Fight radius and
     -- everyone sat down) a monster fighting a party member (or a member's pet) at its side, or one that has left the Fight radius
     -- with it, is still the camp's fight, out to CAMP_LEASH times the Fight radius. One that stopped short of camp (it casts or
@@ -2809,7 +3028,7 @@ local function campTarget(leader, c, st, bot)
     end
 
     local function ours(mob)
-        if pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+        if pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR) then
             return false
         end
 
@@ -2824,7 +3043,7 @@ local function campTarget(leader, c, st, bot)
     local function owned(mob)
         if ours(mob) then
             return true
-        elseif pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(c, mob, CAMP_PULL_NEAR) then
+        elseif pulled ~= nil and pulled:getID() == mob:getID() and not nearCamp(anchor, mob, CAMP_PULL_NEAR) then
             return false
         end
 
@@ -2840,6 +3059,8 @@ local function campTarget(leader, c, st, bot)
     -- (review) the camp's tank keeps the monster it holds (the 12-16 rule below): it does not leave an add to walk onto the
     -- healer each time you change target
     local heldNow = bot ~= nil and bot:isEngaged() and bot:getTarget() or nil
+    -- (2026-12-27) a tank joining a fight can see a yellow link before the claimed target in party order (the party loop below)
+    local tank, fallback = bot ~= nil and xi.bots.campTank(bot), nil
     if
         yours and heldNow and heldNow:getID() ~= yours:getID() and heldNow:isAlive() and
         heldNow:getObjType() == xi.objType.MOB and xi.bots.campTank(bot) and owned(heldNow)
@@ -2849,7 +3070,7 @@ local function campTarget(leader, c, st, bot)
 
     if
         yours and yours:isAlive() and yours:getObjType() == xi.objType.MOB and
-        not (pulled ~= nil and pulled:getID() == yours:getID() and not nearCamp(c, yours, CAMP_PULL_NEAR)) and
+        not (pulled ~= nil and pulled:getID() == yours:getID() and not nearCamp(anchor, yours, CAMP_PULL_NEAR)) and
         nearCamp(c, yours, CAMP_OWN_LEASH) and onPartyOf(leader, yours)
     then
         return yours
@@ -2870,13 +3091,26 @@ local function campTarget(leader, c, st, bot)
         end
     end
 
+    -- (2026-12-26, Discord Dragus) the pulled monster has come in and its puller is not quite back: it goes before its links
+    if pulled ~= nil and pulled:isAlive() and pulled:isEngaged() and ours(pulled) then
+        return pulled
+    end
+
     for _, m in pairs(leader:getPartyWithTrusts() or {}) do
         if m:isEngaged() then
             local t = m:getTarget()
-            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) then
-                return t
+            if t and t:isAlive() and t:getObjType() == xi.objType.MOB and owned(t) and not xi.bots.linkWaits(c, t) then
+                if not tank or leader:hasClaim(t) then
+                    return t
+                end
+
+                fallback = fallback or t
             end
         end
+    end
+
+    if fallback then
+        return fallback
     end
 
     if st.pullMob then
@@ -2899,9 +3133,59 @@ local function campTarget(leader, c, st, bot)
             local ok, n, _, targ = pcall(f, leader, c.x, c.y or leader:getYPos(), c.z, radius)
             if ok and type(n) == 'number' and n > 0 and type(targ) == 'number' and targ > 0 then
                 local t = xi.bots.mobByTargid(leader, targ)
+                if t and xi.bots.linkWaits(c, t) then
+                    t = xi.bots.foeNotWaiting(leader, c, ours)
+                end
+
                 if t and t:isAlive() and t:getObjType() == xi.objType.MOB and ours(t) then
                     return t
                 end
+            end
+        end
+    end
+
+    return nil
+end
+
+-- (2026-12-26, Discord Dragus: the puller came back with its monster and two links; the links stood nearer the camp, got there
+-- first, and the tank took one of them and kept it) while a pull is on its way in, a link that still runs after the puller is left
+-- for the pulled monster to arrive, PULL_LINK_WAIT seconds at most from when the first one is asked about. One on anybody else, or
+-- on a puller too hurt to go on, is fought at once.
+xi.bots.PULL_LINK_WAIT = 8
+xi.bots.linkWaits = function(c, mob)
+    c = c and (c.pullCamp or c)
+    local pulled = c ~= nil and c.state == 'pulling' and c.targetEnt or nil
+    if pulled == nil or mob == nil or not pulled:isAlive() or not pulled:isEngaged() or pulled:getID() == mob:getID() then
+        return false
+    end
+
+    local puller, on = pulled:getTarget(), mob:getTarget()
+    if puller == nil or on == nil or puller:getID() ~= on:getID() or puller:getHPP() < CAMP_PULL_FLEE_HP then
+        return false
+    end
+
+    -- A cure can turn both monsters on the same healer. Only defer a
+    -- link still following the camp's designated puller.
+    if not xi.v2.member.isCampPuller(c, puller) then
+        return false
+    end
+
+    local now, w = os.time(), c.linkWait
+    if w == nil or w.pull ~= pulled:getID() or w.start ~= c.pullStart then
+        w = { pull = pulled:getID(), start = c.pullStart, since = now }
+        c.linkWait = w
+    end
+
+    return now - w.since < xi.bots.PULL_LINK_WAIT
+end
+
+-- (2026-12-26) the nearest monster on the party is a link that waits: another one on a member that does not
+xi.bots.foeNotWaiting = function(leader, c, fits)
+    for _, member in pairs(leader:getPartyWithTrusts() or {}) do
+        for _, mob in pairs(member:isAlive() and member:getZoneID() == leader:getZoneID() and member:getNotorietyList() or {}) do
+            local on = mob:getTarget()
+            if on ~= nil and on:getID() == member:getID() and fits(mob) and not xi.bots.linkWaits(c, mob) then
+                return mob
             end
         end
     end
@@ -2914,12 +3198,12 @@ local function campSpot(bot, st, c)
     -- (2026-12-16, the owner) the Tank of Gambits' Party roles stands in the middle of the camp, where it holds the monsters
     local tank = xi.bots.campTank(bot)
     local s = st.campSpot
-    if tank and not (s and s.tank and s.zone == c.zone and s.cx == c.x and s.cz == c.z) then
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = c.x, y = c.y, z = c.z, tank = true }
+    -- campKeep can move a camp vertically without changing its map coordinates.
+    local sameCamp = s and s.zone == c.zone and s.cx == c.x and s.cy == c.y and s.cz == c.z
+    if tank and not (sameCamp and s.tank) then
+        st.campSpot = { zone = c.zone, cx = c.x, cy = c.y, cz = c.z, x = c.x, y = c.y, z = c.z, tank = true }
         st.campNear, st.campStuck = nil, 0
-    end
-
-    if not st.campSpot or st.campSpot.zone ~= c.zone or st.campSpot.cx ~= c.x or st.campSpot.cz ~= c.z or (st.campSpot.tank and not tank) then
+    elseif not sameCamp or (s.tank and not tank) then
         -- (2026-11-19, Impending Descent: still no rest at camp) a random spot could be inside a rock or off the
         -- navmesh; the bot then walked at it for ever and never counted as there, so it never sat. Only walkable spots
         -- now (else the camp spot itself), and campStuck() below settles a bot that can't get any closer.
@@ -2935,7 +3219,7 @@ local function campSpot(bot, st, c)
         end
 
         spot = spot or { x = c.x, y = c.y, z = c.z }
-        st.campSpot = { zone = c.zone, cx = c.x, cz = c.z, x = spot.x, y = spot.y, z = spot.z }
+        st.campSpot = { zone = c.zone, cx = c.x, cy = c.y, cz = c.z, x = spot.x, y = spot.y, z = spot.z }
         st.campNear, st.campStuck = nil, 0
     end
 
@@ -3137,6 +3421,32 @@ xi.bots.backStill = function(bot, p, t)
     return t - p.backAt >= R.giveUp
 end
 
+-- (2026-12-26, Discord Jaymz "pullers no longer reclaim lost pulls") its monster gave up on the way home: true, and the pull is
+-- on its way out again (its opener too), as a squad mate puller's (trust_controller.cpp DoCampPullTick, phase 2 back to 1). Not
+-- when it is too hurt, or another monster is on the party around it (that one it brings home), and PULL_AGAIN times a pull at most.
+xi.bots.PULL_AGAIN = 3
+xi.bots.pullAgain = function(bot, leader, mob, p)
+    if p.phase ~= 'back' or mob:isEngaged() or bot:getHPP() < CAMP_PULL_FLEE_HP or (p.again or 0) >= xi.bots.PULL_AGAIN then
+        return false
+    end
+
+    local foes = rawget(_G, 'SquadPartyFoes')
+    if type(foes) == 'function' then
+        local at = bot:getPos()
+        local ok, n = pcall(foes, leader, at.x, at.y, at.z, 20)
+        if ok and type(n) == 'number' and n > 0 then
+            return false
+        end
+    end
+
+    p.again, p.phase = (p.again or 0) + 1, 'go'
+    p.drag, p.backFrom, p.stillFrom, p.replanned = nil, nil, nil, nil
+    p.casts, p.shots, p.provokes, p.tryAt, p.closerTill, p.shotAt = nil, nil, nil, nil, nil, nil
+    print(string.format('[bots] pull: %s lost %s on the way back, %.0f yalms behind; it goes for it again (%d of %d)', bot:getName(),
+        mob:getName(), bot:checkDistance(mob), p.again, xi.bots.PULL_AGAIN))
+    return true
+end
+
 -- the bot puller, once a second; true while it is busy with a pull
 local function campPullTurn(bot, st, leader, c)
     local id = bot:getID()
@@ -3147,6 +3457,26 @@ local function campPullTurn(bot, st, leader, c)
 
     local t = os.time()
     local p = st.pull
+    -- campKeep may have expired this outbound trip while the character could not act.
+    -- Do not restart it around the camp's pause or the party's readiness checks.
+    if p and c.state == 'idle' and c.targetEnt == nil then
+        local mob = GetMobByID(p.mob)
+        if mob and mob:isAlive() and mob:isEngaged() and mob:getTarget() and mob:getTarget():getID() == id then
+            -- Its attacker is still following. Keep the identity with the
+            -- resumed pull so forward marks wait for arrival at the camp.
+            c.targetEnt = mob
+        else
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob and not (mob and mob:isEngaged()) then
+                BotAttackOff(id)
+            end
+
+            st.pull = nil
+            BotStop(id)
+            return false
+        end
+    end
+
     -- (2026-12-17, plans) told to stop: it goes for no monster, and gives up one it has not reached
     if st.stopped ~= nil and p ~= nil and p.phase == 'go' then
         st.pull = nil
@@ -3190,21 +3520,56 @@ local function campPullTurn(bot, st, leader, c)
 
     c.state, c.beatAt = 'pulling', t -- (it is still out: xi.squad.campKeep ends a pull that went silent)
     local mob = GetMobByID(p.mob)
-    if not mob or not mob:isAlive() or t - p.since > CAMP_PULL_GIVE_UP then
-        if mob and mob:isAlive() and p.phase == 'go' then
-            chat(bot, 4, 'cant get to it, coming back')
+    -- (2026-12-26) one that gave up may be gone from the area before the puller is back at it: that pull is over
+    local gone = mob ~= nil and p.again ~= nil and mob:isSpawned() == false
+    if not mob or not mob:isAlive() or gone or t - p.since > CAMP_PULL_GIVE_UP then
+        -- A winding route can keep moving until timeout without tripping pullStill.
+        -- Use the same temporary skip as a blocked route before the camp picks again.
+        local skipped = false
+        if mob and mob:isAlive() and not gone and p.phase == 'go' and not mob:isEngaged() then
+            -- A swing that never landed still leaves the puller engaged.
+            -- campNextPull waits for every member, even after we skip this mob.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob then
+                BotAttackOff(id)
+            end
+
+            local ok, stop = pcall(xi.v2.party.campPullStop, leader, bot, mob, true)
+            skipped = ok and stop == 'stuck'
+            if not skipped then
+                chat(bot, 4, 'cant get to it, coming back')
+            end
         end
 
         st.pull = nil
-        campPullOver(leader, nil, 10)
+        if not skipped then
+            campPullOver(leader, nil, 10)
+        end
+
         BotMoveTo(id, c.x, c.y, c.z)
         return false
+    end
+
+    -- (2026-12-26, Discord Jaymz) lost on the way home: it goes for it again on this same turn. Hurt on that way out: home it goes
+    if st.stopped == nil and mob:isSpawned() ~= false then
+        xi.bots.pullAgain(bot, leader, mob, p)
+    end
+
+    if p.again ~= nil and p.phase == 'go' and bot:getHPP() < CAMP_PULL_FLEE_HP then
+        p.phase = 'back'
     end
 
     if p.phase == 'go' then
         if
             mob:isEngaged() and not (mob:getTarget() and mob:getTarget():getID() == id)
         then
+            -- A rival reached it first. A pending attack still makes campNextPull
+            -- wait. Keep the attack if our own party drew hate or holds the claim.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob and not onPartyOf(leader, mob) and not leader:hasClaim(mob) then
+                BotAttackOff(id)
+            end
+
             st.pull = nil -- (someone else got it)
             campPullOver(leader, nil, 5)
             return false
@@ -3235,6 +3600,10 @@ local function campPullTurn(bot, st, leader, c)
         end
 
         local d = bot:checkDistance(mob)
+        -- BotFollow reserves a melee spot clear of the monster's hitbox. On a
+        -- Desert Dhalmel that spot is over 3 yalms away but in swing range.
+        local okReach, reach = pcall(function() return bot:getMeleeRange(mob) end)
+        reach = okReach and type(reach) == 'number' and reach > 0 and reach or 3
         local ranged = false
         pcall(function()
             ranged = bot:getEquipID(xi.slot.RANGED) ~= 0
@@ -3249,7 +3618,7 @@ local function campPullTurn(bot, st, leader, c)
             if partyPlay.pullOpen(bot, leader, mob, p) then
                 p.stillAt = t
             else
-                if d <= 3 then
+                if d <= reach then
                     -- (2026-12-18, Discord Dragus) the server only lets a character swing at something it faces (as the fight does)
                     pcall(function()
                         bot:lookAt(mob:getPos())
@@ -3270,7 +3639,7 @@ local function campPullTurn(bot, st, leader, c)
                 p.shotAt = t + 4
                 BotShoot(id, mob)
             end
-        elseif d <= 3 then
+        elseif d <= reach then
             pcall(function()
                 bot:lookAt(mob:getPos()) -- (2026-12-18, Discord Dragus: it faces the monster first)
             end)
@@ -3311,11 +3680,26 @@ local function campPullTurn(bot, st, leader, c)
             at.x, at.y, at.z, math.sqrt((at.x - c.x) ^ 2 + (at.z - c.z) ^ 2), mob:getName()))
         chat(bot, 4, 'stuck, fighting it here')
         st.pullMob, st.pullHere, st.pull = p.mob, p.mob, nil
-        campPullOver(leader, mob, 5)
+        -- A stuck puller still defends itself, but does not send the camp
+        -- after an enemy on a different floor.
+        campPullOver(leader, campFloor(c, mob:getPos()) and mob or nil, 5)
         return false
     end
 
     if nearCamp(c, bot, 4) then
+        if not mob:isEngaged() or not onPartyOf(leader, mob) then
+            -- The pull broke on the way home. An attack left on the returning monster keeps
+            -- campNextPull busy even though nobody is fighting it any more.
+            local target = bot:isEngaged() and bot:getTarget() or nil
+            if target and target:getID() == p.mob then
+                BotAttackOff(id)
+            end
+
+            st.pull, st.pullMob, st.pullHere = nil, nil, nil
+            campPullOver(leader, nil, 5)
+            return false
+        end
+
         local okD, spot = pcall(function()
             return not hurt and xi.v2.party.campDragSpot and xi.v2.party.campDragSpot(leader, mob, p.drags or 0)
         end)
@@ -3324,8 +3708,25 @@ local function campPullTurn(bot, st, leader, c)
             return true
         end
 
+        -- A failed or exhausted drag used to promote even a distant monster to the camp focus.
+        -- Keep the same reach as SQUAD_CAMPX.leashFoes. A caster preventing another pull must
+        -- remain eligible for handoff. Give a straggler one home grace period before releasing it.
+        if not nearCamp(c, mob, math.max(35, (c.fight or CAMP_FIGHT) * CAMP_LEASH)) then
+            if p.waitHome == nil or p.waitTry ~= p.again then
+                p.waitHome, p.waitTry = t, p.again -- (a new wait each time it went out for it again)
+            end
+
+            if not hurt and t - p.waitHome < 8 then
+                return true
+            end
+
+            st.pull, st.pullMob, st.pullHere = nil, nil, nil
+            campPullOver(leader, nil, 5)
+            return false
+        end
+
         st.pullMob, st.pull = p.mob, nil -- (the camp fight takes over)
-        campPullOver(leader, mob:isEngaged() and mob or nil, 5)
+        campPullOver(leader, mob, 5)
         return false
     end
 
@@ -3378,64 +3779,8 @@ xi.bots.diary = function(bot, text, public)
     pcall(diary, bot, text, public)
 end
 
--- (2026-12-13) crowds_chat.lua: a bot shouted or said something in town (kind 1 shout, 0 say): the AI gets it when
--- someone asks about it ("didn't you just shout lfm?")
-xi.bots.noteSaid = function(bot, kind, text)
-    local st = bot and state[bot:getID()]
-    if st and type(text) == 'string' and text ~= '' then
-        st.said = { t = os.time(), kind = kind, text = text }
-    end
-end
-
--- (2026-12-13) crowds_chat.lua: party shouts only from a bot that really looks for a party (bots_hunt.lua seeking).
--- nil: not seeking. Else { camp = camp row (bots_camp_list.lua: the draw bot parties use, kept for this search),
--- lo, hi = the levels it asks for, need = a role it lacks, form = true when it would lead (it shouts lfm) }
-local WISH_HEALS = { [3] = true, [5] = true }       -- WHM, RDM
-local WISH_TANKS = { [1] = true, [7] = true, [13] = true } -- WAR, PLD, NIN
-xi.bots.partyWish = function(bot)
-    local st = bot and state[bot:getID()]
-    if not st or not st.seek or not camps or st.hunt and (st.hunt.leaderOf or st.hunt.phase == 'member') then
-        return nil
-    end
-
-    local lvl = bot:getMainLvl()
-    local w = st.seek.wish
-    if not w or w.lvl ~= lvl then
-        local c = camps.pick(lvl)
-        if not c then
-            return nil
-        end
-
-        local job = bot:getMainJob()
-        local need = WISH_HEALS[job] and (math.random() < 0.5 and 'tank' or 'DD') or
-            WISH_TANKS[job] and (math.random() < 0.6 and 'healer' or 'WHM') or
-            (math.random() < 0.5 and 'healer' or 'tank')
-        w = { lvl = lvl, camp = c, lo = math.max(c.lo, lvl - 1), hi = math.min(c.hi + 2, lvl + 2), need = need,
-              form = math.random() < 0.3 }
-        st.seek.wish = w
-    end
-
-    return w
-end
-
--- (2026-12-13) crowds_chat.lua: something that happened to the bot lately and that it has not brought up in town yet
--- (its diary: a level up, a death, a quest done), at most `age` seconds old; marked as told
-xi.bots.freshNews = function(bot, age)
-    local st = bot and state[bot:getID()]
-    local t = os.time()
-    for i = #(st and st.events or {}), 1, -1 do
-        local e = st.events[i]
-        if not e.told and t - e.t <= (age or 7200) then
-            e.told = true
-            return e.text
-        end
-    end
-
-    return nil
-end
-
 -- what changed since its last look: a level up, a new job, a death, the people in its party
-local DIARY_JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local DIARY_JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 local function noticeChanges(bot, st)
     local lvl, job = bot:getMainLvl(), bot:getMainJob()
     if st.lastLvl and lvl > st.lastLvl then
@@ -3462,6 +3807,9 @@ local function noticeChanges(bot, st)
     -- not in an area yet): that is not a death, so no death line, no diary entry, no avoided hunting ground
     if bot:isDead() and bot:getHP() <= 0 and not st.diedNoted then
         st.diedNoted = true
+        -- An interrupted pull must go through the camp's readiness checks
+        -- again after Raise, even if the same monster is still there.
+        st.pull, st.pullMob, st.pullHere = nil, nil, nil
         -- (alliances, review B1) an "attack <t>" order ends with the member's death: after a Raise it would run to a monster
         -- that came back with the same id (xi.bots.memberOrder). The order is set only with alliances switched on
         if xi.v2.party.alliancesOn() and st.order ~= nil then
@@ -3497,21 +3845,65 @@ end
 
 local WAIT_FOR_LEADER = 45 -- (2026-11-30) seconds a bot in a party waits for its player to come back from a zone change
 
+-- A member held where it is on its way to you (a fight, its keeper's Hardcore floor, no way on) stands still and only fights
+-- back: attacked, it hits the foe; engaged, it steps into reach, never chasing beyond xi.bots.ATTACKER_RANGE
+local function holdAndFightBack(bot, id)
+    if not bot:isEngaged() then
+        if BotIsMoving(id) then
+            BotStop(id)
+        end
+
+        local okF, foe = pcall(xi.bots.attackerOf, bot)
+        foe = okF and foe or (xi.callTimer.realistic() ~= nil and xi.botTravel.friendsFoe(bot) or nil)
+        if foe ~= nil then
+            BotAttack(id, foe)
+        end
+
+        return
+    end
+
+    local foe = bot:getTarget()
+    local away = foe ~= nil and bot:checkDistance(foe) or nil
+    if away == nil or away > xi.bots.ATTACKER_RANGE then
+        BotAttackOff(id)
+    elseif away > MELEE_STOP + 1 and not BotIsMoving(id) then -- (at 2.8 yalms its swings do not land)
+        local pos = foe:getPos()
+        BotMoveTo(id, pos.x, pos.y, pos.z)
+    end
+end
+
+-- Realistic travel, one turn on its way or waiting (T.turn answered `way`): attacked, it fights back with its own Rule Set. Else its
+-- rules are off: a buff or a cure on the way would stop it and end its Invisible
+xi.bots.onTheWay = function(bot, st, leader, way)
+    if way == 'holds' then
+        holdAndFightBack(bot, bot:getID())
+    end
+
+    if partyPlay == nil or leader == nil then
+        return
+    elseif bot:isEngaged() then
+        partyPlay.act(bot, st, leader, bot:getTarget())
+    elseif bot:getGambitsEnabled() then
+        partyPlay.engineStop(bot)
+    end
+end
+
 -- (2026-12-23, tealeah_'s v0.5.7 bundles: [map-progress] shows the main thread late by 2 to 2.5 s in the Characters
 -- step of areas where only bot players are, Tahrongi Canyon and Valkurm Dunes) one thought of one bot that takes half a
 -- second or more is written to the log with its name, so the next bundle says which bot it was and what it was doing
 local function schedule(bot, token)
     bot:timer(THINK_MS, function(b)
-        local clock = type(os) == 'table' and os.clock or nil
+        local clock = type(BotElapsedSeconds) == 'function' and BotElapsedSeconds or (type(os) == 'table' and os.clock or nil)
         local began = clock and clock() or 0
         think(b, token)
         local took = clock and (clock() - began) or 0
         if took >= 0.5 then
             pcall(function()
                 local st = state[b:getID()] or {}
-                print(string.format('[bots-slow] %s thought for %d ms in zone %d (mode %s, hunt %s, life %s, engaged %s)', b:getName(),
+                local sequence = type(BotProgressSequence) == 'function' and BotProgressSequence() or 0
+                print(string.format('[bots-slow] %s thought for %d ms in zone %d (mode %s, hunt %s, life %s, engaged %s) sequence=%d', b:getName(),
                     math.floor(took * 1000), b:getZoneID(), tostring(st.mode), tostring(st.hunt ~= nil), tostring(st.life ~= nil),
-                    tostring(b:isEngaged())))
+                    tostring(b:isEngaged()), sequence))
             end)
         end
     end)
@@ -3625,10 +4017,15 @@ think = function(bot, token)
     end
 
     if not leader and st.leaderSeenAt and os.time() - st.leaderSeenAt < waitFor and bot:getPartySize() > 1 then
+        if xi.callTimer.turn(bot, nil, st) == 'holds' then -- (realistic travel: it waits hidden where it is, and fights back)
+            holdAndFightBack(bot, id)
+        end
+
         schedule(bot, token)
         return
     end
 
+    local fallenAlone = false -- (it lies fallen, wanted by a player whose party it is not in yet)
     -- (alliances, 2026-12-13) it has a place in its player's alliance and is outside it for a moment (on its way in, a
     -- change of area): alliance_form.lua puts it back in its own party. It waits; the rejoin below would put it in party 1.
     if
@@ -3637,9 +4034,25 @@ think = function(bot, token)
         type(xi.alliance.form) == 'table' and
         xi.alliance.form.wanted(bot)
     then
-        schedule(bot, token)
-        return
+        -- (realistic travel) its way to that player goes on meanwhile: a party of one never gets into the alliance. Fallen, it is
+        -- that player's as any other: raised, or sent home
+        local player = xi.callTimer.realistic() ~= nil and GetPlayerByID(xi.alliance.form.wantedBy[id]) or nil
+        fallenAlone = player ~= nil and bot:isDead() and bot:getHP() == 0
+        if not fallenAlone then
+            local way = player ~= nil and xi.callTimer.turn(bot, player, st) or nil
+            if way == 'ends' then
+                return
+            elseif way ~= nil then
+                xi.bots.onTheWay(bot, st, player, way)
+            end
+
+            schedule(bot, token)
+            return
+        end
+
+        leader = player
     end
+
     if not leader and partyPlay and partyPlay.dropIfLeft then
         pcall(partyPlay.dropIfLeft, bot) -- (the settings and Rule Set you gave it end with your party)
     end
@@ -3662,15 +4075,17 @@ think = function(bot, token)
     -- zoned, and never followed) remember who it plays with; if the party is gone right after either of them changed
     -- area (not a kick or a leave: those happen in one area, and BotLeaveParty below forgets the player first), join
     -- that player again and keep following.
-    if leader then
+    if leader and not fallenAlone then
         st.withName, st.withZone, st.myZone, st.withLostAt = leader:getName(), leader:getZoneID(), bot:getZoneID(), nil
         st.leaderSeenAt = os.time()
+        -- (2026-12-20) called while offline or before it joined: it says now that it is on its way (call_timer.lua T.sayOnWay)
+        pcall(xi.callTimer.sayDue, bot)
         -- (2026-11-30, SprinklesAK B15) the Rule Set, role and range you gave this bot before come back when it plays
         -- with you again (saved on your character, per bot)
         if partyPlay and partyPlay.restore then
             pcall(partyPlay.restore, bot, leader)
         end
-    elseif st.withName and st.mode == 'follow' then
+    elseif not leader and st.withName and st.mode == 'follow' then
         st.withLostAt = st.withLostAt or os.time()
         local p = GetPlayerByName(st.withName)
         if p then
@@ -3692,11 +4107,33 @@ think = function(bot, token)
         end
     end
 
-    -- (alliances) marks and position calls: what holds this member this turn (alliance_marks.lua sets st.markHold, st.markCamp
-    -- and st.markRun; all nil for a member without such a call)
+    -- Realistic travel: on its way, its trip moves it and nothing else does (call_timer.lua T.turn)
+    local way = xi.callTimer.turn(bot, leader, st)
+    if way == 'ends' then
+        return -- (it changes area, a new brain starts there: xi.bots.onZoneIn; or it goes home)
+    elseif way ~= nil then
+        xi.bots.onTheWay(bot, st, leader, way)
+        schedule(bot, token)
+        return
+    end
+
+    -- (2026-12-19, review: travel time) on its way and in your area already (its Home Point is here, or it was called here):
+    -- it walks over, but not before its keeper's Hardcore floor after a fall, nor into a fight (call_timer.lua T.walkInWait).
+    -- Till then it stays where it is. (review 2, soak) Attacked there, it fights back where it stands: the rest of its turn
+    -- is anchored on you (the leash, the follow) and walked it to you with the monster behind it, so it stays out of it
+    if leader and leader:getZoneID() == bot:getZoneID() and bot:isAlive() then
+        local okW, waits = pcall(xi.callTimer.walkInWait, bot, leader)
+        if okW and waits == true then
+            holdAndFightBack(bot, id)
+            schedule(bot, token)
+            return
+        end
+    end
+
     if xi.alliance and xi.alliance.marks then
         xi.alliance.marks.begin(bot, st, leader)
     end
+
 
     if not bot:isDead() then
         -- (2026-12-13, Discord blitz) it runs at your pace, faster when it is behind, and is put behind you when it is far away
@@ -3765,9 +4202,6 @@ think = function(bot, token)
     -- (round 7) whether it had Reraise the last time it stood: the game offers that Reraise the moment it falls (reraise.lua)
     if bot:isAlive() then
         st.hadReraise, st.ownReraise, st.getUp = bot:hasStatusEffect(xi.effect.RERAISE), nil, nil
-        if bot:getLocalVar(xi.callTimer.DEAD_IN) ~= 0 then
-            bot:setLocalVar(xi.callTimer.DEAD_IN, 0) -- (2026-12-19: it logged in dead and stands now: a later fall is a new one)
-        end
     end
 
     if bot:isDead() and not (st.hunt and hunt) then
@@ -3781,12 +4215,13 @@ think = function(bot, token)
         -- for a wipe and raises everyone once the fight has reset; xi.bots.reraiseHold)
         local holding = xi.bots.reraiseHold(bot, st, okR and offered, fellNow, leader)
         if fellNow then
-            st.holdSaid = nil
-            -- (2026-12-19, the owner's call/death timer decisions) its fall starts the call/death timer for its player (at 0
-            -- HP only: isDead() is also true while it changes areas)
-            if leader and bot:getHP() == 0 then
-                pcall(xi.callTimer.noteFall, leader, bot, st.deadAt, bot)
-            end
+            st.holdSaid, st.fellWithPlayer = nil, nil
+        end
+
+        -- (2026-12-19) it lay down with a player: its way home is a trip back to that player, also when the player is
+        -- relogging as it heads home (call_timer.lua T.homeTrip)
+        if leader then
+            st.fellWithPlayer = true
         end
 
         if holding and leader and not st.holdSaid then
@@ -3808,7 +4243,7 @@ think = function(bot, token)
                     -- (2026-12-08) it is up again: the next tick goes on as alive. Falling through reached the Home Point
                     -- timer below with deadAt cleared, the arithmetic failed and the bot's brain stopped for good
                     st.deadAt, st.deadWait = nil, nil
-                    -- (2026-12-19) raised: the fall part of the call/death timer ends
+                    -- (2026-12-19) raised where it fell: no trip home
                     if leader then
                         pcall(xi.callTimer.raised, leader, bot)
                     end
@@ -3851,22 +4286,18 @@ think = function(bot, token)
             st.deadAt, st.deadWait = nil, nil
             -- (2026-11-30, Discord SprinklesAK "dead bots come back at full HP after 30 s") with a leader it waits at its Home
             -- Point for the squad call timer (as a squad mate does) before it comes back to you
-            -- (2026-12-19, the owner's call/death timer decisions) the call/death timer counts from its fall, not from its
-            -- Home Point (Iron, Steel, Silver: 2 minutes at least), and a release with its player after a wipe or by "release
-            -- all yes" (st.releaseBack, alliance_form.lua F.releaseFallen) no longer skips it (Q2). A town ends it
-            -- (late/call_timer_town.lua); a fallen one never comes while you fight (backReady)
-            -- (review) from the fall that is on its timer (T.fell), not this lying-down: a town may have ended it meanwhile, and
-            -- one that logged in dead keeps the fall it logged out with. The trip is flagged for the Dynamis rule (T.HOME_TRIP)
-            if leader then
-                pcall(function()
-                    local fell = xi.callTimer.fell(leader, bot)
-                    bot:setCharVar('[Bot]BackAt', fell > 0 and fell + xi.callTimer.fallSeconds(leader) or 0)
-                end)
+            -- (2026-12-19, the owner's travel-time decisions) it heads home now: its trip back to its player starts now, and
+            -- takes the call/death timer (Iron, Steel, Silver: 2 minutes at least; none in a town). A release with its player
+            -- after a wipe or by "release all yes" (st.releaseBack, alliance_form.lua F.releaseFallen) is a trip too (Q2). A
+            -- town ends it (late/call_timer_town.lua); no arrival while you fight, but for realistic travel (backReady). The trip is flagged for
+            -- the Dynamis rule (T.HOME_TRIP)
+            if leader or st.fellWithPlayer then
+                pcall(xi.callTimer.homeTrip, bot, leader)
+            else
+                pcall(function() bot:setCharVar(xi.callTimer.HOME_TRIP, 1) end)
             end
 
-            pcall(function() bot:setCharVar(xi.callTimer.HOME_TRIP, 1) end)
-
-            st.releaseBack = nil
+            st.releaseBack, st.fellWithPlayer = nil, nil
             BotHomepoint(id)
             return -- it zones to its Home Point: a new brain starts there
         end
@@ -4139,8 +4570,8 @@ think = function(bot, token)
             if first ~= nil then
                 target = first
             elseif not yours then
-                target = xi.bots.awakeFoe(bot, leader, target)
-                target = planned and xi.bots.keepChoice(bot, st, leader, target) or target
+                target = xi.bots.awakeFoe(bot, leader, target, planned or camp ~= nil, camp, planned)
+                target = planned and xi.bots.keepChoice(bot, st, leader, target, camp) or target
             end
         end
 
@@ -4343,7 +4774,7 @@ think = function(bot, token)
                 not st.resting and
                 partyPlay and
                 partyPlay.engineDrives(bot, leader) and
-                (partyPlay.juice(bot, st) or os.time() - bot:getLocalVar('GAMBIT_ITEM_AT') < 3 or
+                (partyPlay.juice(bot, st) or
                     -- (2026-12-18, Discord Kupo Nut) a mate's body with no food on eats first (its food settings: bots_party.lua)
                     (partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st)))
             then
@@ -4370,7 +4801,9 @@ think = function(bot, token)
                 -- holding camp: back to its spot, then rest there when low (the camp rest switch)
                 local spot = campSpot(bot, st, camp)
                 local bp = bot:getPos()
-                local d2 = (bp.x - spot.x) ^ 2 + (bp.z - spot.z) ^ 2
+                -- (a spot keeps the camp's own height: up to 4 yalms up or down is the same slope, more is another floor)
+                local dy = math.max(0, math.abs(bp.y - spot.y) - 4)
+                local d2 = (bp.x - spot.x) ^ 2 + dy ^ 2 + (bp.z - spot.z) ^ 2
                 if d2 > 2.5 * 2.5 and not campStuck(bot, st, d2) then
                     if st.resting then
                         st.resting = nil
@@ -4395,8 +4828,6 @@ think = function(bot, token)
                         not st.resting and
                         not busy and
                         (st.requestUntil or 0) <= os.time() and
-                        -- (2026-12-18, Discord Kupo Nut) not while an item use is under way; a mate's body with no food on eats first
-                        not xi.bots.usingItem(bot) and
                         not (partyPlay and partyPlay.eatBeforeRest ~= nil and partyPlay.eatBeforeRest(bot, st))
                     then
                         st.resting = true
@@ -4407,7 +4838,7 @@ think = function(bot, token)
                         end
 
                         BotHeal(id, true)
-                    elseif st.resting and full and not leaderRests then
+                    elseif st.resting and (not restOn or (full and not leaderRests)) then
                         st.resting = nil
                         BotHeal(id, false)
                     end
@@ -4505,7 +4936,7 @@ think = function(bot, token)
     -- the leader went to another area: follow a few seconds later (as if it ran after you)
     -- (after a Home Point it first waits out [Bot]BackAt: the squad call timer)
     -- (2026-12-12) not into a battlefield nobody can enter any more: it comes when you are out
-    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader) then
+    if leader and leader:getZoneID() ~= bot:getZoneID() and st.mode == 'follow' and not xi.v2.arena.closed(leader, id) then
         st.awaySince = st.awaySince or os.time()
         if os.time() - st.awaySince >= ZONE_FOLLOW_S and xi.bots.backReady(bot, leader) then
             st.awaySince = nil
@@ -4534,7 +4965,7 @@ think = function(bot, token)
         end
     else
         st.awaySince = nil
-        -- (2026-12-19, review) back with its player, whatever the way: its fall is over (call_timer.lua T.arrived)
+        -- (2026-12-19, review) back with its player, whatever the way: its fall and its trip are over (call_timer.lua T.arrived)
         if leader and leader:getZoneID() == bot:getZoneID() then
             pcall(xi.callTimer.arrived, leader, bot)
             -- (review) and on its owner's squad row, when it follows another player (co-op): else, once that player left a
@@ -4812,6 +5243,7 @@ local function startBrain(bot, delay, hello)
     st.thoughtAt = os.time()
     -- (2026-12-12) what you had asked it for went with the old object's timers: it counted as busy for three minutes
     st.requestBusy, st.requestNext, st.requestUntil = nil, nil, nil
+    st.requestWalk, st.requestWalker = nil, nil
     xi.v2.requests.drop(bot:getID())
     state[bot:getID()] = st
     if botExtras then
@@ -4862,6 +5294,15 @@ xi.bots.onLogin = function(bot)
 
     if craft then
         pcall(craft.personality, bot) -- its personality (and starting gil) on its first day
+    end
+
+    -- (2026-12-27) a free bot on an optional job whose switch is off goes onto its best job of the era; a character a
+    -- player holds (a squad mate's body, a bot they enlisted) is its owner's business: xi.v2.member is asked
+    if jobs and jobs.leaveClosedJob then
+        local okH, holder = pcall(xi.v2.member.heldBy, bot)
+        if okH and holder == nil then
+            pcall(jobs.leaveClosedJob, bot)
+        end
     end
 
     if jobs and jobs.fixSub then
@@ -4961,6 +5402,10 @@ xi.bots.onTick = function()
     local okWake, whyWake = pcall(xi.bots.wakeStopped)
     if not okWake then
         print('[bots] wake: ' .. tostring(whyWake))
+    end
+
+    if xi.callTimer.realistic() ~= nil then
+        xi.botTravel.sweep()
     end
 
     for id in pairs(realPlayers) do
@@ -5105,7 +5550,7 @@ end
 -- what a bot knows about itself (for conversations)
 local RACE_NAMES = { 'hume', 'hume', 'elvaan', 'elvaan', 'tarutaru', 'tarutaru', 'mithra', 'galka' }
 local NATION_NAMES = { [0] = "San d'Oria", [1] = 'Bastok', [2] = 'Windurst' }
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
 local function facts(bot)
     local st = state[bot:getID()] or {}
@@ -5202,56 +5647,6 @@ local function facts(bot)
         end
     end)
 
-    -- (2026-12-13, Anil: well known camps fed to the AI; a bot had made up a camp in Bastok Mines) the camp it is at,
-    -- the usual camps for its level, the zones to keep away from, and what it last shouted (the town chatter shouts
-    -- under its name: crowds_chat.lua), so the AI talks about real places and stands behind its own shouts
-    if camps then
-        pcall(function()
-            local lvl = f.level or 1
-            local h = st.hunt
-            if h and h.zone then
-                local c = camps.at(h.zone, lvl)
-                local zone = GetZone(h.zone)
-                local zname = zone and zone:getName():gsub('_', ' ') or nil
-                if c then
-                    f.camp = ((h.leaderOf or h.phase == 'member') and 'your party camps at ' or 'you are hunting at ') .. camps.text(c)
-                elseif zname then
-                    f.camp = 'you are hunting in ' .. zname
-                end
-            end
-
-            if lvl >= 10 then
-                local list = {}
-                for _, c in ipairs(camps.forLevel(lvl, 4)) do
-                    list[#list + 1] = camps.text(c)
-                end
-
-                if #list > 0 then
-                    f.camps = table.concat(list, ' | ')
-                end
-            end
-
-            local avoid = {}
-            for _, a in ipairs(camps.avoidFor(lvl)) do
-                avoid[#avoid + 1] = a.name .. ' (' .. a.why .. ')'
-            end
-
-            if #avoid > 0 then
-                f.avoid = table.concat(avoid, '; ')
-            end
-
-            local wish = st.seek and st.seek.wish
-            if wish and wish.camp then
-                f.wantCamp = string.format('%s, a Lv%d-%d party', wish.camp.name, wish.lo, wish.hi)
-            end
-        end)
-    end
-
-    if st.said and os.time() - st.said.t < 30 * 60 then
-        f.shouted = string.format('%s "%s" (%d min ago)', st.said.kind == 1 and 'you shouted' or 'you said',
-            st.said.text, math.floor((os.time() - st.said.t) / 60))
-    end
-
     -- its personality from the dialogue pack (the AI helper uses it too)
     if dialogue then
         pcall(function()
@@ -5271,7 +5666,11 @@ end
 
 if linkshells then
     linkshells.setup(talk, tele)
-    xi.bots.deliveringPearl = linkshells.delivering
+    -- it brings a pearl, or is on an errand of its own (bot_travel.lua travel.go): whatever picks idle bots leaves it alone
+    xi.bots.deliveringPearl = function(id)
+        local errands = rawget(xi, 'botTravel')
+        return linkshells.delivering(id) or (errands ~= nil and errands.onErrand(id))
+    end
 end
 
 if dialogue then
@@ -5500,7 +5899,11 @@ xi.bots.joinPending = function(id)
     return okF and waiting == true
 end
 
-local function joinAskedParty(bot, from)
+-- after (optional, bots_friends.lua F.invite): called once it joined, with true when this join told the player how long
+-- it travels (call_timer.lua T.tellOnWay), so the caller says its own words only when that line was not said. (review)
+-- Such a join is the player's own call: it is told even when the same trip was told a moment ago (a re-invite after a
+-- kick), never left out as a second path
+local function joinAskedParty(bot, from, after)
     local id = bot:getID()
     local player = GetPlayerByName(from)
     local ticket = (joinTicket[id] or 0) + 1
@@ -5529,7 +5932,16 @@ local function joinAskedParty(bot, from)
         return true
     end
 
+    local refused = xi.callTimer.refusal(player, id, bot:getZoneID())
+    if refused ~= nil then
+        BotTell(id, from, 'sorry, I can\'t get to you from here')
+        tell(player, string.format('%s %s', bot:getName(), refused))
+        joinEnded(id, playerId, false, 'no way to you')
+        return true
+    end
+
     local function joined()
+        local toldWay = false
         local st = state[id] or { mode = 'follow' }
         st.mode, st.awaySince, st.attacking = 'follow', nil, nil
         st.hunt, st.bf, st.task, st.errand = nil, nil, nil, nil
@@ -5544,17 +5956,26 @@ local function joinAskedParty(bot, from)
             -- (2026-12-19, the owner's call/death timer decisions, Q4) in the field, from another area it travels: it comes
             -- after the call/death timer (its [Bot]BackAt, the zone follow); in your area it walks over, in a town it comes
             -- at once
-            local okA, how = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID())
-            if okA and how == 'travel' then
-                local left = math.max(0, bot:getCharVar('[Bot]BackAt') - os.time())
-                if left > 0 then
-                    tell(leader, string.format('%s joins your party and is on the way: about %d min %02d s (the call/death timer).',
-                        bot:getName(), math.floor(left / 60), left % 60))
-                end
+            -- (2026-12-20) you are told how long, once per call (an invite that logged it in told you already), and it
+            -- says so in your party instead of its answer by tell (call_timer.lua T.tellOnWay)
+            local okA, how, why = pcall(xi.callTimer.arrive, leader, id, bot:getZoneID(), true)
+            if okA and how == 'refused' then -- (the way closed since it was asked: you entered a battlefield)
+                tell(leader, string.format('%s %s', bot:getName(), why))
+                toldWay = true
+            elseif okA and how ~= nil then
+                local okT, toldNow = pcall(xi.callTimer.tellOnWay, leader, id, bot:getName(),
+                    { prefix = '[Bots] ', verb = 'joins your party and is on the way', again = after ~= nil })
+                toldWay = okT and toldNow == true
             end
         end
 
-        BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
+        if not xi.callTimer.saysOnWay(id) then
+            BotTell(id, from, ({ 'ok, joining you - on my way', 'sure! coming to you', 'yes! otw' })[math.random(1, 3)])
+        end
+
+        if after ~= nil then
+            pcall(after, toldWay)
+        end
     end
 
     -- (plans) the player that left the area or logged out meanwhile is not joined any more
@@ -5794,7 +6215,7 @@ end
 
 -- for squad.lua (squad chat): the bot players around you, your bot friends online, your bot linkshell, and the
 -- bots in your party. { near = { {name, job, level}... }, friends = {...}, party = {...}, ls = name or nil }
-local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 xi.bots.worldFor = function(player)
     local out = { near = {}, friends = {}, party = {} }
     local function row(e)
@@ -5848,6 +6269,14 @@ xi.bots.onInvite = function(bot, inviterName)
         return
     end
 
+    local asker = GetPlayerByName(inviterName)
+    local refused = asker ~= nil and not BotIsBot(asker:getID()) and xi.callTimer.refusal(asker, id, bot:getZoneID()) or nil
+    if refused ~= nil then
+        BotAnswerInvite(id, false)
+        tell(asker, string.format('%s %s', bot:getName(), refused))
+        return
+    end
+
     BotAnswerInvite(id, true)
     if tele then
         pcall(tele.onInvite, bot, inviterName)
@@ -5858,11 +6287,9 @@ xi.bots.onInvite = function(bot, inviterName)
     -- area follow can start before the join is seen
     local inviter = GetPlayerByName(inviterName)
     if inviter ~= nil and not BotIsBot(inviter:getID()) then
-        local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID())
-        local left = (okA and how == 'travel') and math.max(0, bot:getCharVar('[Bot]BackAt') - os.time()) or 0
-        if left > 0 then
-            tell(inviter, string.format('%s accepts and is on the way: about %d min %02d s (the call/death timer).',
-                bot:getName(), math.floor(left / 60), left % 60))
+        local okA, how = pcall(xi.callTimer.arrive, inviter, id, bot:getZoneID(), true)
+        if okA and how ~= nil and how ~= 'refused' then
+            xi.callTimer.tellOnWay(inviter, id, bot:getName(), { prefix = '[Bots] ', verb = 'accepts and is on the way' })
         end
     end
 
@@ -5886,6 +6313,12 @@ xi.bots.onInvite = function(bot, inviterName)
             end
         end
 
+        -- (2026-12-20) one on its way says that instead of its greeting: one line (call_timer.lua T.sayOnWay)
+        if xi.callTimer.saysOnWay(id) then
+            xi.callTimer.sayDue(b)
+            return
+        end
+
         chat(b, 4, ({ 'o/ thanks for the invite!', 'hi! ty for inv', 'o/', 'hey, ready when you are' })[math.random(1, 4)])
     end)
 end
@@ -5902,8 +6335,9 @@ local function wakeBeside(player, id)
     end
 
     -- (2026-12-19, the owner's call/death timer decisions) in the field it logs in where it was and travels to you (the
-    -- call/death timer, joinAskedParty); in a town beside you
-    if xi.callTimer.inTown(player) then
+    -- call/death timer, joinAskedParty); in a town beside you. (review) Not while your Hardcore floor after its fall runs: it
+    -- travels then, as in the field
+    if xi.callTimer.atOnce(player) and xi.callTimer.floor(player, id) == 0 then
         local zone, rot = player:getZoneID(), player:getPos().rot or 0
         local x, y, z = xi.v2.pace.beside(id, player)
         local entry = type(rawget(xi, 'alliance')) == 'table' and xi.alliance.entry or nil
@@ -5930,7 +6364,11 @@ if friends then
             return false
         end
 
-        return friends.invite(player, name, tell, wakeBeside)
+        -- (2026-12-20) how long it travels comes after the invite's own words, once (call_timer.lua T.batchEnd)
+        xi.callTimer.batchBegin(player)
+        local ok, why = friends.invite(player, name, tell, wakeBeside)
+        xi.callTimer.batchEnd(player)
+        return ok, why
     end
 end
 
@@ -6308,15 +6746,47 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
             return
         end
 
+        -- (2026-12-20, the owner) one that lies fallen with you is released now: it comes back from its Home Point
+        local fallen, words = xi.bots.callFallen(player, bot)
+        if fallen ~= nil then
+            tell(player, words)
+            return
+        end
+
         local pos = player:getPos()
+        local real = xi.callTimer.realistic() ~= nil and xi.callTimer.withPlayer(player, id)
         if bot:getZoneID() == player:getZoneID() then
-            BotMoveTo(id, pos.x, pos.y, pos.z)
+            if not real or not xi.botTravel.travelling(id) then -- (one on its way in keeps to its route)
+                BotMoveTo(id, pos.x, pos.y, pos.z)
+            end
+
             tell(player, bot:getName() .. ' is coming.')
         else
             -- (alliances) not into a running Dynamis that would remove it: it stays, you are told why (alliance_entry.lua)
             local entry = xi.alliance and xi.alliance.entry
             if entry and entry.mayFollow and not entry.mayFollow(bot, player) then
                 tell(player, string.format('%s stays where it is.', bot:getName()))
+                return
+            end
+
+            -- (2026-12-20) one with you that is on its way already (a call, an invite, its Home Point after a fall) is not
+            -- brought over the call/death timer: you are told how long, and its trip goes on (call_timer.lua T.tellOnWay).
+            -- Without a trip (told to stay, left behind a zone line): brought over now, as before
+            local real = xi.callTimer.realistic()
+            local waits = real ~= nil and real.waitsForCall(id) -- (it fell too often on its way: this call sets it off again)
+            if not waits and xi.callTimer.withPlayer(player, id) and xi.callTimer.left(player, id) > 0 then
+                xi.callTimer.tellOnWay(player, id, bot:getName(), { prefix = '[Bots] ', again = true })
+                return
+            end
+
+            if real then -- (it makes the way: never put beside you)
+                local how, why = xi.callTimer.arrive(player, id, bot:getZoneID())
+                if how == 'refused' then
+                    tell(player, string.format('%s %s', bot:getName(), why))
+                else
+                    xi.callTimer.tellOnWay(player, id, bot:getName(), { prefix = '[Bots] ', again = true })
+                end
+
                 return
             end
 
@@ -6330,7 +6800,9 @@ cmd.onTrigger = function(player, action, a1, a2, a3, a4)
         end
     elseif action == 'invite' and friends and plansOn(player) then
         -- (2026-12-16) the Friends tab's Invite: from anywhere, a resting one logs in beside you (bots_friends.lua F.invite)
+        xi.callTimer.batchBegin(player)
         friends.invite(player, a1, tell, wakeBeside)
+        xi.callTimer.batchEnd(player)
     elseif action == 'befriend' and friends and plansOn(player) then
         -- (2026-12-16) Add friend / Send request: the bot is asked as by the tell "can I add you?"
         friends.befriend(player, a1, tell)
@@ -6626,6 +7098,10 @@ local function requestRun(run)
         m:getZoneID() ~= caster:getZoneID()
     then
         requestLog('%s by %s: skips member %d (gone, knocked out or in another area)', run.spellName, caster:getName(), run.queue[run.index])
+        if run.says then -- (2026-12-26: the ability before it was used for this, custom/v2/chain.lua)
+            chat(caster, 4, 'my target is gone, no ' .. run.spellName)
+        end
+
         stepTo(200, run.index + 1, 0)
         return
     end
@@ -6704,6 +7180,14 @@ local function requestRun(run)
         requestLog('%s by %s: out of MP (%d), %d member(s) left', run.spellName, caster:getName(), caster:getMP(), #run.queue - run.index + 1)
         chat(caster, 4, 'out of mp, sorry')
         requestEnd(run.casterId, run)
+        return
+    end
+
+    -- (2026-12-26) "sleepga add": only while it still is an add (custom/v2/words.lua W.isAdd), never on the main target instead
+    if run.still ~= nil and not run.still(caster, run.spellId, m) then
+        requestLog('%s by %s on %s: no add any more, skipped', run.spellName, caster:getName(), m:getName())
+        chat(caster, 4, string.format('%s is no add to go on now, no %s', (m:getName():gsub('_', ' ')), run.spellName))
+        stepTo(200, run.index + 1, 0)
         return
     end
 
@@ -7035,7 +7519,7 @@ local function spellRequest(player, read)
             local run =
             {
                 casterId = bot:getID(), playerId = player:getID(), spellId = spellId, spellName = spellName,
-                queue = { target:getID() }, index = 1, tries = 0, rescanned = true, enemy = true,
+                queue = { target:getID() }, index = 1, tries = 0, rescanned = true, enemy = true, still = read.add and xi.v2.words.isAdd or nil,
             }
             local st = state[run.casterId] or {}
             state[run.casterId] = st
@@ -7134,7 +7618,14 @@ local function spellRequest(player, read)
         tele.priceForSpell ~= nil
     then
         local fee, crag = tele.priceForSpell(spellId)
-        if fee ~= nil then
+        -- A body handing its gains to this owner would immediately refund the
+        -- fare as loot. Keep normal rates for independent casters and Era.
+        local member = xi.v2.member
+        local returnsFare =
+            fee ~= nil and member and member.heldBy and member.perk and
+            member.heldBy(caster) == player:getID() and member.perk(caster, 'noShare') and
+            not (xi.hardcore and xi.hardcore.mode and xi.hardcore.mode(player) == xi.hardcore.ERA)
+        if fee ~= nil and not returnsFare then
             if player:getGil() < fee then
                 caster:timer(math.random(800, 1600), function(b)
                     answer(b, 4, 'Teleport-' .. crag .. ' is ' .. fee .. ' gil from me, you need that first')
@@ -7238,6 +7729,7 @@ local function spellRequest(player, read)
         -- (2026-12-09 test: "raise Mayaya" was taken, then Mayaya skipped as knocked out) a Raise goes on a fallen member
         dead = target:isDead(),
         enemy = enemy,
+        still = read.add and xi.v2.words.isAdd or nil,
     }
     if run.dead then
         xi.bots.raiseDue(target, 20) -- (the request may wait its turn behind another one)
@@ -7278,23 +7770,12 @@ local function abilityRequest(player, read)
     end
 
     local oneHour = read.key == '2HR'
+    local requester = player:getID()
     local foeId, whoId = read.foe and read.foe:getID() or nil, read.who and read.who:getID() or nil
+    local walkOrder, stealTargets = {}, {}
 
-    -- (2026-12-06 review) which job and level each ability needs (squad_ja_jobs_data.lua, from abilities.sql): only a bot whose
-    -- main job (or support job, where allowed) has it is asked; BotAbility only says the request was sent
     local okD, jaData = pcall(require, 'modules/custom/lua/squad_ja_jobs_data')
-    local function canUse(bot, id)
-        local e = okD and type(jaData) == 'table' and jaData.abilities and jaData.abilities[id] or nil
-        if e == nil then
-            return false
-        end
-
-        if bot:getMainJob() == e[1] and bot:getMainLvl() >= math.max(1, e[2]) then
-            return true
-        end
-
-        return not e.sp and not e.main and bot:getSubJob() == e[1] and e[2] > 0 and bot:getSubLvl() >= e[2]
-    end
+    local canUse = xi.v2.requests.canUseAbility
 
     -- (2026-12-14, Discord Jaymz: "steal" only worked when the mate already stood beside the monster) out of the ability's
     -- reach (ability_state.cpp: its range and both hitboxes) it walks there first; then back to its own place, as after a
@@ -7310,6 +7791,7 @@ local function abilityRequest(player, read)
         if b:checkDistance(target) <= reach then
             if bst.requestWalk ~= nil then
                 bst.requestWalk, bst.requestUntil = nil, math.max(bst.requestUntil or 0, os.time() + 2) -- (it stands for it)
+                bst.requestWalker = nil
                 BotStop(b:getID())
             end
 
@@ -7324,6 +7806,7 @@ local function abilityRequest(player, read)
         end
 
         bst.requestWalk = os.time() + 3
+        bst.requestWalker = walkOrder
         bst.requestUntil = math.max(bst.requestUntil or 0, bst.requestWalk)
         BotFollow(b:getID(), target, math.max(0.5, reach - 1))
         return true
@@ -7332,7 +7815,46 @@ local function abilityRequest(player, read)
     -- on the monster or the member you named; a monster's own ability else on what the bot fights, or what you target
     local function use(botId, id, b)
         local target = b
-        if foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
+        if id == xi.jobAbility.STEAL then
+            -- A plain order initially prefers the thief's fight. Once the
+            -- thief starts walking, keep that choice even if combat switches.
+            local leader = GetPlayerByID(requester)
+            local together = leader and b:getZoneID() == leader:getZoneID() and xi.bots.partyMember(requester, botId)
+            if not stealTargets[botId] then
+                local current = not read.named and not read.inferredSteal and b:getTarget()
+                stealTargets[botId] = current and current:getID() or foeId
+            end
+
+            local wanted = stealTargets[botId]
+            if read.inferredSteal then
+                target = together and xi.v2.words.stealAttacker(leader) or nil
+            else
+                target = together and wanted and xi.v2.requests.mob(b, wanted) or nil
+            end
+
+            if target == nil or target:getID() ~= wanted or not target:isAlive() or
+                target:getZoneID() ~= b:getZoneID() or target:getUntargetable() then
+                -- Losing the target ends this order. Leave a newer walk or spell request alone.
+                local bst = state[botId]
+                if bst and bst.requestWalker == walkOrder then
+                    if bst.requestWalk and bst.requestWalk > os.time() and not bst.requestBusy then
+                        BotStop(botId)
+                        if bst.requestUntil == bst.requestWalk then
+                            bst.requestUntil = nil
+                        end
+                    end
+
+                    bst.requestWalk, bst.requestWalker = nil, nil
+                end
+
+                walkOrder[botId] = true
+                if together then
+                    answer(b, 4, 'target changed, pick one for steal')
+                end
+
+                return 'stop'
+            end
+        elseif foeId ~= nil and (type(BotAbilityNeedsEnemy) ~= 'function' or BotAbilityNeedsEnemy(id)) then
             target = not read.named and b:getTarget() or xi.v2.requests.mob(b, foeId)
             if target == nil or not target:isAlive() then
                 return false
@@ -7356,7 +7878,24 @@ local function abilityRequest(player, read)
         local bst = state[b:getID()]
         return bst ~= nil and bst.requestBusy ~= nil
     end }
-    local can, notReady, noEnemy = {}, false, false
+    local function beastInRange(leader, bot)
+        if bot:getZoneID() ~= leader:getZoneID() or bot:checkDistance(leader) > xi.v2.requests.REACH then
+            return false
+        end
+
+        local mine, theirs = leader:getBattlefield(), bot:getBattlefield()
+        if not mine or not theirs then
+            return not mine and not theirs
+        end
+
+        return mine:getID() == theirs:getID() and mine:getArea() == theirs:getArea()
+    end
+
+    local function callingBeast(bot)
+        return bot:getLocalVar('BOT_BEAST_PENDING') > os.time() and (xi.v2.requests.waiting[bot:getID()] or 0) > 0
+    end
+
+    local can, notReady, noEnemy, hasPet, pending, away = {}, false, false, false, false, false
     for n, bot in ipairs(named and { named } or bots) do
         local id = oneHour and xi.jobAbility[ONE_HOUR[bot:getMainJob()] or ''] or (not oneHour and read.id or nil)
         local ability = id and canUse(bot, id) and GetAbility(id) or nil
@@ -7367,7 +7906,13 @@ local function abilityRequest(player, read)
 
             -- (BotAbility aims an enemy-only ability at the monster the bot fights: one that fights nothing cannot use it)
             local needs = type(BotAbilityNeedsEnemy) == 'function' and BotAbilityNeedsEnemy(id)
-            if okR and onRecast then
+            if id == xi.jobAbility.CALL_BEAST and not beastInRange(player, bot) then
+                away = true
+            elseif id == xi.jobAbility.CALL_BEAST and bot:getPet() ~= nil then
+                hasPet = true
+            elseif id == xi.jobAbility.CALL_BEAST and callingBeast(bot) then
+                pending = true
+            elseif okR and onRecast then
                 notReady = true
             elseif needs and foeId == nil and bot:getTarget() == nil then
                 noEnemy = true
@@ -7396,7 +7941,7 @@ local function abilityRequest(player, read)
     local playerId = player:getID()
     local function ask(n)
         local row = can[n]
-        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, function(b, why)
+        local function failed(b, why)
             local after = not everyone and can[n + 1] or nil
             local there = after ~= nil and xi.bots.partyMember(playerId, after.botId) or nil -- (looked up again: it may have left)
             if there ~= nil and there:isAlive() then
@@ -7406,9 +7951,93 @@ local function abilityRequest(player, read)
                 answer(b, 4, (why == 'far' and "can't get to it") or (why == 'stay' and "you told me to stay, i can't reach it") or
                     "can't do that right now")
             end
-        end)
+        end
+
+        if row.id == xi.jobAbility.CALL_BEAST then
+            -- One order can send at most one packet per member. A refused
+            -- packet never counts as success or starts another retry loop.
+            if callingBeast(row.bot) then
+                return
+            end
+
+            local Q = xi.v2.requests
+            local originalLeader = row.bot:getLocalVar('GAMBIT_LEADER')
+            row.bot:setLocalVar('BOT_BEAST_PENDING', os.time() + Q.MOST_SECS + 2)
+            local function clear(b)
+                b:setLocalVar('BOT_BEAST_PENDING', 0)
+                b:setLocalVar('BOT_BEAST_ORDER', 0)
+            end
+
+            local function refused(b)
+                clear(b)
+                failed(b)
+                return 'stop'
+            end
+
+            Q.whenFree(row.bot, function(b)
+                local leader = GetPlayerByID(playerId)
+                if
+                    not leader or not BotIsBot(b:getID()) or not beastInRange(leader, b) or
+                    not xi.bots.partyMember(playerId, b:getID()) or
+                    b:getLocalVar('GAMBIT_LEADER') ~= originalLeader
+                then
+                    clear(b)
+                    return 'stop'
+                end
+
+                if b:getPet() then
+                    clear(b)
+                    answer(b, 4, 'my pet is already out')
+                    return true
+                end
+
+                if not canUse(b, row.id) or b:hasRecast(xi.recast.ABILITY, row.recastId) then
+                    return refused(b)
+                end
+
+                -- Poll only the controller gate. Never send a second ability packet.
+                if type(BotCanAct) == 'function' and not BotCanAct(b:getID()) then
+                    return false
+                end
+
+                if
+                    originalLeader == playerId and b:getMainJob() == xi.job.BST and
+                    b:getLocalVar('SQUAD_FREE_SUPPLIES') == 1 and b:getEquippedItem(xi.slot.AMMO) == nil
+                then
+                    b:setLocalVar('BOT_BEAST_ORDER', playerId)
+                end
+
+                local ok, err = pcall(xi.job_utils.beastmaster.checkCallBeast, b, b, GetAbility(row.id))
+                if not ok or err ~= 0 then
+                    return refused(b)
+                end
+
+                local sent, accepted = pcall(BotAbility, b:getID(), row.id, b)
+                if not sent or not accepted then
+                    return refused(b)
+                end
+
+                return 'look'
+            end, refused, E.busy, function(b)
+                clear(b)
+                if b:isAlive() then
+                    if b:getPet() then
+                        answer(b, 4, 'ok, my pet is out')
+                    else
+                        failed(b)
+                    end
+                end
+
+                return true
+            end)
+            return
+        end
+
+        local waits = xi.v2.requests.ability(row.bot, row.id, row.recastId, E, failed)
         row.bot:timer(math.random(300, 700), function(b)
-            answer(b, 4, waits and 'ok, right after this' or 'ok')
+            if not walkOrder[b:getID()] then
+                answer(b, 4, waits and 'ok, right after this' or 'ok')
+            end
         end)
     end
 
@@ -7427,6 +8056,8 @@ local function abilityRequest(player, read)
         speaker:timer(math.random(800, 1600), function(b)
             -- (2026-12-14) why: it is on recast, or there is nothing to use it on
             answer(b, 4, (notReady and (oneHour and 'not ready yet' or read.name .. " isn't ready yet")) or (noEnemy and 'no enemy targeted') or
+                (pending and 'already calling a pet') or (away and 'too far away or in another battlefield') or
+                (hasPet and (named and 'my pet is already out' or 'our pets are already out')) or
                 (named and "can't do that right now") or 'none of us can do ' .. read.name .. ' right now')
         end)
 
@@ -7567,6 +8198,67 @@ xi.v2.requests.busy = function(bot)
     return st ~= nil and st.requestBusy ~= nil
 end
 
+-- (Squadmates V2, 2026-12-26, Discord blitz) "elemental seal then sleepga": the same runner, for custom/v2/chain.lua. -> true when it was one
+local function chainRequest(player, text)
+    if xi.v2.chain == nil or xi.v2.chain.split(text) == nil then
+        return false
+    end
+
+    local bots = {}
+    for _, member in pairs(xi.bots.lineParty(player, 'act') or player:getPartyWithTrusts() or {}) do
+        if
+            member:getObjType() == xi.objType.PC and
+            BotIsBot(member:getID()) and
+            member:isAlive() and
+            member:getZoneID() == player:getZoneID()
+        then
+            bots[#bots + 1] = member
+        end
+    end
+
+    local ok, took = pcall(xi.v2.chain.order, player, text, bots, {
+        canCast = requestCanCast, busy = xi.v2.requests.busy, run = requestRun, finish = requestEnd,
+        begin = function(botId, start)
+            state[botId] = state[botId] or {}
+            requestBegin(botId, start)
+        end,
+        keep = function(bot) -- (its own rules, its walking about and its party play wait)
+            local st = state[bot:getID()]
+            xi.v2.requests.hold(bot)
+            if st ~= nil then
+                st.requestUntil, st.partyWait = os.time() + 12, math.max(st.partyWait or 0, os.time() + 3)
+            end
+        end,
+        stand = function(bot)
+            local st = state[bot:getID()]
+            if (st == nil or not st.resting) and bot:getAnimation() ~= xi.animation.HEALING then
+                return false
+            end
+
+            if st ~= nil then
+                st.resting = nil
+            end
+
+            BotHeal(bot:getID(), false)
+            return true
+        end,
+        claim = function(bot, spellId, target)
+            claimForRequest(bot, spellId, { target }, 20)
+        end,
+        say = function(bot, line)
+            answer(bot, 4, line)
+        end,
+        oneHour = function(bot)
+            return ONE_HOUR[bot:getMainJob()]
+        end,
+    })
+    if not ok then
+        print('[bots] party request (then): ' .. tostring(took))
+    end
+
+    return ok and took == true
+end
+
 -- (Squadmates V2, 2026-12-12) the request runner above, for custom/v2/requests.lua. -> true (done), false, or the spell to ask for
 -- may(bot), or nil: only the bots it says true for (2026-12-21: the camp's top-up)
 local function bodyRequest(player, text, may)
@@ -7677,6 +8369,11 @@ xi.bots.partyOrder = function(player, text)
 
     -- (v0.3.3, G1) a line a squad mate already took is not answered a second time, by a spell request or by chatter
     if xi.v2.party ~= nil and xi.v2.party.lineTaken ~= nil and xi.v2.party.lineTaken(player, text) then
+        return
+    end
+
+    -- (2026-12-26) "X then Y" before anything reads only the first half of it
+    if chainRequest(player, text) then
         return
     end
 

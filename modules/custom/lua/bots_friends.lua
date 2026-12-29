@@ -68,7 +68,7 @@ local DOING_MAX        = 40
 local PANEL_LINE       = 140               -- a whole panel line, prefix included (as the plans lines)
 -- usual play hours (local time, end may pass midnight: 27 = 3 am); on weekends they start 3 hours earlier
 local HOURS            = { { 18, 24 }, { 20, 27 }, { 9, 17 }, { 6, 13 }, { 12, 22 }, { 15, 23 } }
-local JOB_NAMES        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP' }
+local JOB_NAMES        = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
 -- what they say: { casual, polite } (the polite one for bots whose dialogue pack personality is polite)
 local LINES = {
@@ -1460,9 +1460,28 @@ function F.invite(player, word, tell, wake)
             return refuse(player, tell, show, string.format('%s is playing with %s.', show, with))
         end
 
-        -- (2026-12-16, review) one the player took out that has not left yet: inviting it is wanting it back, it stays
+        -- (2026-12-20, the owner) one that lies fallen with you is released now and comes back from its Home Point
+        -- (bots.lua xi.bots.callFallen; review: one the player had taken out is in the plan again, F.calledBack); one that
+        -- gets up where it lies says so; one that stays down, or holds a Raise for "get up", is a refusal that says why
         local alliance = rawget(xi, 'alliance')
         local form = type(alliance) == 'table' and rawget(alliance, 'form') or nil
+        local fallen, words = nil, nil
+        if type(xi.bots) == 'table' and type(xi.bots.callFallen) == 'function' then
+            fallen, words = xi.bots.callFallen(player, bot)
+        end
+
+        if fallen == 'sent' or fallen == 'rising' then
+            if type(form) == 'table' and type(form.calledBack) == 'function' then
+                pcall(form.calledBack, player, id, show)
+            end
+
+            tell(player, words)
+            return true
+        elseif fallen ~= nil then
+            return refuse(player, tell, show, words)
+        end
+
+        -- (2026-12-16, review) one the player took out that has not left yet: inviting it is wanting it back, it stays
         local okB, back = false, false
         if
             withPlayer(bot, player) and
@@ -1476,6 +1495,19 @@ function F.invite(player, word, tell, wake)
             tell(player, string.format('%s stays with you: it is in your plan again.', show))
             return true
         elseif withPlayer(bot, player) then
+            -- (realistic travel: one that fell too often on its way waits for this call: it sets off again)
+            local T = rawget(xi, 'callTimer')
+            local real = T ~= nil and T.realistic() or nil
+            if real ~= nil and real.waitsForCall(id) then
+                local how, no = T.arrive(player, id, bot:getZoneID())
+                if how == 'refused' then
+                    return refuse(player, tell, show, string.format('%s %s', show, no))
+                end
+
+                T.tellOnWay(player, id, show, { again = true })
+                return true
+            end
+
             return refuse(player, tell, show, string.format('%s is with you already.', show))
         end
     end
@@ -1489,7 +1521,13 @@ function F.invite(player, word, tell, wake)
         return refuse(player, tell, show, string.format('Your party is full: add %s to party 2 or 3 of your plan instead.', show))
     end
 
+    -- (2026-12-20, the #170 soak: an add from the plans menu printed three lines) one line per Invite: when it travels,
+    -- the line that says how long (call_timer.lua T.tellOnWay: its log in, alliance_form.lua summon, or its join, bots.lua
+    -- joinAskedParty) is the one; these words only when no such line was told
+    local timer = rawget(xi, 'callTimer')
     local woke = bot == nil
+    local line = nil
+    local mark = timer ~= nil and timer.toldMark(id) or 0
     if woke then
         local ok, why = wake(player, id)
         if not ok then
@@ -1502,11 +1540,14 @@ function F.invite(player, word, tell, wake)
         end
 
         -- (2026-12-19, the owner's call/death timer decisions) beside you in a town; in the field where it was, and it travels
-        tell(player, string.format('%s was resting: it logs in and joins your party.', show))
+        -- ((review) told by this log in, not a line of an earlier call a moment ago)
+        if timer == nil or timer.toldMark(id) == mark then
+            tell(player, string.format('%s was resting: it logs in and joins your party.', show))
+        end
     elseif bot:getPartySize() > 1 then
-        tell(player, string.format('%s leaves its party and comes to you.', show))
+        line = string.format('%s leaves its party and comes to you.', show)
     else
-        tell(player, string.format('%s is on its way to you.', show))
+        line = string.format('%s is on its way to you.', show)
     end
 
     -- its own plans end (a hunt, a quest, a battlefield it was gathering for), as when it joins you by tell
@@ -1537,8 +1578,21 @@ function F.invite(player, word, tell, wake)
             pendingJoin[id] = nil
             pcall(env.join, b, name)
         end)
-    elseif env.join then
-        pcall(env.join, bot, player:getName())
+    elseif env.join and timer ~= nil then
+        -- (said once it joined, unless its join told how long it travels: joinAskedParty's after. A join that fails says
+        -- why itself: its tell, the plan's row)
+        local playerId = player:getID()
+        pcall(env.join, bot, player:getName(), function(toldWay)
+            local who = GetPlayerByID(playerId)
+            if not toldWay and who ~= nil then
+                tell(who, line)
+            end
+        end)
+    elseif line ~= nil then
+        tell(player, line)
+        if env.join then
+            pcall(env.join, bot, player:getName())
+        end
     end
 
     return true

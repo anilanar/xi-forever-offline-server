@@ -27,6 +27,7 @@ local INV, W1, W2, CASE = 0, 8, 10, 7
 local RARE, EX, NOSALE = 0x8000, 0x4000, 0x1000
 -- item id = { name, flags, gear, shop price, base price }
 local ITEMS = {
+    [536]   = { 'Adventurer Coupon', RARE + NOSALE, false, 0, 0 },
     [880]   = { 'Bone Chip', 0, false, 20, 20 },
     [881]   = { 'Crab Shell', 0, false, 50, 50 },
     [882]   = { 'Goblin Mask', NOSALE, false, 0, 30 },
@@ -61,7 +62,7 @@ xi = {
     inv = { INVENTORY = INV, MOG_SAFE = 1, MOG_CASE = CASE, WARDROBE = W1, WARDROBE_2 = W2 },
     itemFlag = { RARE = RARE, EXCLUSIVE = EX, NO_SALE = NOSALE, LINKSHELL = 0x0100 },
     itemType = { USABLE = 0x02, ARMOR = 0x08, WEAPON = 0x10 },
-    item = { SHIHEI = 1179, PERPETUAL_HOURGLASS = 4237 }, bots = {},
+    item = { ADVENTURER_COUPON = 536, SHIHEI = 1179, PERPETUAL_HOURGLASS = 4237 }, bots = {},
     shop = { onSellPriceCheck = function(_, id) return ITEMS[id] and ITEMS[id][4] or 0 end },
 }
 GetReadOnlyItem = function(id)
@@ -673,6 +674,37 @@ for s2 = 1, 5 do boss2.bags[INV][s2] = nil end
 K.caseBack(mira, boss2)
 check(boss2:countIn(INV, PSYCHO) == 0 and mira:countIn(CASE, PSYCHO) == 1, 'an Ex item in its Mog Case is not handed over either')
 
+-- The starting coupon is issued to the character. It is never loot.
+do
+    local coupon = xi.item.ADVENTURER_COUPON
+    local markCoupon = string.format('%s%d', K.CASE_PREFIX, coupon)
+    local player = character(15, 'Player', { [INV] = 30 })
+    local mate = character(21000015, 'Member', { [INV] = 30, [W1] = 80, [W2] = 80, [CASE] = 10 })
+    mates[mate:getID()] = 715
+    mate:put(INV, coupon)
+    mate:put(INV, JUNK, 2)
+    K.cleanOut(mate, player)
+    check(mate:countIn(INV, coupon) == 1 and player:getItemCount(coupon) == 0, 'new recruit keeps its starting coupon')
+    check(player:getItemCount(JUNK) == 2, 'regular loot still reaches the owner')
+    fillTo(mate, K.RESERVE)
+    clock = clock + K.DEEP_S
+    K.bagKeep(mate, player)
+    check(mate:countIn(INV, coupon) == 1 and mate:getCharVar(markCoupon) == 0, 'bag pressure keeps the coupon in place')
+    K.bagOut(mate, player)
+    clock = clock + K.DEEP_S
+    K.bagKeep(mate, player)
+    check(player:getItemCount(coupon) == 0 and mate:getItemCount(coupon) == 1, 'a second call still leaves it alone')
+
+    local returning = character(21000016, 'Other', { [INV] = 30, [CASE] = 10 })
+    local owner2 = character(16, 'Owner', { [INV] = 30 })
+    mates[returning:getID()] = 716
+    returning:put(CASE, coupon)
+    returning:setCharVar(markCoupon, 1)
+    K.bagOut(returning, owner2)
+    check(returning:countIn(CASE, coupon) == 1 and owner2:getItemCount(coupon) == 0, 'dismissal skips a legacy coupon')
+    check(returning:getCharVar(markCoupon) == 1, 'old coupon marker is left intact')
+end
+
 -- A Dynamis member's run glass is never loot, even under bag pressure or on dismissal.
 do
     local glass = xi.item.PERPETUAL_HOURGLASS
@@ -699,6 +731,46 @@ do
     K.bagOut(mate, player)
     check(player:getItemCount(glass) == 1 and mate:countIn(CASE, glass) == 1, 'dismissal keeps a legacy glass on the member')
     check(player:getItemCount(JUNK) == 3 and mate:getItemCount(JUNK) == 0, 'dismissal still hands over ordinary loot')
+end
+
+-- A manually assigned outfit on a returning recruit, with all inventory slots occupied.
+do
+    local card = { id = 900, mjob = 11, equip = { [11] = { [0] = SWORD, [4] = HAT, [3] = BOLT } } }
+    local function fullBody(id)
+        local b = character(id, 'Recall', { [INV] = 4, [W1] = 12 })
+        mates[id] = card.id
+        b:put(INV, SPARE)
+        b:put(INV, RING)
+        b:equipItem(RING, INV, 13)
+        b:put(INV, SHIHEI)
+        b:put(INV, JUNK)
+        return b
+    end
+
+    local b = fullBody(21000311)
+    local e = { name = 'Recall', rec = 1 }
+    check(b:getFreeSlotsCount() == 0, 'the recall starts with a full inventory')
+    K.dress(b, owner, e, card, 'apply')
+    check(b:getEquipID(0) == SWORD and b:getEquipID(4) == HAT, 'the manual outfit is equipped on the first pass')
+    check(b:countIn(W1, SPARE) == 1 and b:countIn(INV, BOLT) == 99, 'the spare goes into a wardrobe before issuing ammo')
+    check(b:getEquipID(13) == RING and b:countIn(INV, SHIHEI) == 1 and b:countIn(INV, JUNK) == 1, 'no displaced ring or lost tools')
+    K.dress(b, owner, e, card, 'sync')
+    check(b:getItemCount(SWORD) == 1 and b:getItemCount(HAT) == 1 and b:getItemCount(SPARE) == 1, 'no duplicates on another pass')
+    K.strip(b)
+    check(b:getItemCount(SPARE) == 1 and b:getItemCount(SWORD) == 0, 'only issued pieces are reclaimed')
+    K.dress(b, owner, e, card, 'apply')
+    check(b:getEquipID(0) == SWORD and b:getEquipID(4) == HAT and b:getEquipID(3) == BOLT, 'same manual outfit after reissue')
+
+    local blocked = fullBody(21000312)
+    level3 = true
+    check(not K.makeOutfitRoom or not K.makeOutfitRoom(blocked), 'never move items in personal bag mode')
+    level3, perks.sharedGear = false, false
+    check(not K.makeOutfitRoom or not K.makeOutfitRoom(blocked), 'gear sharing off remains off')
+    perks.sharedGear = true
+    BotMoveItem = function() return false end
+    K.dress(blocked, owner, e, card, 'apply')
+    check(blocked:countIn(INV, SPARE) == 1 and blocked:getCharVar('[RG]' .. HAT) == 0, 'a denied transfer keeps items and marks intact')
+    BotMoveItem = moveItem
 end
 
 print(string.format('%d passed, %d failed', passed, failed))

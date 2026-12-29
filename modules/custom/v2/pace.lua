@@ -11,6 +11,9 @@
 --     AvoidLinks::Yes; a Classic mate's does), so it is put behind you as well. Not again at the same place for a while.
 --   * (2026-12-14, Discord Quaiton) the same in a fight, when it cannot get down to the monster it should fight, or to you. One
 --     whose monster is on its own level fights on.
+--   * Realistic travel: out of a fight it is never put behind you. Far behind, it runs on; cut off, it makes its way to you, down
+--     the ledge (travel_party.lua P.catchUp), and only where no way leads is it put there. In an arena, and
+--     where the game itself moved you (a portal, a scene), it is as without realistic travel (P.comesAlong).
 --   * (alliances, 2026-12-13) Each one that is put beside you gets a free place of its own (P.beside): rows of three behind you,
 --     and where the ground behind you cannot be walked, at your side or in front. Seventeen members called over at once stood on
 --     one spot before. "Far behind" and "stuck" count from the end of the line behind you (P.line): with 17 followers its last
@@ -317,6 +320,12 @@ local function unstick(bot, st, leader, far)
 
     local you = leader:getPos()
     st.stuckFrom = { x = you.x, y = you.y, z = you.z, till = now + P.AGAIN_S }
+    local real = xi.callTimer ~= nil and xi.callTimer.realistic() or nil
+    if real ~= nil and not real.comesAlong(leader) and not leader:isEngaged() and not bot:isEngaged() and real.catchUp(leader, bot) then
+        st.stuckSince, st.stillAt, st.stuckFrom = nil, nil, nil -- (P.catchUp itself knows where it tried)
+        return true
+    end
+
     place(bot, st, leader)
     st.stillAt = nil
     return true
@@ -372,10 +381,11 @@ function P.tick(bot, st, leader, follows)
     end
 
     local now = os.time()
+    local real = xi.callTimer ~= nil and xi.callTimer.realistic() or nil
     st.farSince = far > P.line(leader) and not leader:isEngaged() and (st.farSince or now) or nil
     if unstick(bot, st, leader, far) then
         return
-    elseif st.farSince and now - st.farSince >= P.PLACE_S then
+    elseif st.farSince and now - st.farSince >= P.PLACE_S and (real == nil or real.comesAlong(leader)) then
         place(bot, st, leader)
     end
 end

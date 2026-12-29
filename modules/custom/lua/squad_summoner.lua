@@ -2121,7 +2121,7 @@ function S.setChoice(player, mateId, mateName, idx, outMate, has, manual, orderO
         player:setCharVar(S.choiceVar(mateId), idx or 0)
     end
 
-    if outMate then
+    if outMate and not S.AVATARS[idx] then
         outMate:setLocalVar('SMN_ORDER', orderOnly and idx or 0)
     end
 
@@ -2152,18 +2152,24 @@ function S.setChoice(player, mateId, mateName, idx, outMate, has, manual, orderO
 
     local name = S.AVATARS[idx]
     if outMate ~= nil then
+        -- During a release, only a successful summon may restart automatic
+        -- calls. A refused chat order must not outlive that release either.
+        local alreadyOut = currentAvatar(outMate) == name
+        local ok, why = S.switchTo(outMate, name, now, has, 'your order', 0)
+        if not ok and manual and outMate:getLocalVar('SMN_RELEASED_UNTIL') > now then
+            return string.format('%s keeps the avatar released (%s).', mateName, why)
+        end
+
+        outMate:setLocalVar('SMN_ORDER', orderOnly and idx or 0)
         if manual then
             outMate:setLocalVar('SMN_MANUAL_UNTIL', now + S.MANUAL_SECONDS)
             outMate:setLocalVar('SMN_RELEASED_UNTIL', 0)
             cancelIntent(outMate, player, 'your order')
         end
 
-        if currentAvatar(outMate) == name then
+        if alreadyOut then
             return string.format('%s already has %s out.', mateName, pretty(name))
-        end
-
-        local ok, why = S.switchTo(outMate, name, now, has, 'your order', 0)
-        if not ok then
+        elseif not ok then
             return string.format('%s will bring %s when it can (%s).', mateName, pretty(name), why)
         end
     end

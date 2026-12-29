@@ -2675,9 +2675,10 @@ end
 function CBaseEntity:setInstance(PLuaInstance)
 end
 
----@param instanceID integer
+---@param zoneId xi.zone
+---@param name string
 ---@return nil
-function CBaseEntity:createInstance(instanceID)
+function CBaseEntity:createInstance(zoneId, name)
 end
 
 ---@param PLuaBaseEntity CBaseEntity
@@ -3542,12 +3543,12 @@ end
 function CBaseEntity:handleSevereDamage(damage, isPhysical)
 end
 
----@param arg0 integer? Optional Pet ID
+---@param arg0 xi.petId?
 ---@return nil
 function CBaseEntity:spawnPet(arg0)
 end
 
----@param petId integer
+---@param petId xi.petId
 ---@return nil
 function CBaseEntity:setPetStats(petId)
 end
@@ -3568,6 +3569,11 @@ end
 ---@nodiscard
 ---@return integer
 function CBaseEntity:getTrustID()
+end
+
+---@nodiscard
+---@return integer?
+function CBaseEntity:getTrustMessagePage()
 end
 
 ---@param messageId integer
@@ -3670,11 +3676,10 @@ end
 function CBaseEntity:getPetName()
 end
 
----@param pType integer
----@param value integer
----@param arg2 integer?
+---@param petType xi.petType
+---@param nameId integer
 ---@return nil
-function CBaseEntity:setPetName(pType, value, arg2)
+function CBaseEntity:setPetName(petType, nameId)
 end
 
 ---@param chocobo { color: xi.chocoboRaising.color?, largeBeak: boolean?, fullTail: boolean?, largeTalons: boolean?, speed: integer?, minutes: integer?, ability1: integer?, ability2: integer?, strength: integer?, endurance: integer?, discernment: integer?, receptivity: integer?, weather: integer?, silksSpeedBonus: integer? }
@@ -4007,11 +4012,6 @@ end
 function CBaseEntity:getSpawnSlotMobs()
 end
 
----@param groupID integer
----@return nil
-function CBaseEntity:instantiateMob(groupID)
-end
-
 ---@nodiscard
 ---@param traitID integer
 ---@return boolean
@@ -4320,16 +4320,6 @@ end
 ---@nodiscard
 ---@return integer
 function CBaseEntity:getPool()
-end
-
----@nodiscard
----@return integer
-function CBaseEntity:getDropID()
-end
-
----@param dropID integer
----@return nil
-function CBaseEntity:setDropID(dropID)
 end
 
 ---@param itemID integer

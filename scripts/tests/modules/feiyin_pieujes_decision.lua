@@ -2,6 +2,21 @@
 -- The era bell trade point and Altedour must move together.
 -----------------------------------
 describe("Pieuje's Decision in Fei'Yin", function()
+    it('lands inside the entrance after the arrival scene, once', function()
+        local player = xi.test.world:spawnPlayer({ zone = xi.zone.BEAUCEDINE_GLACIER, job = xi.job.WHM, level = 60 })
+        player:addQuest(xi.questLog.SANDORIA, xi.quest.id.sandoria.PIEUJES_DECISION)
+        local entry = { x = -180.003, y = -25.671, z = -196.945 }
+        player:gotoZone(xi.zone.FEIYIN, entry)
+        player.events:expect({ eventId = 19, finishOption = 0 })
+        assert(player:getCharVar('pieujesDecisionCS') == 1)
+        assert(math.abs(player:getZPos() + 187) < 0.1, 'Expected the normal interior start')
+
+        player:gotoZone(xi.zone.BEAUCEDINE_GLACIER)
+        player:gotoZone(xi.zone.FEIYIN, entry)
+        player.events:expectNotInEvent()
+        assert(math.abs(player:getZPos() - entry.z) < 0.1, 'Ordinary re-entry moved the player')
+    end)
+
     it('spawns Altedour next to the Tavnazia Bell trade point', function()
         local player = xi.test.world:spawnPlayer({ zone = xi.zone.FEIYIN, job = xi.job.WHM, level = 60 })
         local qm     = player.entities:get('qm1')

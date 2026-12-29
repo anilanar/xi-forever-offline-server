@@ -32,7 +32,27 @@ local function abilities()
 end
 xi = { settings = { main = { ENABLE_COP = 1 }, map = {} }, bots = { scrollsOn = function() return false end }, squad = {} }
 xi.jobAbility = abilities()
-dofile(SERVER .. '/scripts/enum/pet_id.lua')
+-- (2026-12-26) the pet ids are data/pets.yaml now (the build makes xi.petId of it; scripts/enum/pet_id.lua went with the
+-- pet tables). Read from the data file itself, so this needs no built server: each group's "pets:" block, name then id.
+xi.petId = {}
+do
+    local inPets, name = false, nil
+    for line in io.lines(SERVER .. '/data/pets.yaml') do
+        local key = string.match(line, '^    ([%w_]+):%s*$')
+        if key then
+            inPets = key == 'pets'
+        elseif string.match(line, '^  [%w_]+:%s*$') then
+            inPets = false
+        elseif inPets then
+            name = string.match(line, '^      ([%w_]+):%s*$') or name
+            local id = string.match(line, '^        id:%s*(%d+)')
+            if id and name then
+                xi.petId[string.upper(name)] = tonumber(id)
+                name = nil
+            end
+        end
+    end
+end
 xi.job = { WAR = 1, SMN = 15 }
 xi.effect = { ASTRAL_FLOW = 55 }
 xi.element = { FIRE = 1, ICE = 2, WIND = 3, EARTH = 4, THUNDER = 5, WATER = 6, LIGHT = 7, DARK = 8 }
