@@ -25,7 +25,9 @@ package.preload['modules/custom/lua/autoplay_nav'] = function()
     local open = Nav.open
     Nav.open   = function(path)
         if path == 'navmeshes/Field.nav' then return open(file) end
-        if real and path == 'navmeshes/Yuhtunga_Jungle.nav' then return open(real .. '/Yuhtunga_Jungle.nav') end
+        for _, name in ipairs({ '/Yuhtunga_Jungle.nav', '/Crawlers_Nest.nav' }) do
+            if real and path == 'navmeshes' .. name then return open(real .. name) end
+        end
         return nil, 'none'
     end
     return Nav
@@ -1541,6 +1543,7 @@ do -- the main case
     check(W.out == 0 and W.idle <= 2, string.format('always in its reach, ticks out of it: %d, without a hit: %d', W.out, W.idle))
     check(far(player.p, mob.p) < 3 and player.p.x < mob.p.x, 'he stands on the far side')
     check(lines('away from the party') == 1, 'the log has one line')
+    run(10)
     W.ran = 0
     run(150)
     check(W.ran < 1, string.format('once: then he stands for a minute, he ran %.1f yalms', W.ran))
@@ -1585,7 +1588,7 @@ do -- when he does nothing of it
     stays('only a small angle', nil, { { 6, 10 } })
     stays('nobody but melee', nil, { { -1, 1 }, { 1, 1 } })
     stays('the last moments', function(_, mob) mob.hp = 15 end)
-    stays('a monster that does not turn', function(_, mob) mob.stiff, mob.p.rot = true, 0 end, { { 9, 3 } , { -3, 12 } })
+    stays('a monster that does not turn', function(_, mob) mob.stiff, mob.p.rot = true, 128 end, { { -14, 0 } })
     stays('it sleeps', function(_, mob) mob.asleep = true end)
     stays('it casts', function(_, mob) mob.casting = true end)
     stays('he casts', function() W.casting = true end, nil)
@@ -1610,17 +1613,17 @@ do -- a mate that runs round behind him all the time (it stands where the monste
     done()
 end
 
-do -- a cast in the middle of the way: he stands, then goes on
+do -- a weapon skill in the middle of the way: he stands, then goes on (a cast begun on the run is broken in any case)
     local player, mob = turnCamp(MAGES)
     send('autoplay', 'on')
     run(20, function() return drives[2] and drives[2].trip end)
     run(2)
-    W.casting = true
-    run(1)
+    W.acting = 3
+    run(2)
     local at = player:getPos()
     run(8)
-    check(far(player.p, at) < 0.6, string.format('he stands while he casts, moved %.1f', far(player.p, at)))
-    W.casting = false
+    check(drives[2].trip and far(player.p, at) < 0.3, string.format('he stands for it, moved %.1f', far(player.p, at)))
+    W.acting = nil
     check(run(25, function() return beside(mob, W.party[4]) > 120 end), 'and goes on after it')
     done()
 end
@@ -1727,8 +1730,7 @@ end
 
 do -- an error in there costs nothing but the turning
     local player, mob = turnCamp(MAGES)
-    player.getNotorietyList = function() error('100% broken') end
-    W.party[2].isAlive      = function() error('100% broken') end
+    W.party[2].getLocalVar = function() error('100% broken') end
     send('autoplay', 'on')
     run(50)
     check(drives[2] and mob.hits > 35 and lines('[autoplay] ERROR') == 1 and lines('%') == 0, 'an error is logged once and the fight goes on')

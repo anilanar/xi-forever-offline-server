@@ -8,11 +8,14 @@
 --   !autoplay                    what it does now, and the settings
 --   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp)
 --   !autoplay levels 3 8         monsters of these levels only | levels off: up to your own level
+--   !autoplay turn off           it does not turn the monster away from the party (below) | turn on: it does, as it begins
 --   !autoplay minutes 120        it ends by itself after this time, from now on | minutes off: no time limit, as it begins
 -- With a squad camp (!squad camp) it pulls nothing: it fights your attack order, what the puller brings and what attacks the
 -- party. Without one it goes for a monster near the camp.
 -- As the Tank of the squad (Gambits, Party roles) it walks a monster that is on it to the camp spot and fights it there. One that
 -- does not come (it casts, shoots, sleeps) is fought where it stands.
+-- There it then goes past the monster to its far side, so that it looks away from the mages (or the camp spot) and what it does in a
+-- cone hits only the tank. Once for a monster, and again only when it looks at them for some seconds. Without room there: beside it.
 -- What the party fights is its fight by the same rule as for your mates: within the range of the camp, and up to twice that far
 -- when the monster is beside a member who is out there. As long as there is such a monster it does not go home and does not sit
 -- down. When it does leave one alone, the server log has a line with the monster, the place and the reason.
@@ -40,6 +43,12 @@ local listed, Exits = pcall(require, 'modules/custom/lua/autoplay_exits')
 if not listed or type(Exits) ~= 'table' then
     print('[autoplay] no list of the zone lines (autoplay_exits.lua): it may walk over them')
     Exits = {}
+end
+
+-- what a monster notices, and whether it would attack
+local sensed, Senses = pcall(require, 'modules/custom/lua/bots_senses')
+if not sensed or type(Senses) ~= 'table' then
+    Senses = nil
 end
 
 -----------------------------------
@@ -89,7 +98,30 @@ local NO_WAY = 'no way to it'
 local TANK = { DEAD_ZONE = 4.5, IN = 2.5, THERE = 1.5, WAIT = 4, GIVE_UP = 15, RETRY = 10 }
 local STAYS = 3                -- yalms. A monster that did not come is not walked home again before it has moved so far
 
+-- the monster looks away from the party (turnAway)
+local TURN =
+{
+    CONE   = 45,    -- degrees to each side of where it looks. A cone move of the server hits 22.5 (findWithinCone)
+    GAIN   = 0.3,   -- it must be worth it: so much less in the cosine of the angle, for each mate
+    BACK   = 6,     -- yalms from the monster: who is nearer fights beside it or stands behind the tank, and moves with it
+    FAR    = 22,    -- yalms from the monster: who is further away does not count
+    AROUND = 8,     -- yalms: other monsters on the tank that count
+    FIRST  = 1,     -- seconds that it must look at the party, the first time
+    AGAIN  = 4,     -- and after that
+    PAUSE  = 8,     -- seconds between two walks, and after a look for a place that found none
+    MOST   = 3,     -- walks for one monster
+    WAY    = 8,     -- seconds that a walk may take
+    LEFT   = 20,    -- percent of the monster's health: below that it is over soon
+    STEPS  = 16,    -- places around the monster to choose from
+    CLOSE  = 1.2,   -- yalms from the monster at least
+    STEP_Y = 1.5,   -- yalms higher or lower: that is other ground
+    ALERT  = 3,     -- yalms added to the distance at which a monster notices somebody
+}
+
 local WORDS = { on = 'on', start = 'on', off = 'off', stop = 'off', toggle = 'toggle' }
+
+-- weapon skills, abilities and items: no walk around the monster now
+local ACTS = { [xi.action.category.WEAPONSKILL_FINISH] = true, [xi.action.category.JOBABILITY_FINISH] = true }
 
 -- main jobs that rest for MP too
 local MP_JOBS = {}
@@ -757,6 +789,258 @@ local function walkHome(player, d, info, mob, still)
     return not over
 end
 
+-----------------------------------
+-- the monster looks away from the party
+-----------------------------------
+-- the angle between two places as seen from a third, in degrees
+local function apart(from, a, b)
+    local turn = math.deg(math.atan2(a.z - from.z, a.x - from.x) - math.atan2(b.z - from.z, b.x - from.x))
+    return math.abs((turn + 180) % 360 - 180)
+end
+
+-- a place in front of a monster
+local function ahead(p)
+    local dir = -p.rot * math.pi / 128
+    return { x = p.x + math.cos(dir), z = p.z + math.sin(dir) }
+end
+
+-- who must not be in front of the monster: the mates that stand back, else the camp spot. Not the puller on its way, and nobody
+-- whose position is with him or behind him (squad_position.h: 3, 4): they would come along
+local function toSpare(player, d, info, p, reach)
+    local list, back = {}, math.max(TURN.BACK, reach + 2)
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        local position = member:getLocalVar('SQUAD_POSITION')
+        if
+            member:getID() ~= player:getID() and
+            member:getZoneID() == d.zone and
+            member:isAlive() and
+            position ~= 3 and
+            position ~= 4 and
+            not (info.state == 'pulling' and info.pullerBot == member:getID())
+        then
+            local at  = member:getPos()
+            local far = dist(at, p)
+            if far > back and far <= TURN.FAR then
+                list[#list + 1] = at
+            end
+        end
+    end
+
+    if not list[1] and dist(d.spot, p) > 3 then
+        list[1] = d.spot
+    end
+
+    return list
+end
+
+-- how many of them do the monsters look at, and how much: with him at this place, or as it is now
+local function exposed(foes, mates, place)
+    local count, sum = 0, 0
+    for _, p in ipairs(foes) do
+        for _, mate in ipairs(mates) do
+            local off = apart(p, place or ahead(p), mate)
+            count     = count + (off < TURN.CONE and 1 or 0)
+            sum       = sum + math.cos(math.rad(off))
+        end
+    end
+
+    return count, sum
+end
+
+-- the free monsters around that would attack him: { where, how far they notice him }, ...
+local function watchers(player, d)
+    local list = {}
+    for _, mob in pairs(player:getZone():getMobs()) do
+        if fightable(mob) and not mob:isEngaged() and mob:getAllegiance() == xi.allegiance.MOB then
+            local p = mob:getPos()
+            if dist(p, d.client) < 40 and math.abs(p.y - d.client.y) < 14 and (not Senses or Senses.aggroesOn(mob, player)) then
+                list[#list + 1] = { at = p, range = (Senses and Senses.noticeRange(Senses.info(mob)) or 15) + TURN.ALERT }
+            end
+        end
+    end
+
+    return list
+end
+
+-- can he stand there and get there? The monster's ground, no wall in between, no zone line, and not nearer to a watcher
+local function isRoom(d, p, place, watch)
+    local ground = d.map:ground(place, 0.5)
+    if not ground or math.abs(ground.y - p.y) > TURN.STEP_Y or d.map:atArea(place) then
+        return false
+    end
+
+    place.y = ground.y
+    for _, other in ipairs(watch) do
+        local far = dist(other.at, place)
+        if far < other.range and far < dist(other.at, d.client) - 0.3 then
+            return false
+        end
+    end
+
+    return d.map:clear(p, place) and (d.map:clear(d.client, place) or d.map:clear(d.client, p))
+end
+
+-- the best place around the monster at p, in its reach, and close to it where a wall leaves no more room. nil: none that is worth
+-- the walk
+local function farSide(player, d, foes, mates, p, reach)
+    local radius     = math.max(TURN.CLOSE, math.min(dist(d.client, p), reach - 1))
+    local count, sum = exposed(foes, mates)
+    local places     = {}
+    for ring, out in ipairs(radius > TURN.CLOSE and { radius, TURN.CLOSE } or { radius }) do
+        for i = 0, TURN.STEPS - 1 do
+            local dir   = 2 * math.pi * i / TURN.STEPS
+            local place = { x = p.x + math.cos(dir) * out, y = p.y, z = p.z + math.sin(dir) * out, ring = ring }
+            place.count, place.sum = exposed(foes, mates, place)
+            if place.count < count and sum - place.sum >= TURN.GAIN * #foes * #mates then
+                places[#places + 1] = place
+            end
+        end
+    end
+
+    table.sort(places, function(a, b)
+        if a.count ~= b.count then
+            return a.count < b.count
+        elseif a.ring ~= b.ring then
+            return a.ring < b.ring
+        end
+
+        return a.sum < b.sum
+    end)
+
+    local watch = places[1] and watchers(player, d) or nil
+    for _, place in ipairs(places) do
+        if isRoom(d, p, place, watch) then
+            return place
+        end
+    end
+
+    return nil
+end
+
+local function endTrip(d)
+    if d.trip then
+        d.trip, d.way, d.search = nil, nil, nil
+        d.turnAt                = d.now + TURN.PAUSE
+    end
+end
+
+-- on his way to the far side. False: that is over
+local function goRound(player, d, mob, p, still)
+    local trip = d.trip
+    if
+        d.now - trip.since > TURN.WAY or
+        dist(p, trip.from) > 2 or
+        bound(mob)
+    then
+        endTrip(d)
+        return false
+    end
+
+    if still or ACTS[player:getCurrentAction()] then -- (he stands for it, and goes on after that)
+        trip.since, d.way, d.search = trip.since + d.secs, nil, nil
+        d.at                        = { x = d.client.x, y = d.client.y, z = d.client.z }
+    elseif dist(d.at, trip.place) > 0.3 then
+        local on, short = walk(player, d, trip.place, 0, 0, 0)
+        if not on or short then
+            endTrip(d)
+            return false
+        end
+    elseif dist(d.client, trip.place) < 0.7 then
+        endTrip(d)
+        return false
+    end
+
+    -- (he looks at the monster all the way: from where he is when the client hears of it, a tick later)
+    local soon = { x = d.client.x + (d.at.x - d.client.x) * 0.3, z = d.client.z + (d.at.z - d.client.z) * 0.3 }
+    d.at.rot   = bearing(dist(soon, p) > 0.1 and soon or d.at, p)
+    return true
+end
+
+-- The tank at a squad camp, with the monster on him, goes to the side of it that is away from the party, and it turns with him.
+-- True: this tick he does that
+local function turnAway(player, d, info, mob, still)
+    local id = mob:getID()
+    local on = info and info.x and not d.noTurn and player:getCharVar('AUTOPLAY_TURN') == 0 and isTank(player) and mob:isEngaged() and mob:getTarget() or nil
+    if
+        not on or
+        on:getID() ~= player:getID() or
+        d.trip and d.trip.id ~= id
+    then
+        endTrip(d)
+        d.looksAt = nil
+        return false
+    end
+
+    local p = mob:getPos()
+    if d.trip then
+        return goRound(player, d, mob, p, still)
+    end
+
+    -- not yet, or not any more
+    local walks, reach = d.walks[id] or 0, player:getMeleeRange(mob)
+    local engaged      = player:isEngaged() and player:getTarget() or nil
+    if
+        d.now < d.turnAt or
+        walks >= TURN.MOST or
+        mob:getHPP() < TURN.LEFT or
+        not engaged or
+        engaged:getID() ~= id or
+        dist(d.client, p) > reach or
+        dist(d.client, p) < 0.3 or
+        d.target.vx ^ 2 + d.target.vz ^ 2 > 0.5 or
+        apart(p, ahead(p), d.client) > 30 -- (it does not turn to him)
+    then
+        d.looksAt = nil
+        return false
+    end
+
+    -- does it look at them, and for how long?
+    local foes, mates = { p }, toSpare(player, d, info, p, reach)
+    for _, other in ipairs(player:getNotorietyList()) do
+        local whom = fightable(other) and other:getID() ~= id and other:isEngaged() and other:getTarget() or nil
+        if whom and whom:getID() == player:getID() and dist(other:getPos(), d.client) <= TURN.AROUND then
+            foes[#foes + 1] = other:getPos()
+        end
+    end
+
+    if exposed(foes, mates) == 0 then
+        d.looksAt = nil
+        return false
+    end
+
+    d.looksAt = d.looksAt or d.now
+    if
+        d.now - d.looksAt < (walks == 0 and TURN.FIRST or TURN.AGAIN) or
+        still or
+        ACTS[player:getCurrentAction()] or
+        bound(mob) or
+        BUSY[mob:getCurrentAction()] or
+        mob:getCurrentAction() == xi.action.category.MOBABILITY_USING
+    then
+        return false
+    end
+
+    for _, member in pairs(player:getPartyWithTrusts()) do
+        if member:hasStatusEffect(xi.effect.TRICK_ATTACK) then -- (it needs him where he is)
+            return false
+        end
+    end
+
+    local place = farSide(player, d, foes, mates, p, reach)
+    d.looksAt   = nil
+    if not place then
+        d.turnAt = d.now + TURN.PAUSE
+        return false
+    end
+
+    d.walks[id]     = walks + 1
+    d.way, d.search = nil, nil
+    d.trip          = { id = id, place = place, from = p, since = d.now }
+    print(string.format('[autoplay] %s turns %s %d away from the party, from %.1f %.1f to %.1f %.1f', player:getName(), mob:getName(), id,
+        d.client.x, d.client.z, place.x, place.z))
+    return goRound(player, d, mob, p, still)
+end
+
 local function fight(player, d, info, mob, still)
     local p, id = mob:getPos(), mob:getID()
     if not d.target or d.target.id ~= id then
@@ -786,6 +1070,16 @@ local function fight(player, d, info, mob, still)
 
     drift(d, p)
     if walkHome(player, d, info, mob, still) then
+        d.trip, d.chasing = nil, false
+        return
+    end
+
+    -- (an error in there ends the turning, not the fight)
+    local fine, turns = pcall(turnAway, player, d, info, mob, still)
+    if not fine then
+        print(string.format('[autoplay] ERROR %s (it goes on without turning the monster away)', (tostring(turns):gsub('%%', ''))))
+        d.noTurn, d.trip, d.way, d.search = true, nil, nil, nil
+    elseif turns then
         d.chasing = false
         return
     end
@@ -1050,7 +1344,7 @@ local function start(player, short)
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, spot = p, client = p, at = p, now = now, till = limit(player),
         range = RANGE, skip = {}, why = {}, past = {}, noted = {}, blocked = {},
-        homeAt = 0, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        walks = {}, turnAt = 0, homeAt = 0, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 
@@ -1101,6 +1395,8 @@ local function status(player)
     say(player, '%s Range %d, levels %d to %d, %s. (!autoplay on | off | toggle | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
         setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()),
         minutes > 0 and string.format('%d minutes', minutes) or 'no time limit')
+    say(player, 'As the tank at a squad camp it turns the monster away from the party: %s. (!autoplay turn on | turn off)',
+        d and d.noTurn and 'off after an error, see the server log' or player:getCharVar('AUTOPLAY_TURN') == 0 and 'on' or 'off')
 end
 
 local function stop(player)
@@ -1172,8 +1468,10 @@ xi.module.registerCommand('autoplay',
         elseif word == 'levels' and first == 'off' then
             player:setCharVar('AUTOPLAY_LOW', 0)
             player:setCharVar('AUTOPLAY_HIGH', 0)
+        elseif word == 'turn' and (first == 'on' or first == 'off') then
+            player:setCharVar('AUTOPLAY_TURN', first == 'off' and 1 or 0)
         elseif word ~= '' then
-            return say(player, '!autoplay on | off | toggle | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit)')
+            return say(player, '!autoplay on | off | toggle | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit) | turn on | turn off')
         end
 
         status(player)
