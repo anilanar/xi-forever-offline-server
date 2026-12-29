@@ -4,6 +4,20 @@ This branch is upstream XI: Forever Offline server **v0.5.9** (commit `57ab0fd2c
 plus the local changes made on Anil's PC on 2026-12-12. Server updates overwrite some of these files, so this branch
 keeps them safe. `git diff 8fbef56 anil-custom` shows every change.
 
+## Our world bot features removed (2026-12-29, coordinator issue 613)
+
+Anil: "so we can remove our all world bot features." World bots are upstream's again. The sections about older merges below still
+name the old files; they are in the git history before this change.
+
+- Gone: `bots_ab`, `bots_camp_list*`, `bots_camps_data.json`, `bots_coach*`, `bots_hunt_anil`, `bots_hunt_config`, `bots_nm*`,
+  `bots_pricing`, `bots_world_sets`, `late/zz_bots_ab.lua`, `late/zz_bots_coach.lua`, their generators and sources in `tools/`, the
+  coach's lines in `.gitignore`, the hook in `squad_rulesets.lua`, and our edits in `bots.lua`, `bots_craft`, `bots_dialogue`,
+  `bots_gear`, `bots_growth`, `bots_hunt*`, `bots_senses`, `bots_sleep` and `crowds_chat.lua`.
+- Kept in the bots' files: one block in `bots_live_keep.lua` (`L.dress`), marked `(Anil, squad part`. It acts on squad mates: one
+  whose owner dresses it is dressed by squad auto-equip only (Gimli: Republic Knuckles against Onion Knife).
+- The Thief's swords below Lv30 are gone too: that rule reached world bots only, since every mate is dressed by its owner.
+- `squad_rulesets_data.lua` is untouched. Its ten "Coach: ..." sets are still there; nothing makes new ones.
+
 ## v0.5.9 merge (2026-12-29): no conflicts, one fix of our own (`zz_autoplay.lua`)
 
 Upstream v0.5.9 (`57ab0fd2c7`) merged. Both sides changed `bots.lua`, `bots_live_keep.lua`, `squad.lua`, `squad_rulesets.lua` and
@@ -27,7 +41,7 @@ Upstream v0.5.9 (`57ab0fd2c7`) merged. Both sides changed `bots.lua`, `bots_live
   first server start). Nothing of ours read them.
 - `addons/trackid/data` regenerated: no monster id moved. Misareaux Coast, Full Moon Fountain, Sacrificial Chamber, Gustav Tunnel and
   Nyzul Isle have a few new entries or levels. Odqan's two spots share one timer now and it comes only in fog: `tools/gen_nmdata.py`
-  took such a spot for a lottery and did not know fog; both are fixed. `bots_nm_data.lua` still matches.
+  took such a spot for a lottery and did not know fog; both are fixed.
 - Upstream deleted `sql/lsb_mascot.sql` and `sql/safe_outposts.sql`. The launcher leaves such files on the PC, and the auto-save would bring
   them back here, so they were moved to the backup folder.
 
@@ -122,77 +136,15 @@ highest member. Anil chose to run upstream's versions of these and keep only his
 
 ## What changed (before v0.5.3; see above for what was dropped)
 
-Bots (`modules/custom/lua/`)
-- `bots_hunt.lua`: party span 2 levels; camp targets +1..+3 vs the highest member, scaled by party size; solo rules
-  (home fields, no beastmen camps for low levels); starter zones up to Lv9; Pashhow Marshlands out of the Lv12-19
-  party zone lists (roaming Malboros); night-spawn awareness (camps avoid night/evening spawners, camp watch steps
-  away); diagnosis logging of solo deaths (with main/ranged weapon) and of party deaths (camp spot, foes and
-  their distance from the camp and spawn point). Aggro watch (2026-12-13): solo bots and party leaders
-  step away from aggressive monsters coming their way (sight cone, sound, low HP; resting counts too-weak ones) and
-  drag a fight away from one; away from camp or out pulling every bot (party members too) walks a detour around
-  one, and a puller bringing its monster back walks it around kin that would link (real link rules);
-  `AGGRO_WATCH` in the config switches it off.
-  A party in a cave (dungeon zone) never walks through it to a far camp: when it would, it is put at a camp in
-  another zone of its band at once, as with Warp (2026-12-13, Maze of Shakhrami wipes).
-  Bind and run (2026-12-13): an add 3+ levels over the party's weakest member is bound (Bind, BLM 7 / RDM 11) when
-  no sleep is at hand and the fight walks away from it; with the target down and no healer above 30 pct MP (or the
-  add 5+ over the weakest) the party binds it and runs, put at a camp in another zone like the cave leave. Pulls
-  whose way goes around an aggressive monster 3+ over the weakest are skipped. Tunables: `H.STRONG_ADD`,
-  `H.RUN_OVER`, `H.DRY_MP`, `H.BIND_CLEAR`, `H.BIND_WAIT`.
-  Fix (2026-12-14, A/B 'bindrun': group A died more, 13.7 vs 9.6 per 100 pulls): no Bind mid-fight any more (the
-  add broke free and killed its binder); Bind only right before a run, and the party runs even when nobody can bind
-  it or the Bind does not land within `H.BIND_WAIT` (now 6 s). Only the party's own leader starts a run, and the
-  living members are moved to the new camp with it (a run had split a party).
-- `bots_sleep.lua`: Bind as a last-choice hold for strong adds (caller's `strong` test), skips spells on recast,
-  `S.hold` for one add outside a fight. Tests in `modules/custom/tests/test_bots_sleep.lua`.
-- `bots_growth.lua`: offline catch-up gives experience at the measured online pace (levels per hour per 5-level
-  band, counted from online bots, kept in server vars `[BotsPace]T<band>` / `U<band>`), x the growth pace; the old
-  per-personality numbers until a band has 20 bot-hours.
-- `bots_senses.lua`: `S.reachOn` (how far a monster notices a player right now, and by what). Reads the live config below every 10 s.
-- `bots_hunt_config.lua` (new): live tuning knobs (e.g. `BEAST_SPACE = 120`, `NIGHT_SPACE = 60`), re-read every 10 s.
-- `bots_night_data.lua` (new, generated): mob ids that spawn only at night/evening, per zone. Regenerate with
-  `python modules/custom/tools/gen_bots_night_data.py` after the zone data changes.
-- `bots_craft.lua`: HELM gathering level gates per zone (bots only gather where they out-level the aggressive mobs).
-- `bots_gear.lua`, `bots_live_keep.lua`: a Thief below Lv30 buys and wears one-handed swords (Xiphos, Sapara,
-  Scimitar, Tuck, Gladius) instead of only daggers; from Lv30 daggers again (Viper Bite at 100 skill ~Lv33).
-- `bots_live_keep.lua` (2026-12-14): `L.dress` skips a squad mate whose owner dresses it
-  (`xi.v2.member.control(bot, 'gear') == 'owner'`), so the bots' keep routine and squad auto-equip no longer swap its
-  weapon back and forth (Gimli: Republic Knuckles vs Onion Knife).
-- `bots_world_sets.lua` (new): gambit Rule Sets for world-bot WHM / RDM / WAR.
-- Camp list (2026-12-13): `bots_camps.lua` (new) and `bots_camps_data.lua` / `.json` (new, generated by
-  `python modules/custom/tools/gen_bots_camps.py` from `tools/bots_camps_source.json` and the zone mob data). One list
-  of the world's exp camps: name, level band, weight, usual spot, prey and risks. `bots_hunt.lua` PARTY_AREAS now
-  reads its bands from it (built-in table kept as fallback). `bots.lua` gives the AI chat the bot's camp, the camps for
-  its level, zones to avoid and its last shout (`xi.bots.noteSaid`, `partyWish`, `freshNews`). `crowds_chat.lua`:
-  lfp/lfm shouts only from bots really seeking a party, naming their camp and levels; {camp} uses the list; town /say
-  now and then tells a bot's real recent news. `bots_dialogue.lua`: {camp} from the list. (The chat prompt changes are
-  in the kit's crowds/ Python, not in this repo.)
+Bots (`modules/custom/lua/`): upstream's, but for the block in `bots_live_keep.lua` named above.
 
 Squad gambits
-- `squad_rulesets.lua`: hook that loads `bots_world_sets.lua` for world bots.
 - `squad_rulesets_data.lua` (new here; ignored upstream, added with `git add -f`): Anil's Rule Sets 1-9
   (sets 5-9: Aragorn Tank, Gimli Off Tank, Gandalf Healer, Galadriel Debuff, Sauron Nuker; sets 10-14 for the Lv12
   party: Aragorn MNK Tank, Gimli THF Off Tank, Gandalf BLM Nuker, Galadriel WHM Main, Sauron WHM Backup).
 
 Experience
 - `modules/custom/late/zz_exp_2010_table.lua` (new): the 2010 exp table (from AirSkyBoat). Delete the file to undo.
-
-Bot coach (2026-12-13)
-- `modules/custom/lua/bots_coach.lua` (new): bots in your party rethink their own Rule Sets with Claude (join, death,
-  near wipe, zone change, routine review, party chat asks) and say their plan in party chat. Writes only its own
-  "Coach: <Bot> <JOB>" sets (numbers 900+) in `squad_rulesets_data.lua`; every other set is compared before each write.
-- `modules/custom/lua/bots_coach_config.lua` (new, re-read every 10 s): model, cooldowns, limits.
-- `modules/custom/late/zz_bots_coach.lua` (new): the `!coach` command, the per-player tick and the party chat hook.
-  Needs `claude-bridge\coach.py` on the PC (not in this repo; the Claude bridge starts it). Delete the two Lua files
-  and the late file to undo.
-- `modules/custom/.gitignore`: the coach's request, answer and state files stay out of git.
-- Coach v2 (2026-12-13, role recipes): Claude no longer writes rules. It gives each bot a role (MAIN_TANK, OFF_TANK,
-  HEALER, BACKUP_HEALER, NUKER, DEBUFFER, MELEE, RANGED), tunes that role's numbers and may add two extra rules.
-  `modules/custom/lua/bots_coach_recipes.lua` (new) builds the Rule Set from Anil's hand-tuned squad sets 5-9 plus the
-  job's Stock rules, and checks the house rules (healers cure everyone, only tanks provoke, Cure II only below 50 HP, no
-  WHM weapon skills) and the party (one main tank, a WHM heals, a backup healer has a main healer). The role is also set
-  as the bot's party role (`SQUAD_PROLE_<bot id>` / `SQUAD_ROLE`) so TANK and IN_ROLE_* mean the right bot. Roles only
-  change after a join, death, near wipe, zone change or an ask; `!coach role <Name> <role>` pins one.
 
 Squad camp: pulls wait for Provoke (2026-12-23, coordinator issue 241)
 - `late/zz_provoke_wait.lua` (new), `!provokewait on | off | 0-29`, off by default, kept per character (`PROVOKE_WAIT`,
@@ -301,7 +253,8 @@ GitHub no longer loads the scripts in a real server for such a change, so our ow
 
 ## After an upstream server update
 
-1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; 17 in v0.5.5, v0.5.6 and v0.5.8, 18 in v0.5.9, listed above).
+1. Update the server with the launcher as usual (it overwrites every Anil file that upstream also ships; two since 2026-12-29:
+   `lua/squad.lua` and `lua/bots_live_keep.lua`).
 2. Bring this branch up to date with upstream:
    ```
    git remote add upstream https://github.com/Hurami89/xi-forever-offline-server   # once
@@ -312,7 +265,7 @@ GitHub no longer loads the scripts in a real server for such a change, so our ow
    ```
    Or on GitHub: open the fork, "Sync fork" updates `dev`; then open a pull request from `dev` into `anil-custom`.
 3. Copy the files listed above from the branch back into `C:\XIForeverOffline\server\modules\custom\...`
-   (the new files survive updates; the three modified ones need copying), then restart the server.
+   (the new files survive updates; the two modified ones need copying), then restart the server.
 4. Undo the shared spawn slots again (the update overwrites `server\data\zones`):
    `powershell -ExecutionPolicy Bypass -File C:\XIForeverOffline\server\modules\custom\tools\unslot.ps1`
    (or, without PowerShell, `python modules/custom/tools/unslot.py C:\XIForeverOffline`; same rules and backups)
