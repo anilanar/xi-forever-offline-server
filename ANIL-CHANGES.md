@@ -237,6 +237,8 @@ Auto-play (2026-12-22, coordinator issue 241)
   reach the monster. As the squad's Tank (Gambits, Party roles) it walks a monster that is on it to the camp spot, with the
   numbers of `xi.bots.CAMP_TANK` (`xi.bots.campTankTurn` does it for a bot). When it leaves one alone, the server log has one line with the reason (`[autoplay] ... goes home` or
   `leaves it`).
+  With the monster on the tank there, it goes past it to its far side, once, so that it looks away from the mages (2026-12-29,
+  coordinator issue 629; `turnAway`, numbers in `TURN`). `!autoplay turn off` ends that; the log has a line `turns ... away`.
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
 - `modules/custom/lua/autoplay_exits.lua` (new, 2026-12-23): where those areas are. The server only knows their middle, so
   `modules/custom/tools/gen_autoplay_exits.py` reads them from the game's own zone files. Run it again when a release
