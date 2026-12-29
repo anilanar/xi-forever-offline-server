@@ -47,6 +47,7 @@ function E:getPartyWithTrusts() return self.party end
 function E:getLocalVar(name) return self.vars[name] or 0 end
 function E:setLocalVar(name, value) self.vars[name] = value end
 function E:getAnimation() return self.pose end
+function E:getMaster() return rawget(self, 'master') end
 function E:getXPos() return self.x end
 function E:getZPos() return 0 end
 function E:getStatusEffects() return self.effects end
@@ -112,7 +113,7 @@ check(second() == 0, 'nothing happens: nothing is written')
 
 local crow = monster(501, 'Yagudo_"Mendicant"', gimli)
 check(second() == 1, 'a monster comes: written')
-has(text(), '{"id":501,"name":"Yagudo_Mendicant","mob":1,"rest":0,"fx":[]}', 'the monster, and its name cannot break the file')
+has(text(), '{"id":501,"name":"Yagudo_Mendicant","mob":1,"rest":0,"target":{"id":16002001,"name":"Gimli"},"fx":[]}', 'the monster, and its name cannot break the file')
 
 gandalf:tell('MAGIC_START', crow, spell(144), {})
 clock = clock + 2
@@ -171,6 +172,31 @@ check(second() == 1 and not text():find('"rest":1', 1, true), 'he stands up')
 for i = 1, 60 do gimli:tell('ABILITY_USE', crow, { getID = function() return i end, getName = function() return 'x' end }, action({})) end
 check(second() == 1 and select(2, moves():gsub('"n":', '')) == 40, 'many moves: the last 40, in one writing')
 check(#text() < 8192, 'many moves: the file stays small')
+
+-- whom a monster attacks
+local function aim(target)
+    rawset(crow, 'target', target)
+    second()
+    return text():match('"id":501,"name":"[^"]*","mob":1,"rest":0,(.-)"fx"')
+end
+check(aim(owl) == '"target":{"id":1,"name":"Owl"},', 'it turns to you')
+check(second() == 0, 'it goes on with you: quiet')
+check(aim(gandalf) == '"target":{"id":16002002,"name":"Gandalf"},', 'and to a mate')
+local pet = who(70001, 'Carbuncle')
+rawset(pet, 'master', gandalf)
+check(aim(pet) == '"target":{"id":70001,"name":"Carbuncle","of":16002002},', 'a pet, and whose it is')
+check(aim(who(16000009, 'Kik"iri')) == '"target":{"id":16000009,"name":"Kikiri"},', 'somebody who is not of your party')
+rawset(crow, 'target', nil)
+rawset(crow, 'isEngaged', function() return true end)
+second()
+check(text():match('"id":501,.-"rest":0,"fx"') ~= nil, 'it fights, and its target is gone: none')
+rawset(crow, 'getTarget', function() error('it must not be asked') end)
+rawset(crow, 'isEngaged', nil)
+rawset(gimli, 'target', crow)
+check(second() == 0 and #printed == 0, 'a mate goes for one that does not fight yet: it is not asked')
+rawset(crow, 'getTarget', nil)
+rawset(gimli, 'target', nil)
+aim(gimli)
 
 -- the puller
 camp = { x = 0, y = 0, z = 0, puller = 7, state = 'idle' }

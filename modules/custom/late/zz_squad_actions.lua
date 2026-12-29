@@ -1,6 +1,7 @@
 -----------------------------------
 -- What your party does and what is done to it (written for Anil, 2026-12-29, coordinator issue 620). For Squad Watch, the page on his
--- phone: it draws the spells, weapon skills and abilities of a fight, the status icons, who rests, and the puller on his way.
+-- phone: it draws the spells, weapon skills and abilities of a fight, the status icons, who rests, whom each
+-- monster attacks, and the puller on his way.
 --
 -- At most once a second, and only when something changed, log/moves_<your name>.json is written over:
 --   {"v":1,"start":1798393000,"now":1798393375120,"zone":145,
@@ -13,7 +14,8 @@
 --      now, at, until: milliseconds of one clock (until 0: the effect has no end)
 --      pull: nil without a squad camp or without a puller. way: "home", "out" or "back" (with a monster that is after the party)
 --      all: you, the mates and the monsters on you, each with the effects that show an icon. rest: 1 for who
---      sits down to rest, 0 for who only stands
+--      sits down to rest, 0 for who only stands. A monster that fights has "target":{"id":1,"name":"Owl"}, whom it attacks, with
+--      "of" for the pet of that one. While it sleeps: the last one
 --      what: "spell", "ws" (weapon skill), "ability", "mob" (a monster's move, also when a mate uses one) or "chain" (a skillchain:
 --      id is its type, tier its level). on: who it reached, each as [id, message number, amount]
 --      beats, ms: what this file has cost since the server started
@@ -317,6 +319,20 @@ local function fight(player)
     return list, members
 end
 
+-- whom a monster attacks. (its target is kept by number and looked up at each question: who is gone is none)
+local function targetOf(mob, members)
+    local target = mob:isEngaged() and mob:getTarget() or nil
+    if not target then
+        return ''
+    end
+
+    local id     = target:getID()
+    local member = members[id] and members[id].mob == 0
+    local master = not member and target:getMaster() or nil
+
+    return string.format('"target":{"id":%d,"name":"%s"%s},', id, clean(target:getName()), master and string.format(',"of":%d', master:getID()) or '')
+end
+
 local function pullOf(player, members, report)
     local camp = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
     if not camp then
@@ -388,7 +404,7 @@ end
 local function write(player, report, now)
     local all, moves = {}, {}
     for i, one in ipairs(report.list) do
-        all[i] = string.format('{"id":%d,"name":"%s","mob":%d,"rest":%d,"fx":[%s]}', one.id, one.name, one.mob, one.rest, one.fx)
+        all[i] = string.format('{"id":%d,"name":"%s","mob":%d,"rest":%d,%s"fx":[%s]}', one.id, one.name, one.mob, one.rest, one.target, one.fx)
     end
 
     for i, move in ipairs(report.moves) do
@@ -418,7 +434,9 @@ local function beat(player, report)
         one.look  = old and old.look or 1
         one.fx    = old and old.fx or ''
         one.rest  = one.entity:getAnimation() == xi.animation.HEALING and 1 or 0
-        report.changed = report.changed or old and old.rest ~= one.rest
+        -- (the members come first in the list, so they are known by now)
+        one.target = one.mob == 1 and targetOf(one.entity, report.known) or ''
+        report.changed = report.changed or old and (old.rest ~= one.rest or old.target ~= one.target)
         -- (a mate that is called again, or a monster that comes back, has the same id and no mark)
         if one.id ~= report.id and one.entity:getLocalVar(MARK) == 0 then
             listen(one.entity)

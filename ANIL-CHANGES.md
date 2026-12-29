@@ -199,8 +199,8 @@ Squad camp: pull exact monsters by id (2026-12-27, coordinator issue 506)
 Squad Watch: what the party does and what is done to it (2026-12-29, coordinator issue 620)
 - `late/zz_squad_actions.lua` (new): writes `log/moves_<name>.json` for the page's battle effects, status icons and puller. In it: the
   last 40 spells, weapon skills, abilities, monster moves and skillchains with whom they reached (message number and amount), the
-  effects of you, the mates and the monsters on you, who of you rests, and whether the squad camp's puller is home, out or on the
-  way back.
+  effects of you, the mates and the monsters on you, who of you rests, whom each monster attacks (coordinator
+  issue 626), and whether the squad camp's puller is home, out or on the way back.
   At most once a second and only when something changed. Real players only, no bots.
 - It puts listeners on the party members and the monsters they fight, and wraps `xi.player.onGameIn` and
   `xi.combat.skillchain.calculateSkillchainDamage`, whose damage it passes on as it is. Every part of it runs guarded: an error is one
