@@ -13,5 +13,5 @@ skills:
     archery:      {rng: a}
     marksmanship: {rng: a}
     # Dragoon before the 13 February 2012 update: https://forum.square-enix.com/ffxi/threads/19828
-    evasion:      {drg: c_minus}
-    parry:        {drg: c}
+    evasion: {drg: c_minus}
+    parry:   {drg:       c}

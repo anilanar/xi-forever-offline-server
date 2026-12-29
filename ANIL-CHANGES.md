@@ -16,6 +16,8 @@ Upstream v0.5.10 (`1abc643ea7`) merged, on top of v0.5.9 below, in the same pull
 - `campTankTurn`, `CAMP_TANK`, `campTank`, `SQUAD_CAMPX.ready` and `campInfo` are unchanged.
 - PR Checks (`.github/workflows/pr_checks.yml`) no longer start by themselves on this fork, only by hand: decision #596. Upstream's own
   files fail them. If a merge conflicts there, take upstream's version and put back `workflow_dispatch`.
+- `modules/custom/data/optional_jobs/abilities.yaml`, `.../spells.yaml` and `modules/era/data/skills.yaml`: only the spacing changed, with
+  `tools/yaml/format.py`, so that the Module data check passes. The data is the same. If a merge conflicts there, take upstream's side.
 
 ## Our world bot features removed (2026-12-29, coordinator issue 613)
 
