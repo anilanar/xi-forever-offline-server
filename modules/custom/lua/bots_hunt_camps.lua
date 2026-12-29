@@ -1180,16 +1180,6 @@ end
 
 -- goes out hunting now (alone); returns true when it is on its way (it zones)
 function H.start(bot, st, minutes)
-    -- (Anil, 2026-12-14: bots camp NMs now and then, for a reason: gear or gil) bots_nm.lua decides; nil = a plain hunt
-    if H.NM and not minutes then
-        local okN, r = pcall(H.NM.tryStart, bot, st)
-        if not okN then
-            print('[bots] nm camp error: ' .. tostring(r))
-        elseif r ~= nil then
-            return r
-        end
-    end
-
     local lvl = bot:getMainLvl()
     local zoneId = areaFor(lvl, nationOf(bot))
     local extras = xi.bots and xi.bots.extras or nil
@@ -1444,9 +1434,6 @@ end
 local function stopHunt(bot, st, goHome)
     local h = st.hunt
     st.hunt = nil
-    if h and h.nm and H.NM then
-        pcall(H.NM.ended, bot, h) -- (Anil, 2026-12-14: an NM camp is over, bots_nm.lua)
-    end
     if h and h.target then
         claimed[h.target] = nil
     end

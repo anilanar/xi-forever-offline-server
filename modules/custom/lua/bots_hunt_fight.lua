@@ -674,11 +674,6 @@ local function campDanger(bot, h, party, t)
         return true
     end
 
-    -- (Anil, 2026-12-13) a party in a cave does not walk through it to a far camp: another zone instead (H.leaveCave)
-    if H.leaveCave and H.leaveCave(bot, state[bot:getID()], h, party, string.format('steps away from %s Lv%d', threat:getName(), threat:getMainLvl())) then
-        return true
-    end
-
     local lvl = math.min(bot:getMainLvl(), h.huntLvl or 99)
     local camp = findCamp(bot:getZoneID(), lvl, #party >= 3 and #party or nil, probe, nil, bot:getPos(), H.partyLevels(party, h))
     if not camp or d2(camp, threat:getPos()) <= d2(h.camp, threat:getPos()) then

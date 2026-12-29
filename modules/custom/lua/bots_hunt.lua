@@ -24,11 +24,11 @@
 -----------------------------------
 local H = {}
 -- (2026-12-18) the code is in bots_hunt_data / util / camps / fight / pull / think / parties.lua, loaded here in
--- that order, then Anil's additions (bots_hunt_anil.lua) (this one file had reached Lua's limit of 200 locals). P: what the parts share; onSetup /
+-- that order (this one file had reached Lua's limit of 200 locals). P: what the parts share; onSetup /
 -- onSetCraft: the parts that keep the brains' state or the market, told when H.setup / H.setCraft hand it over.
 local P = { onSetup = {}, onSetCraft = {} }
 local DIR = debug.getinfo(1, 'S').source:match('^@(.*[/\\])') or 'modules/custom/lua/'
-for _, part in ipairs({ 'data', 'util', 'camps', 'fight', 'pull', 'think', 'parties', 'anil' }) do
+for _, part in ipairs({ 'data', 'util', 'camps', 'fight', 'pull', 'think', 'parties' }) do
     assert(loadfile(DIR .. 'bots_hunt_' .. part .. '.lua'))(H, P)
 end
 

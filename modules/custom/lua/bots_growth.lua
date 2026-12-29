@@ -5,8 +5,8 @@
 -- regular 6-9, hardcore 9-12). At its next log in it catches up on the time it "played" meanwhile (at most
 -- MAX_DAYS days), spent the way its personality likes (bots_craft.lua plan weights + its goal):
 --   hunting  -> experience through the server's own exp gain (real level ups; a subjob being levelled gets its share)
---   crafting -> real syntheses with real materials, craft skill at an era pace, rank ups at the caps
---   gathering / fishing / market -> real items (sold to shops or listed later), fishing skill (2026-12-14: no free gil)
+--   crafting -> craft skill at an era pace, rank ups at the caps; materials cost gil
+--   gathering / fishing / market -> gil and a little fishing skill
 --   quests   -> its next quests / nation missions, done with their real rewards (rank ups included)
 --   jobs     -> the subjob quest at 18, now and then an advanced job from 30
 -- Paces (launcher "Bots grow while you are away", or !bots growth): off / realistic / fast (x3).
@@ -144,119 +144,9 @@ local function giveExp(bot, amount)
     return bot:getMainLvl() - lvl0
 end
 
------------------------------------
--- (2026-12-13, Anil: "I just want online and offline pace to be similar") the online pace. While bots play, the server
--- counts, per band of 5 levels, the time online bots spend at those levels and the levels they gain there (a look every
--- 5 minutes per bot, from G.seen; a job change or a gap of more than 10 minutes starts it over). A catch-up then gives
--- the experience that pace gives in the real time it was away (x the pace setting: realistic 1 = as online, fast 3),
--- whatever its personality; where a band has less than PACE_MIN_HOURS bot-hours yet, the old per-personality numbers.
--- Kept in server vars [BotsPace]T<band> (seconds) and [BotsPace]U<band> (levels x 100), written every 5 minutes;
--- halved past PACE_KEEP_HOURS so the pace follows changes to the bots.
------------------------------------
-local TNL = { 500, 750, 1000, 1250, 1500, 1750, 2000, 2200, 2400, 2600, 2800, 3000, 3200, 3400, 3600, 3800, 4000, 4200,
-    4400, 4600, 4800, 5000, 5100, 5200, 5300, 5400, 5500, 5600, 5700, 5800, 5900, 6000, 6100, 6200, 6300, 6400, 6500, 6600,
-    6700, 6800, 6900, 7000, 7100, 7200, 7300, 7400, 7500, 7600, 7700, 7800, 8000, 9200, 10400, 11600, 12800, 14000, 15200,
-    16400, 17600, 18800, 20000, 21500, 23000, 24500, 26000, 27500, 29000, 30500, 32000, 34000, 36000, 38000, 40000, 42000 } -- (data/experience.yaml, levels 1-74)
-local PACE_MIN_HOURS = 20
-local PACE_KEEP_HOURS = 200
-local paceT, paceU, paceLast = nil, nil, {}
-local paceSaveAt, paceLogAt = 0, 0
-
-local function paceLoad()
-    if paceT then
-        return
-    end
-
-    paceT, paceU = {}, {}
-    for b = 0, 14 do
-        paceT[b] = GetServerVariable(string.format('[BotsPace]T%d', b)) or 0
-        paceU[b] = (GetServerVariable(string.format('[BotsPace]U%d', b)) or 0) / 100
-    end
-end
-
--- levels an hour online at this level (nil: not enough seen yet)
-function G.paceAt(lvl)
-    paceLoad()
-    local b = math.floor(math.min(74, math.max(1, lvl)) / 5)
-    if paceT[b] < PACE_MIN_HOURS * 3600 then
-        return nil
-    end
-
-    return paceU[b] / (paceT[b] / 3600)
-end
-
--- the experience `hours` of online play give from level lvl (nil: a band on the way has no pace yet)
-function G.paceExp(lvl, hours)
-    local exp, left, l = 0, hours, lvl
-    while left > 0 and l < 75 do
-        local r = G.paceAt(l)
-        if not r or r <= 0 then
-            return nil
-        end
-
-        local need = 1 / r -- (hours for this level)
-        if left < need then
-            exp = exp + TNL[l] * left / need
-            break
-        end
-
-        exp, left, l = exp + TNL[l], left - need, l + 1
-    end
-
-    return exp
-end
-
-local function paceNote(bot)
-    paceLoad()
-    local id, t = bot:getID(), now()
-    local lvl, job = bot:getMainLvl(), bot:getMainJob()
-    local last = paceLast[id]
-    paceLast[id] = { t = t, lvl = lvl, job = job }
-    if not last or last.job ~= job or t - last.t > 600 or t <= last.t or lvl < 1 or lvl >= 75 then
-        return
-    end
-
-    local b = math.floor(math.min(74, last.lvl) / 5)
-    paceT[b] = paceT[b] + (t - last.t)
-    if lvl > last.lvl then
-        for l = last.lvl, lvl - 1 do
-            local lb = math.floor(math.min(74, l) / 5)
-            paceU[lb] = paceU[lb] + 1
-        end
-    end
-
-    if t >= paceSaveAt then
-        paceSaveAt = t + 300
-        for k = 0, 14 do
-            if paceT[k] > PACE_KEEP_HOURS * 3600 then
-                paceT[k], paceU[k] = paceT[k] / 2, paceU[k] / 2
-            end
-
-            SetServerVariable(string.format('[BotsPace]T%d', k), math.floor(paceT[k]))
-            SetServerVariable(string.format('[BotsPace]U%d', k), math.floor(paceU[k] * 100 + 0.5))
-        end
-
-    end
-
-    if t >= paceLogAt then
-        paceLogAt = t + 1800
-        local parts = {}
-        for k = 0, 14 do
-            if paceT[k] >= 3600 then
-                parts[#parts + 1] = string.format('Lv%d-%d %.2f/h (%.0f h)', math.max(1, k * 5), k * 5 + 4, paceU[k] / (paceT[k] / 3600), paceT[k] / 3600)
-            end
-        end
-
-        if #parts > 0 then
-            print(string.format('[bots] online pace, levels an hour (bot-hours seen): %s', table.concat(parts, ', ')))
-        end
-    end
-end
-
 -- while you play: it is "on", so its clock moves on (called from its brain now and then)
 function G.seen(bot)
     bot:setCharVar('[Bot]LastSeen', now())
-    pcall(paceNote, bot)
 end
 
 local spend -- (below)
@@ -281,9 +171,7 @@ function G.catchUp(bot)
         return
     end
 
-    -- (2026-12-13) its experience at the online pace for the real time away (x the pace)
-    spend(bot, hours, days, { paceHours = days * 24 * mult })
-    paceLast[bot:getID()] = nil -- (those levels are not online ones)
+    spend(bot, hours, days, nil)
 end
 
 -- hours of play spent the way its personality likes. opts.headStart: no experience (the level is set), no job
@@ -308,11 +196,6 @@ spend = function(bot, hours, days, opts)
     if huntH > 0 then
         local lvl0 = bot:getMainLvl()
         local exp = huntH * expPerHour(lvl0) * (0.8 + math.random() * 0.4)
-        local paced = opts.paceHours and G.paceExp(lvl0, opts.paceHours)
-        if paced then
-            exp = paced * (0.8 + math.random() * 0.4)
-        end
-
         local ups = opts.headStart and 0 or giveExp(bot, exp)
         if ups > 0 then
             parts[#parts + 1] = string.format('%d level%s (now %d)', ups, ups > 1 and 's' or '', bot:getMainLvl())
@@ -343,86 +226,65 @@ spend = function(bot, hours, days, opts)
         if seals + kindred > 0 then
             parts[#parts + 1] = (seals + kindred) .. ' seal' .. (seals + kindred > 1 and 's' or '')
         end
-
-        -- (2026-12-14) and the crystals they dropped (Signet: about 8 an hour of a random element, x the server's
-        -- crystal drop rate): real items, what offline crafting uses
-        local rate = tonumber(xi.settings and xi.settings.map and xi.settings.map.CRYSTAL_DROP_RATE) or 1
-        local crystals = math.floor(huntH * 8 * rate * (0.7 + math.random() * 0.6))
-        if opts.headStart then
-            crystals = math.min(crystals, rnd(0, 24))
-        end
-
-        if crystals > 0 and craft and craft.offlineBank then
-            local got = {}
-            for _ = 1, crystals do
-                local id = 4096 + math.random(0, 7)
-                got[id] = (got[id] or 0) + 1
-            end
-
-            local cout = {}
-            pcall(craft.offlineBank, bot, got, cout)
-            parts[#parts + 1] = crystals .. ' crystals'
-        end
     end
 
-    -- (2026-12-14, Anil: "I don't want free gil appearing from nowhere") crafting, gathering, fishing and the market
-    -- with real items (bots_craft.lua C.offline*): gathered and fished items and what it crafted go in its bag, junk is
-    -- sold to a shop, the rest waits for its next market visit (auction house listings). No gil from nowhere: it only
-    -- has gil from those sales. Before: gather/fish/market hours added 250 + 25 x level gil an hour and crafting
-    -- took gil and gave skill with no items.
-    local out = {}
+    -- crafting: an era pace (slower the higher it gets), materials cost gil
     local craftH = share('craft')
-    if craftH > 0 and craft and craft.offlineCraft then
-        local ok, res = pcall(craft.offlineCraft, bot, craftH, out)
-        if not ok then
-            print('[bots] offline crafting for ' .. name .. ' failed: ' .. tostring(res))
-        elseif res and res.craftLvl and res.craftLvl > res.craftLvl0 then
-            parts[#parts + 1] = string.format('%s %d', res.craftName, res.craftLvl)
-            if math.floor(res.craftLvl / 10) > math.floor(res.craftLvl0 / 10) then
-                addNews(string.format('%s reached %s %d', name, res.craftName, res.craftLvl))
+    if craftH > 0 and craft then
+        local c, lvl, skill, craftName = craft.craftOf(bot)
+        local gain = craftH * 10 / (1 + lvl / 15) -- tenths of a skill level
+        local cost = math.floor(craftH * 150 * (1 + lvl / 10))
+        if bot:getGil() > cost + 500 then
+            bot:delGil(cost)
+            local ok, real = pcall(function()
+                return bot:getCharSkillLevel(skill)
+            end)
+            real = (ok and real) or 0
+            local rank = 0
+            pcall(function()
+                rank = bot:getSkillRank(skill)
+            end)
+            local cap = (rank + 1) * 100
+            local newReal = math.min(cap, real + math.floor(gain))
+            for _ = 1, 3 do
+                pcall(function()
+                    bot:setSkillLevel(skill, newReal)
+                end)
+                if newReal >= cap and craft.rankUp(bot, c) then
+                    rank = rank + 1
+                    cap = (rank + 1) * 100
+                    newReal = math.min(cap, newReal + math.floor(gain / 3))
+                else
+                    break
+                end
+            end
+
+            local newLvl = math.floor(newReal / 10)
+            if newLvl > lvl then
+                parts[#parts + 1] = string.format('%s %d', craftName, newLvl)
+                if math.floor(newLvl / 10) > math.floor(lvl / 10) then
+                    addNews(string.format('%s reached %s %d', name, craftName, newLvl))
+                end
             end
         end
     end
 
-    local gatherH = share('gather')
-    if gatherH > 0 and craft and craft.offlineGather then
-        local ok, res = pcall(craft.offlineGather, bot, gatherH, days, out)
-        if not ok then
-            print('[bots] offline gathering for ' .. name .. ' failed: ' .. tostring(res))
-        end
+    -- gathering, fishing, the market: gil (and a bit of fishing skill)
+    local gilH = share('gather') + share('market') + share('fish')
+    if gilH > 0 then
+        local gil = math.floor(gilH * (250 + bot:getMainLvl() * 25) * (0.7 + math.random() * 0.6))
+        bot:addGil(gil)
+        parts[#parts + 1] = gil .. ' gil'
     end
 
     local fishH = share('fish')
-    if fishH > 0 and craft and craft.offlineFish then
-        local ok, res = pcall(craft.offlineFish, bot, fishH, out)
-        if not ok then
-            print('[bots] offline fishing for ' .. name .. ' failed: ' .. tostring(res))
-        end
-    end
-
-    if share('market') > 0 and craft and craft.offlineMarket then
-        pcall(craft.offlineMarket, bot, out)
-    end
-
-    if (out.synths or 0) > 0 then
-        parts[#parts + 1] = string.format('%d syntheses (%s)', out.synths, #(out.made or {}) > 0 and table.concat(out.made, ', ') or 'nothing made')
-    end
-
-    if (out.gathered or 0) > 0 then
-        parts[#parts + 1] = string.format('%d items %s', out.gathered, ({ mining = 'mined', logging = 'logged', harvesting = 'harvested', excavation = 'dug up' })[out.gatherKind or ''] or 'gathered')
-    end
-
-    if (out.fished or 0) > 0 then
-        parts[#parts + 1] = out.fished .. ' fish'
-    end
-
-    if (out.shopGil or 0) > 0 then
-        parts[#parts + 1] = string.format('%d gil from a shop', out.shopGil)
-    end
-
-    local paid = (out.craftGil or 0) + (out.toolGil or 0) + (out.fishGil or 0)
-    if paid > 0 then
-        parts[#parts + 1] = string.format('%d gil on materials and tools', paid)
+    if fishH > 0 then
+        pcall(function()
+            local real = bot:getCharSkillLevel(48)
+            if real < 1000 then
+                bot:setSkillLevel(48, math.min(1000, real + math.floor(fishH * 6 / (1 + real / 300))))
+            end
+        end)
     end
 
     -- quests and missions: about one per 1.5 hours given to them, at most 6 per catch-up

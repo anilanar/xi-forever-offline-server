@@ -292,13 +292,6 @@ end
 H.topUp = topUp
 
 function H.tick(onlineIds)
-    pcall(H.applyTuning) -- (Anil, 2026-12-12: live tuning, bots_hunt_anil.lua)
-    if H.NM then
-        pcall(H.NM.tick) -- (Anil, 2026-12-14: NM camps, a summary line every 30 min)
-    end
-    if H.AB then
-        pcall(H.AB.tick, onlineIds) -- (Anil, 2026-12-14: A/B experiment bot time, 5-minute line)
-    end
     guardHeal()
     local t = now()
     if t < nextPartyCheck or H.warmingUp() then
@@ -577,7 +570,7 @@ local function lonely(id)
     return b
 end
 
-function H.missionParty(leader, minutes, what, zoneIn, campIn)
+function H.missionParty(leader, minutes, what)
     if H.warmingUp() then
         return false
     end
@@ -613,10 +606,7 @@ function H.missionParty(leader, minutes, what, zoneIn, campIn)
         huntLvl = math.min(huntLvl, m:getMainLvl())
     end
 
-    local zoneId, camp = zoneIn, campIn -- (Anil, 2026-12-14: an NM camp, bots_nm.lua)
-    if not camp then
-        zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
-    end
+    local zoneId, camp = H.partyCamp(huntLvl, #members + 1, leader)
 
     if not camp then
         return false

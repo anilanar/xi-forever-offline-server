@@ -325,13 +325,6 @@ function D.condsFor(bot, extra)
 end
 
 local function campFor(lvl)
-    -- (2026-12-13) the exp camps of this world first (bots_camp_list.lua: where bot parties of this level really go)
-    local okC, list = pcall(require, 'modules/custom/lua/bots_camp_list')
-    local c = okC and type(list) == 'table' and list.pick and list.pick(lvl) or nil
-    if c then
-        return c.short
-    end
-
     if not camps then
         return nil
     end
