@@ -26,7 +26,7 @@ The old gear also comes back when the use fails or is interrupted, after a zone 
 back within about 30 seconds it says which one.
 
 Good to know
-- Some pieces (Haste Belt, Regen Collar and 27 more) work only while you wear them. They stay on until the effect is over.
+- Some pieces (Haste Belt, Regen Collar and 31 more) work only while you wear them. They stay on until the effect is over.
 - A weapon swap sets your TP to 0. In a fight it does not start one, and if a fight starts while it waits, your weapon comes back.
 - Taking gear off can lower your HP and MP, as always.
 - If a gear set or the phone app changes the same slot in between, that change stays.

@@ -614,18 +614,17 @@ do
     check(same(before), 'or with stop')
 
     -- the list in the addon against the scripts of the server: every charged piece whose script ends the effect on unequip
+    -- (by id: two rings share a name, and the two tables spell some names differently)
     local function names_in(file)
         local f = assert(io.open(ROOT .. '/sql/' .. file, 'r'))
         local out = {}
-        for id, name in f:read('*a'):gmatch("%((%d+),'([^']*)'") do out[name] = tonumber(id) end
+        for id, name in f:read('*a'):gmatch("%((%d+),'([^']*)'") do out[tonumber(id)] = name end
         f:close()
         return out
     end
     local gear, want, bonus = names_in('item_equipment.sql'), {}, { [23867] = 249, [25725] = 249 }
-    local is_gear = {}
-    for _, id in pairs(gear) do is_gear[id] = true end -- (by id: the two tables spell some names differently)
-    for name, id in pairs(names_in('item_usable.sql')) do
-        local f = is_gear[id] and io.open(ROOT .. '/scripts/items/' .. name .. '.lua', 'r')
+    for id, name in pairs(names_in('item_usable.sql')) do
+        local f = gear[id] and io.open(ROOT .. '/scripts/items/' .. name .. '.lua', 'r')
         if f then
             local text = f:read('*a')
             f:close()
