@@ -239,6 +239,10 @@ Auto-play (2026-12-22, coordinator issue 241)
   `leaves it`).
   With the monster on the tank there, it goes past it to its far side, once, so that it looks away from the mages (2026-12-29,
   coordinator issue 629; `turnAway`, numbers in `TURN`). `!autoplay turn off` ends that; the log has a line `turns ... away`.
+  `!autoplay range` goes up to 80 yalms (it was 40; 2026-12-30, coordinator issue 665). The server puts a monster anywhere in its region
+  each time it comes back (`CMobEntity::Spawn`), so with a small range there are fewer with every kill and Owl stood at the camp for
+  minutes. After 15 seconds without a fight the server log now says how many monsters are in the range and why each is left alone
+  (`[autoplay] ... had nothing to fight for`), and so does `!autoplay`; the chat says once when a wider range would help.
 - `modules/custom/lua/autoplay_nav.lua` (new): a path finder that reads `navmeshes/*.nav`, a few steps per tick.
 - `modules/custom/lua/autoplay_exits.lua` (new, 2026-12-23): where those areas are. The server only knows their middle, so
   `modules/custom/tools/gen_autoplay_exits.py` reads them from the game's own zone files. Run it again when a release

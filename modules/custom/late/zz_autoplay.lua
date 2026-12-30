@@ -5,8 +5,10 @@
 --   !autoplay on                 the place where you stand becomes the camp
 --   !autoplay off  or  !letgo    you have your keys back as soon as the character stands still
 --   !autoplay toggle             on when it is off, off when it is on. For one key: /bind F10 /say !autoplay toggle
---   !autoplay                    what it does now, and the settings
---   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp)
+--   !autoplay                    what it does now, how many monsters are there and why it leaves them alone, and the settings
+--   !autoplay range 20           how far from the camp it looks for monsters (without a squad camp), 80 at most. The server puts a
+--                                monster anywhere in its region each time it comes back, often outside a small range: with every
+--                                kill there are fewer, and he waits. The chat then says how far the others are
 --   !autoplay levels 3 8         monsters of these levels only | levels off: up to your own level
 --   !autoplay turn off           it does not turn the monster away from the party (below) | turn on: it does, as it begins
 --   !autoplay minutes 120        it ends by itself after this time, from now on | minutes off: no time limit, as it begins
@@ -58,6 +60,9 @@ local m = Module:new('zz_autoplay')
 local ALLOWED = { [1] = 'Owl', [2] = 'Xctltest' }
 
 local RANGE          = 20      -- when nothing else is set
+local MOST_RANGE     = 80      -- and the most that can be set
+local IDLE_SECS      = 15      -- nothing to fight for so long: the server log says why,
+local IDLE_AGAIN     = 60      -- and again after so long
 local REST_HPP       = 70      -- sits down between fights below this, and goes for no new monster of its own
 local REST_MPP       = 40      -- the same for MP, for the jobs in MP_JOBS
 local FULL_HPP       = 95      -- recovered: stands up again
@@ -425,31 +430,119 @@ local function note(player, d, mob, does, why)
         dist(mob:getPos(), d.spot), foe and foe:getName() or 'nobody', why))
 end
 
--- a free monster near the camp, the nearest one
+-- why he does not begin a fight with this living monster near the camp, nil when he would
+local function unfit(player, d, mob, low, high)
+    local id, level = mob:getID(), mob:getMainLvl()
+    if mob:getUntargetable() then
+        return 'under the ground or hidden'
+    elseif mob:isEngaged() then
+        return 'in a fight with somebody else'
+    elseif mob:isNM() then
+        return 'notorious'
+    elseif level < low or level > high then
+        return 'not of your levels'
+    elseif math.abs(mob:getPos().y - d.spot.y) >= 14 then
+        return 'too far up or down'
+    elseif (d.skip[id] or 0) >= d.now then
+        return d.why[id] or NO_WAY
+    elseif past(player, d, mob) then
+        return 'past a zone line'
+    end
+
+    return nil
+end
+
+-- the nearest free monster in the range, and what else there is: how many in the range and why he leaves them alone, and how many
+-- he would fight if the range were wider
 local function prey(player, d)
-    local low    = setting(player, 'AUTOPLAY_LOW', 1)
-    local high   = setting(player, 'AUTOPLAY_HIGH', player:getMainLvl())
+    local low  = setting(player, 'AUTOPLAY_LOW', 1)
+    local high = setting(player, 'AUTOPLAY_HIGH', player:getMainLvl())
+    local seen = { inside = 0, free = 0, why = {}, outside = 0, nearest = math.huge }
     local best, bestAt = nil, math.huge
     for _, mob in pairs(player:getZone():getMobs()) do
         if
-            fightable(mob) and
-            not mob:isEngaged() and
-            not mob:isNM() and
-            mob:getAllegiance() == xi.allegiance.MOB and
-            mob:getMainLvl() >= low and
-            mob:getMainLvl() <= high and
-            near(d, mob, d.range) and
-            (d.skip[mob:getID()] or 0) < d.now and
-            not past(player, d, mob)
+            mob:getObjType() == xi.objType.MOB and
+            mob:isSpawned() and
+            mob:isAlive() and
+            mob:getAllegiance() == xi.allegiance.MOB
         then
-            local far = dist(d.client, mob:getPos())
-            if far < bestAt then
-                best, bestAt = mob, far
+            local p    = mob:getPos()
+            local away = dist(p, d.spot)
+            if away <= d.range then
+                local why   = unfit(player, d, mob, low, high)
+                seen.inside = seen.inside + 1
+                if why then
+                    seen.why[why] = (seen.why[why] or 0) + 1
+                else
+                    seen.free = seen.free + 1
+                    local far = dist(d.client, p)
+                    if far < bestAt then
+                        best, bestAt = mob, far
+                    end
+                end
+            elseif away <= MOST_RANGE and not unfit(player, d, mob, low, high) then
+                seen.outside = seen.outside + 1
+                seen.nearest = math.min(seen.nearest, away)
             end
         end
     end
 
-    return best
+    return best, seen
+end
+
+-- the same in words
+local function inWords(d, seen)
+    local parts = {}
+    for why, count in pairs(seen.why) do
+        parts[#parts + 1] = string.format('%d %s', count, why)
+    end
+
+    table.sort(parts)
+    if seen.free > 0 then
+        table.insert(parts, 1, string.format('%d free to fight', seen.free))
+    end
+
+    local inside = seen.inside == 0 and 'no monster' or
+        string.format('%d %s, %s', seen.inside, seen.inside == 1 and 'monster' or 'monsters', table.concat(parts, ', '))
+    local outside = seen.outside > 0 and
+        string.format(' %d more up to %d yalms, the nearest at %.0f.', seen.outside, MOST_RANGE, math.ceil(seen.nearest)) or ''
+    return string.format('within %d yalms of the camp %s.%s', d.range, inside, outside)
+end
+
+-- why he looks for no monster at all now, nil when he does
+local function holds(player, d, info)
+    if info then
+        return 'With a squad camp it pulls nothing: it fights what the puller brings and what you order.'
+    elseif player:hasStatusEffect(xi.effect.WEAKNESS) then
+        return 'It waits until you are no longer weak.'
+    elseif d.tired or player:hasStatusEffect(xi.effect.HEALING) then
+        return 'It waits until you have rested.'
+    end
+
+    return nil
+end
+
+-- nothing to fight for a while: why, in the server log, and once in the chat when a wider range would help
+local function tellIdle(player, d, info)
+    if info then
+        d.emptyAt = nil
+        return
+    end
+
+    d.emptyAt = d.emptyAt or d.now
+    if d.now - d.emptyAt < IDLE_SECS or d.now < d.tellAt then
+        return
+    end
+
+    d.tellAt      = d.now + IDLE_AGAIN
+    local _, seen = prey(player, d)
+    local why     = holds(player, d, info)
+    print(string.format('[autoplay] %s had nothing to fight for %.0f s: %s%s', player:getName(), d.now - d.emptyAt, inWords(d, seen),
+        why and string.format(' %s', why) or ''))
+    if not why and seen.outside > 0 and d.hinted ~= d.range then
+        d.hinted = d.range
+        say(player, 'Nothing to fight: %s With !autoplay range %d it goes there too.', inWords(d, seen), MOST_RANGE)
+    end
 end
 
 local function choose(player, d, info)
@@ -504,18 +597,12 @@ local function choose(player, d, info)
         return mob
     end
 
-    if
-        info or
-        d.now < d.preyAt or
-        d.tired or
-        player:hasStatusEffect(xi.effect.HEALING) or
-        player:hasStatusEffect(xi.effect.WEAKNESS)
-    then
+    if d.now < d.preyAt or holds(player, d, info) then
         return nil
     end
 
     d.preyAt = d.now + 2
-    return prey(player, d)
+    return (prey(player, d))
 end
 
 -----------------------------------
@@ -733,7 +820,12 @@ local function noWay(player, d, mob, helps)
     d.target       = nil
     if not helps then
         d.skip[id] = d.now + SKIP_SECS
-        say(player, 'No way to %s, left alone for a minute.', name)
+        note(player, d, mob, 'leaves it', NO_WAY)
+        if not d.left[id] then
+            d.left[id] = true
+            say(player, 'No way to %s, left alone for a minute.', name)
+        end
+
         return
     end
 
@@ -1313,11 +1405,13 @@ local function tick(player, d)
         d.tired    = tired(player, d, info)
         local mob  = choose(player, d, info)
         if mob then
+            d.emptyAt = nil
             fight(player, d, info, mob, still)
         elseif standsBy(player, d, info) then
             d.idleAt, d.sitAt = now, now + SIT_SECS
         else
             goHome(player, d, still)
+            tellIdle(player, d, info)
         end
     end
 
@@ -1370,8 +1464,8 @@ local function start(player, short)
     drives[id] =
     {
         id = id, zone = player:getZoneID(), map = map, camp = p, spot = p, client = p, at = p, now = now, till = limit(player),
-        range = RANGE, skip = {}, why = {}, past = {}, noted = {}, blocked = {},
-        walks = {}, turnAt = 0, homeAt = 0, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
+        range = RANGE, skip = {}, why = {}, past = {}, noted = {}, blocked = {}, left = {},
+        walks = {}, tellAt = 0, turnAt = 0, homeAt = 0, count = 0, moved = 0, preyAt = 0, engageAt = 0, backAt = 0, waitTill = 0, idleAt = now, stallAt = now, stalls = 0, strode = 0,
         sitAt = now + SIT_SECS, points = 0, gainAt = now, vainTill = 0,
     }
 
@@ -1422,6 +1516,13 @@ local function status(player)
     say(player, '%s Range %d, levels %d to %d, %s. (!autoplay on | off | toggle | range | levels | minutes)', what, setting(player, 'AUTOPLAY_RANGE', RANGE),
         setting(player, 'AUTOPLAY_LOW', 1), setting(player, 'AUTOPLAY_HIGH', player:getMainLvl()),
         minutes > 0 and string.format('%d minutes', minutes) or 'no time limit')
+    if d and d.told and not d.leaving and not d.fell and not mob then
+        local info    = xi.squad and xi.squad.campInfo and xi.squad.campInfo(player) or nil
+        local _, seen = prey(player, d)
+        local why     = holds(player, d, info)
+        say(player, 'It sees %s%s', inWords(d, seen), why and string.format(' %s', why) or '')
+    end
+
     say(player, 'As the tank at a squad camp it turns the monster away from the party: %s. (!autoplay turn on | turn off)',
         d and d.noTurn and 'off after an error, see the server log' or player:getCharVar('AUTOPLAY_TURN') == 0 and 'on' or 'off')
 end
@@ -1481,7 +1582,7 @@ xi.module.registerCommand('autoplay',
             return stop(player)
         elseif WORDS[word] == 'toggle' then
             return toggle(player)
-        elseif word == 'range' and a and a >= 5 and a <= 40 then
+        elseif word == 'range' and a and a >= 5 and a <= MOST_RANGE then
             player:setCharVar('AUTOPLAY_RANGE', a)
         elseif word == 'minutes' and (first == 'off' or a and a >= 0 and a <= 600) then
             player:setCharVar('AUTOPLAY_MINUTES', a or 0)
@@ -1498,7 +1599,7 @@ xi.module.registerCommand('autoplay',
         elseif word == 'turn' and (first == 'on' or first == 'off') then
             player:setCharVar('AUTOPLAY_TURN', first == 'off' and 1 or 0)
         elseif word ~= '' then
-            return say(player, '!autoplay on | off | toggle | range 5-40 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit) | turn on | turn off')
+            return say(player, '!autoplay on | off | toggle | range 5-80 | levels 3 8 | levels off | minutes 0-600 (0 or off: no limit) | turn on | turn off')
         end
 
         status(player)
