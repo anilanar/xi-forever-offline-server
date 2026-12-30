@@ -258,6 +258,12 @@ Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIFore
     `py -P addons\trackid\tools\gen_nmdata.py C:\XIForeverOffline addons\trackid`
   - Test: `tests/test_trackid_window.lua`.
 - `scplan`: skillchain planner (`tools/gen_scplan_data.py` regenerates its data).
+- `usegear` (2026-12-30, coordinator issue 663): `/usegear <part of the name>` uses a worn piece of gear on yourself, also when
+  it lies in a wardrobe (the client offers that only for the bag). `/usegear` lists the worn pieces that have a use. It sends the
+  client's item-use packet (`src/map/packets/c2s/0x037_item_use.h`) with the wardrobe in it; the server checks the rest.
+  - An addon, not a `!` command: no Lua function of the server uses a player's own worn gear (`useTempItem` is for temporary
+    items, `BotUseItem` for bots), so a command would need a new server build.
+  - Test: `tests/test_usegear.lua`. It compares the packet with the server's struct, so run it after a server update.
 
 Not included on purpose: launcher-written config files (`*_config.lua`, `kit_paths.lua`, `hardcore_*.lua`, ...),
 `settings/*.lua`, logs, the database, bot state files (`bots_story.txt`, ...), and the World monitor add-on in
