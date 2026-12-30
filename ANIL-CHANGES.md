@@ -267,7 +267,12 @@ Ashita addons (`addons/`, not part of the server; copy each folder to `C:\XIFore
   client's item-use packet (`src/map/packets/c2s/0x037_item_use.h`) with the wardrobe in it; the server checks the rest.
   - An addon, not a `!` command: no Lua function of the server uses a player's own worn gear (`useTempItem` is for temporary
     items, `BotUseItem` for bots), so a command would need a new server build.
-  - Test: `tests/test_usegear.lua`. It compares the packet with the server's struct, so run it after a server update.
+  - 2026-12-30, issue 669: also a piece that is only carried. The server refuses a use of gear that is not worn
+    (`ai/states/item_state.cpp`), so the addon puts it on (0x050), waits out the equip delay, uses it and puts the old gear back.
+    `/usegear stop` ends it. What was worn is kept in `Ashita\config\addons\usegear\` until it is back.
+  - `WHILE_WORN` in the addon: pieces whose effect ends when they come off (`onItemUnequip` in `scripts/items`). They stay on.
+  - Test: `tests/test_usegear.lua`. It compares both packets with the server's structs and `WHILE_WORN` with the scripts, so run
+    it after a server update.
 
 Not included on purpose: launcher-written config files (`*_config.lua`, `kit_paths.lua`, `hardcore_*.lua`, ...),
 `settings/*.lua`, logs, the database, bot state files (`bots_story.txt`, ...), and the World monitor add-on in
