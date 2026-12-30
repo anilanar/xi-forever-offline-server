@@ -621,18 +621,30 @@ do
         f:close()
         return out
     end
-    local gear, want = names_in('item_equipment.sql'), {}
+    local gear, want, bonus = names_in('item_equipment.sql'), {}, { [23867] = 249, [25725] = 249 }
+    local is_gear = {}
+    for _, id in pairs(gear) do is_gear[id] = true end -- (by id: the two tables spell some names differently)
     for name, id in pairs(names_in('item_usable.sql')) do
-        local f = gear[name] and io.open(ROOT .. '/scripts/items/' .. name .. '.lua', 'r')
+        local f = is_gear[id] and io.open(ROOT .. '/scripts/items/' .. name .. '.lua', 'r')
         if f then
             local text = f:read('*a')
             f:close()
+            local buff = text:match('hasStatusEffect%(xi%.effect%.(%u+)%)')
+            if buff == 'DEDICATION' or buff == 'COMMITMENT' then bonus[id] = buff == 'DEDICATION' and 249 or 579 end
             if text:find('onItemUnequip', 1, true) then want[id] = tonumber(text:match('duration = (%d+)')) or true end
         end
     end
     local f = assert(io.open(ROOT .. '/addons/usegear/usegear.lua', 'r'))
-    local list, n = f:read('*a'):match('local WHILE_WORN = (%b{})'), 0
+    local source = f:read('*a')
+    local list, n = source:match('local WHILE_WORN = (%b{})'), 0
     f:close()
+    for buff, ids in source:match('local BONUS = (%b{})'):gmatch('%[(%d+)%] = (%b{})') do
+        for id in ids:gmatch('%d+') do
+            check(bonus[tonumber(id)] == tonumber(buff), 'a bonus piece: ' .. id)
+            bonus[tonumber(id)] = nil
+        end
+    end
+    check(next(bonus) == nil, 'no bonus piece is missing: ' .. tostring(next(bonus)))
     for id, secs in (list or ''):gmatch('%[(%d+)%] = (%d+)') do
         n = n + 1
         check(want[tonumber(id)] == tonumber(secs), 'works only while worn: ' .. id)
@@ -643,6 +655,8 @@ end
 
 -- nothing starts when it cannot work
 do
+    RES[15763] = { Name = { 'Emperor Band' }, Type = 5, MaxCharges = 3, Targets = 1 }
+    wearable(15763, 0x6000, 1, 5)
     local function no(label, part, set, cmd)
         fresh()
         set()
@@ -666,6 +680,17 @@ do
     no('fishing', 'fish', function() W.status = 40 end)
     no('zoning', 'zones', function() W.index = 0 end)
     no('bazaar', 'bazaar', function() W.bags[WARD3][7].Price = 500 end)
+    no('exp bonus', 'bonus', function() W.buffs = { 253, 249, -1 } W.bags[WARD3][12] = { Id = 15763, Count = 1, Extra = extra(2) } end,
+        '/usegear emperor band')
+    check(not has(run('/usegear'), 'Emperor'), 'nor is it in the list then')
+    no('exp bonus, worn', 'bonus', function() W.buffs = { 249 } W.bags[WARD3][12] = { Id = 15763, Count = 1, Extra = extra(2) }
+        W.worn[RING2] = at(WARD3, 12) end, '/usegear emperor band')
+    check(has(run('/usegear'), 'Emperor Band: not while another bonus'), 'the list says it for a worn one')
+    fresh()
+    W.buffs, W.bags[WARD3][12] = { 253, 579 }, { Id = 15763, Count = 1, Extra = extra(2) }
+    start('/usegear emperor band')
+    check(#sent == 1, 'a bonus of the other kind is not in the way')
+    start('/usegear stop') tick(10)
     no('for a target only', 'yourself', function() W.bags[WARD3][7].Id = 18000 end, '/usegear soul')
 
     -- an equip delay from the last time it was worn does not count: it starts anew

@@ -32,7 +32,7 @@ Good to know
 - If a gear set or the phone app changes the same slot in between, that change stays.
 
 When it cannot use the piece it says why in one line: no charge, seconds left, more than one piece fits, wrong job, level or race,
-in a fight, Mog House, cutscene, crafting, fishing.
+in a fight, Mog House, cutscene, crafting, fishing, or an exp bonus that is still on (the server allows one at a time).
 
 It knows about the Mog House from the first zone change after it was loaded. Before that the server stays silent, and the addon
 says so after 3 seconds.

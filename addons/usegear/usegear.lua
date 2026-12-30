@@ -63,6 +63,14 @@ local BAGS = {
     { 13, 'Wardrobe 5' }, { 14, 'Wardrobe 6' }, { 15, 'Wardrobe 7' }, { 16, 'Wardrobe 8' },
 };
 
+-- Pieces that give an exp or capacity bonus: the server refuses them while a bonus of that kind is still on (onItemCheck in
+-- scripts/items). By the buff that is in the way. The test compares this list with the scripts.
+local BONUS = {
+    [249] = { 10796, 11666, 14671, 15198, 15761, 15762, 15763, 15793, 15840, 26164, 27556, 28528, 28562, 28568, 28569,
+        23867, 25725 }, -- (the last two: Forever Patch and Forever Beta Shirt, modules/custom/lua)
+    [579] = { 15199, 26165, 27557, 28469, 28546, 28563 },
+};
+
 local in_mog_house = false; -- from the zone-in packet, so known from the first zone change after loading
 local waiting      = nil;   -- { name, player, till }: a use the server has not answered yet
 local job          = nil;   -- a carried piece on its way: see start_job
@@ -207,6 +215,18 @@ end
 
 local function on_self(gear) return gear.targets == 0 or bit.band(gear.targets, ON_SELF) ~= 0; end
 
+-- Whether a bonus that is on now keeps the server from taking this piece.
+local function bonus_in_the_way(gear)
+    local buffs = AshitaCore:GetMemoryManager():GetPlayer():GetBuffs();
+    if buffs == nil then return false; end
+    for i = 0, 32 do
+        for _, id in ipairs(BONUS[buffs[i]] or {}) do
+            if id == gear.id then return true; end
+        end
+    end
+    return false;
+end
+
 -- One line on why the player cannot wear the piece, or nil. The server asks the same (charutils EquipArmor), with the level
 -- after level sync.
 local function cannot_wear(gear)
@@ -240,12 +260,15 @@ local function show_list(inv)
                 state = 'no charge left';
             elseif gear.wait > 0 then
                 state = seconds(gear.wait) .. ' left';
+            elseif bonus_in_the_way(gear) then
+                state = 'not while another bonus is on';
             end
             say(gear.name .. ': ' .. state .. charges(gear));
         end
     end
     for _, gear in ipairs(carried_gear(inv)) do
-        if gear.charges > 0 and gear.wait == 0 and on_self(gear) and cannot_wear(gear) == nil then
+        if gear.charges > 0 and gear.wait == 0 and on_self(gear) and cannot_wear(gear) == nil
+            and not bonus_in_the_way(gear) then
             count = count + 1;
             say(('%s: ready%s (not worn, in %s)'):format(gear.name, charges(gear), gear.place));
         end
@@ -550,6 +573,8 @@ local function not_now(gear)
         return gear.name .. ' is not ready: ' .. seconds(gear.wait) .. ' left.';
     elseif in_mog_house then
         return 'Not in the Mog House: go outside to use ' .. gear.name .. '.';
+    elseif bonus_in_the_way(gear) then
+        return ('Not now: you still have an exp or capacity bonus. %s works again when it is used up or over.'):format(gear.name);
     end
 end
 
