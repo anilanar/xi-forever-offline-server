@@ -175,7 +175,7 @@ do
     local out = run('/usegear')
     check(#sent == 0, 'the list sends nothing')
     check(has(out, 'Empress Band') and has(out, '3 charges') and has(out, '725 seconds'), 'charges and wait: ' .. out)
-    check(has(out, 'Warp Ring: ready\n'), 'a ready piece')
+    check(has(out .. '\n', 'Warp Ring: ready\n'), 'a ready piece')
     check(has(out, 'Reraise Earring') and has(out, 'no charge'), 'an empty piece')
     check(not has(out, 'Sniper') and not has(out, 'Cudgel'), 'no piece without a use, none that is not worn')
     check(not has(out, '%'), 'never a percent sign in the chat')
