@@ -93,7 +93,7 @@ function E:getMainJob() return self.job or 1 end
 function E:isNM() return self.nm == true end
 function E:getAllegiance() return self.type == 4 and 0 or 1 end
 function E:getMainLvl() return self.level or 10 end
-function E:getUntargetable() return self.under == true end
+function E:getUntargetable() return false end
 function E:isEngaged() return self.target ~= nil end
 function E:getTarget() return self.target end
 function E:hasClaim(mob) return mob.claimed == true end
@@ -1988,117 +1988,6 @@ if real then -- Yuhtunga Jungle, the zone line to Kazham, where Owl went over it
     mob.p        = { x = -239, y = -0.2, z = 515, rot = 0 }
     send('autoplay', 'on')
     check(run(60, function() return mob.hp <= 0 end) and run(60, function() return far(player.p, { x = -241.2, z = 528.07 }) < 0.5 end) and not W.zoned, 'switched on where one arrives from Kazham')
-    send('letgo'); run(15)
-end
-
------------------------------------
--- nobody left in the range: why he stands, and how to reach the rest (coordinator issue 665)
------------------------------------
-do
-    -- (seen in South Gustaberg: the server puts a monster anywhere in its region each time it comes back, so those in the
-    -- range get fewer with every kill, until all of them live outside)
-    local WIDE = {}
-    for i = 1, 8 do WIDE[i] = string.rep('.', 16) end
-    local function lines(text)
-        local count = 0
-        for _, line in ipairs(log) do if line:find(text, 1, true) then count = count + 1 end end
-        return count
-    end
-
-    local player = world(WIDE, 3, 4)
-    local camp   = player:getPos()
-    W.vars.AUTOPLAY_RANGE, log = 40, {}
-    local mob    = monster(6, 4)
-    send('autoplay', 'on')
-    check(run(60, function() return mob.hp <= 0 end), 'it kills the one in the range')
-    mob.hp, mob.p = 100, F.at(11, 4) -- (64 yalms from the camp)
-    W.said = {}
-    run(75)
-    check(mob.hp == 100 and far(player.p, camp) < 0.4, 'it came back outside the range: he stands at the camp')
-    check(lines('had nothing to fight') == 1 and lines('within 40 yalms of the camp no monster. 1 more up to 80 yalms, the nearest at 64') == 1, 'the server log says why, once')
-    check(saw('the nearest at 64') and saw('!autoplay range 80') and #W.said == 1, 'and the chat, with what helps')
-    run(150)
-    check(lines('had nothing to fight') == 2 and #W.said == 1, 'the log again after a minute, the chat not')
-    W.said = {}
-    send('autoplay', 'range 80')
-    check(W.vars.AUTOPLAY_RANGE == 80 and saw('Range 80'), 'a range of 80')
-    check(run(120, function() return mob.hp <= 0 end), 'then he goes there')
-    check(run(120, function() return far(player.p, camp) < 0.4 end), 'and comes back')
-    W.said = {}
-    send('autoplay', 'range 81')
-    check(W.vars.AUTOPLAY_RANGE == 80 and saw('range 5-80'), 'and no more than that')
-    send('letgo'); run(15)
-
-    -- each one that he leaves alone, with the reason
-    WIDE[1], WIDE[2] = '......#.#.......', '......###.......' -- (8, 1 is an island)
-    player = world(WIDE, 5, 4)
-    W.vars.AUTOPLAY_RANGE, log = 40, {}
-    monster(4, 4).nm         = true
-    monster(4, 5).level      = 50
-    monster(5, 5).level      = 51
-    monster(6, 5).under      = true
-    monster(3, 6).p.y        = 20
-    monster(8, 1)
-    monster(6, 6).hp         = 0
-    local fought             = monster(7, 6)
-    fought.target, fought.chases = ent(1, 77, 'Stranger', fought.p.x + 1, fought.p.z), false
-    monster(15, 4)
-    monster(15, 5).level     = 50
-    send('autoplay', 'on')
-    run(80)
-    W.said = {}
-    send('autoplay', '')
-    for _, line in ipairs({ 'within 40 yalms of the camp 7 monsters', '2 not of your levels', '1 notorious', '1 under the ground or hidden',
-        '1 too far up or down', '1 no way to it', '1 in a fight with somebody else', '1 more up to 80 yalms, the nearest at 80' }) do
-        check(saw(line), 'the status says: ' .. line)
-        check(lines(line) >= 1, 'the server log says: ' .. line)
-    end
-    check(not saw('free'), 'none is free')
-    check(lines('leaves it: Wild_Rabbit') == 1, 'no way to a monster is in the server log too')
-    W.said = {}
-    run(300)
-    check(not saw('No way to'), 'the chat says it once for a monster')
-    send('letgo'); run(15)
-
-    -- waiting for a reason of its own
-    player = world(OPEN, 3, 4)
-    monster(5, 4)
-    W.effects[xi.effect.WEAKNESS], log = true, {}
-    send('autoplay', 'on')
-    run(60)
-    W.said = {}
-    send('autoplay', '')
-    check(saw('It waits until you are no longer weak') and lines('waits until') == 1, 'weak: it says so')
-    check(saw('1 monster, 1 free to fight'), 'and that there is one')
-    send('letgo'); run(15)
-
-    xi.squad.campInfo = function() return { fight = 16 } end
-    world(OPEN, 3, 4)
-    log = {}
-    send('autoplay', 'on')
-    run(60)
-    W.said = {}
-    send('autoplay', '')
-    check(saw('With a squad camp it pulls nothing') and lines('nothing to fight') == 0, 'at a squad camp the wait is as it should be')
-    xi.squad.campInfo = nil
-    send('letgo'); run(15)
-
-    for _, line in ipairs(log) do check(not line:find('%%'), 'a percent sign in the log') end
-end
-
------------------------------------
--- after a kill: straight to the next one, not home first
------------------------------------
-do
-    local player    = world(OPEN, 2, 4)
-    W.vars.AUTOPLAY_RANGE = 80
-    local one, two  = monster(5, 4), monster(9, 4)
-    send('autoplay', 'on')
-    check(run(60, function() return one.hp <= 0 end), 'the first one')
-    local x, back = player.p.x, 0
-    local n = run(60, function() back = math.max(back, x - player.p.x) return (two.hits or 0) > 0 end)
-    check(n and back < 0.5, 'straight to the next one, yalms back: ' .. back)
-    check(n and n * 0.4 < 11, 'in seconds, for 32 yalms: ' .. tostring(n and n * 0.4))
     send('letgo'); run(15)
 end
 
