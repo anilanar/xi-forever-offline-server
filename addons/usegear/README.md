@@ -8,7 +8,8 @@ Copy the `usegear` folder to `C:\XIForeverOffline\Ashita\addons\`, then type `/a
 every time, switch it on in the launcher under Options > Addons.
 
 ## Use
-- `/usegear warp ring` uses your Warp Ring on yourself. A part of the name is enough. A worn piece goes first; the full name of
+- `/usegear warp ring` uses your Warp Ring on yourself. A part of the name is enough, and `emperor ring` finds the
+  Emperor Band. A worn piece goes first; the full name of
   a carried piece beats a part of the name of a worn one.
 - `/usegear stop` ends it and puts your old gear back.
 - `/usegear` lists the worn pieces that have a use, with their charges and the seconds left, and the carried ones that are ready

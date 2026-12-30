@@ -46,6 +46,9 @@ local RANGED, AMMO = 2, 3;
 local SLOTS = { [0] = 'main hand', 'sub', 'ranged', 'ammo', 'head', 'body', 'hands', 'legs', 'feet', 'neck', 'waist', 'ear 1', 'ear 2',
     'ring 1', 'ring 2', 'back' };
 
+-- Words for the kind of a piece, with the slots they mean: "emperor ring" finds the Emperor Band.
+local KINDS = { ring = 0x6000, band = 0x6000, earring = 0x1800, belt = 0x400, cape = 0x8000, mantle = 0x8000 };
+
 -- Pieces whose effect the server ends the moment they come off (onItemUnequip in scripts/items), with its length in seconds.
 -- They stay on that long. The test compares this list with the scripts.
 local WHILE_WORN = {
@@ -165,6 +168,23 @@ local function matching(list, text)
         end
     end
     return #full > 0 and full or part, #full > 0;
+end
+
+-- For a text that is part of no name: each word is in the name or tells the kind, and at least one is in the name.
+local function matching_words(list, text)
+    local out = {};
+    for _, gear in ipairs(list) do
+        local name, all, any = gear.name:lower() .. ' ' .. gear.long:lower(), true, false;
+        for word in text:gmatch('%S+') do
+            if name:find(word, 1, true) then
+                any = true;
+            elseif bit.band(gear.res.Slots or 0, KINDS[word] or 0) == 0 then
+                all = false;
+            end
+        end
+        if all and any then out[#out + 1] = gear; end
+    end
+    return out;
 end
 
 local function names(list)
@@ -542,6 +562,9 @@ local function use(inv, text)
     -- Worn pieces first. Only the full name of a carried piece beats a part of the name of a worn one.
     local found, full   = matching(worn_gear(inv), text);
     local other, exact  = matching(carried_gear(inv), text);
+    if #found == 0 and #other == 0 then
+        found, other = matching_words(worn_gear(inv), text), matching_words(carried_gear(inv), text);
+    end
     local usable        = {};
     for _, gear in ipairs(found) do
         if gear.usable then usable[#usable + 1] = gear; end

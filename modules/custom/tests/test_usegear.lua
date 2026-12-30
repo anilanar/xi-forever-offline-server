@@ -695,6 +695,26 @@ do
     check(#sent == 1 and sent[1].id == 0x50, 'the full name of a carried piece takes that one')
     start('/usegear stop') tick(10)
 
+    -- the kind of the piece instead of its real name (Anil typed "emperor ring" for the Emperor Band)
+    fresh()
+    RES[15763] = { Name = { 'Emperor Band' }, Type = 5, MaxCharges = 3, Targets = 1 }
+    wearable(15763, 0x6000, 1, 5)
+    W.bags[WARD3][12] = { Id = 15763, Count = 1, Extra = extra(3), Flags = 0 }
+    local got = start('/usegear emperor ring')
+    check(#sent == 1 and sent[1].bytes[5] == 12, 'carried, by its kind: ' .. got)
+    start('/usegear stop') tick(10)
+    W.worn[RING2] = at(WARD3, 12)
+    start('/usegear Emperor Ring')
+    check(#sent == 1 and sent[1].id == 0x37 and sent[1].bytes[15] == 12, 'worn, by its kind')
+    tick(12)
+    for _, text in ipairs({ 'emperor belt', 'ring', 'emperor earring', 'old ring' }) do
+        fresh()
+        W.bags[WARD3][12] = { Id = 15763, Count = 1, Extra = extra(3), Flags = 0 }
+        got = start('/usegear ' .. text)
+        check(#sent == (text == 'ring' and 1 or 0), 'no wrong guess for ' .. text .. ': ' .. got)
+        start('/usegear stop') tick(10)
+    end
+
     -- the list shows only what he can wear now
     fresh()
     W.level = 20
