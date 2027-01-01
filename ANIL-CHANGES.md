@@ -284,8 +284,12 @@ LandSandBoat added shared spawn slots in Jan 2026 (one of several mobs per spawn
 Thread Leeches). `modules/custom/tools/unslot.ps1` removes slots from `server/data/zones/<zone>/mobs.yaml` for the zones it
 lists (Valkurm Dunes so far; `-All` for every zone), but only slots whose mobs are all non-aggressive (Anil: no extra
 aggro mobs; in Valkurm that frees the 8 oasis-area Snipper / Thread Leech pairs). Slots with an aggressive mob
-(goblin / ghoul, Snipper / Bogy, elementals) and lottery-NM slots (any member with a chance or cooldown) stay. Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. Data files are not in this
+(goblin / ghoul, Snipper / Bogy, elementals) and lottery-NM slots (any member with a chance or cooldown) stay. Originals: `C:\XIForeverOffline\backups\unslot\<server commit>\`. The unslotted data files are not in this
 branch, so the script has to run again after each launcher update.
+
+Since 2026-12-31 it also treats the overlay files of the modules that `modules/init.txt` lists, with the same rules. A `slots:` list
+there replaces the main one whole, so `modules/phoenix/data/zones/valkurm_dunes/mobs.yaml` had kept the 8 pairs in the game (Anil found
+3 crabs in a camp of 5). Their originals are in the same backup folder, under `modules\...`. Tests: `modules/custom/tools/test_unslot.py`.
 
 ### No server build on GitHub for script-only changes (2026-12-22)
 
@@ -311,7 +315,7 @@ GitHub no longer loads the scripts in a real server for such a change, so our ow
    Or on GitHub: open the fork, "Sync fork" updates `dev`; then open a pull request from `dev` into `anil-custom`.
 3. Copy the files listed above from the branch back into `C:\XIForeverOffline\server\modules\custom\...`
    (the new files survive updates; the two modified ones need copying), then restart the server.
-4. Undo the shared spawn slots again (the update overwrites `server\data\zones`):
+4. Undo the shared spawn slots again (the update overwrites `server\data\zones` and `server\modules`):
    `powershell -ExecutionPolicy Bypass -File C:\XIForeverOffline\server\modules\custom\tools\unslot.ps1`
    (or, without PowerShell, `python modules/custom/tools/unslot.py C:\XIForeverOffline`; same rules and backups)
    (the zones are listed in the script; Valkurm Dunes so far). Then restart the server.
